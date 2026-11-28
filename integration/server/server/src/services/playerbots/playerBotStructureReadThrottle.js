@@ -42,17 +42,22 @@ function install(options = {}) {
     return original.call(this, structureID, { ...(readOptions || {}), refresh });
   };
   installDockedCountCache(structureState, now, options.readCharacters);
-  // The space runtime calls tickStructures() every second; the structure
-  // clock (fuel, timers, service modules) gains nothing from more than one
-  // pass per MIN_TICK_INTERVAL_MS, and each pass walks every structure.
-  if (typeof structureState.tickStructures === "function") {
-    const originalTick = structureState.tickStructures;
+  // The space runtime ticks the structure clock every second; fuel, timers
+  // and service modules gain nothing from more than one pass per
+  // MIN_TICK_INTERVAL_MS, and each pass walks every structure. Only the space
+  // tick uses this throttled entry point (see spaceRuntime/tick.js).
+  // tickStructures() itself is left alone: other callers use the structure
+  // list it returns (the market's structure snapshot) or need the pass to run
+  // now (chat commands, sovereignty).
+  if (typeof structureState.tickStructures === "function" && !structureState.tickStructuresForSpaceTick) {
     let lastPassAtMs = 0;
-    structureState.tickStructures = function throttledTickStructures(...args) {
+    let lastResult;
+    structureState.tickStructuresForSpaceTick = function throttledSpaceTick(...args) {
       const at = now();
-      if (at - lastPassAtMs < MIN_TICK_INTERVAL_MS) return undefined;
+      if (at - lastPassAtMs < MIN_TICK_INTERVAL_MS) return lastResult;
       lastPassAtMs = at;
-      return originalTick.apply(this, args);
+      lastResult = structureState.tickStructures(...args);
+      return lastResult;
     };
   }
   installed = true;

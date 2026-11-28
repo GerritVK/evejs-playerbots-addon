@@ -62,18 +62,22 @@ test("docked pilot counts come from one character scan per second", () => {
   throttle._testing.reset();
 });
 
-test("the per-second structure tick runs at most once per interval", () => {
+test("only the space tick is throttled; tickStructures() still runs and returns structures", () => {
   let now = 5_000;
   let passes = 0;
-  const structureState = { getStructureByID: () => null, tickStructures: () => { passes += 1; } };
+  const structureState = { getStructureByID: () => null, tickStructures: () => { passes += 1; return [{ structureID: passes }]; } };
   throttle._testing.reset();
   throttle.install({ structureState, now: () => now, sceneProto: { syncStructureEntitiesFromState() {} } });
-  structureState.tickStructures(now);
+  // The market's snapshot and chat commands call tickStructures() directly.
+  assert.deepEqual(structureState.tickStructures(now), [{ structureID: 1 }]);
+  assert.deepEqual(structureState.tickStructures(now), [{ structureID: 2 }]);
+  // The space tick's entry point runs at most once per interval, and returns
+  // the last structure list in between instead of nothing.
+  assert.deepEqual(structureState.tickStructuresForSpaceTick(now), [{ structureID: 3 }]);
   now += 1_000;
-  structureState.tickStructures(now);
-  assert.equal(passes, 1);
+  assert.deepEqual(structureState.tickStructuresForSpaceTick(now), [{ structureID: 3 }]);
+  assert.equal(passes, 3);
   now += throttle.MIN_TICK_INTERVAL_MS;
-  structureState.tickStructures(now);
-  assert.equal(passes, 2);
+  assert.deepEqual(structureState.tickStructuresForSpaceTick(now), [{ structureID: 4 }]);
   throttle._testing.reset();
 });
