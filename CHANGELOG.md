@@ -5,6 +5,17 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Fixed: installing broke the market.** The throttle on the per-second
+  structure tick made `tickStructures()` return nothing between passes, and
+  the market reads its structure list from that call, so market windows
+  failed with "Structure market snapshot is unavailable". Only the space
+  tick's own call is throttled now; `tickStructures()` always runs and
+  returns the structures.
+- **Fixed: install checksum errors.** Two files changed in #32 without the
+  package manifest being rebuilt, so the installer rejected them. The
+  manifest and packages are rebuilt, and a test now fails when a file and
+  its manifest checksum disagree.
+
 - **Trade routes carry their stargate path.** The map intel's routes include
   the systems bots fly through (the same route their navigation plans), so
   the Territory Map draws the real path instead of a straight line.
