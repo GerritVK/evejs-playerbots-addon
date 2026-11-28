@@ -5,6 +5,17 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Offline simulation: mining and security patrols nobody can see are
+  resolved docked.** A miner or a PvE security patrol about to undock in a
+  system with no real player in it or within a jump now stays docked for the
+  trip time and comes back with what a live trip brings: ore sized to its hold
+  at its fitted lasers' rate, or a recent live patrol's kills, bounty and loot
+  replayed. Live trips keep calibrating both, so simulated output matches live
+  output on average. Everything after the trip (unload, refine, sell, corp
+  share, repair) is the normal docked pipeline. A player arriving ends the
+  trip early with its share and the next trip is flown live. PvP modes,
+  anomaly sites, escorts, fleets, missions and sovereignty still fly live.
+  `EVEJS_PLAYER_BOTS_OFFLINE_SIM=0` turns it off.
 - **Quiet travel: bots don't fly routes nobody can see.** A live route puts
   the bot's ship in the space simulation in every system it passes, about six
   server steps per jump; on a large world that is much of the server's work,

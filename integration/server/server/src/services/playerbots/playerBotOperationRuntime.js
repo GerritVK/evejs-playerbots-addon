@@ -902,6 +902,82 @@ function oreInCargo(bot) {
   return counts;
 }
 
+// Offline simulation (playerBotFidelityRuntime): where no real player can see
+// the belt, the trip is resolved docked and rejoins the pipeline at "unload".
+function oreVolume(typeID) {
+  const type = require("../inventory/itemTypeRegistry").resolveItemByTypeID(Number(typeID));
+  return Number(type && type.volume) || 0;
+}
+
+function observeLiveMiningTrip(bot, delivered, elapsedMs) {
+  try {
+    const m3 = Object.entries(delivered).reduce((sum, [typeID, units]) => sum + oreVolume(typeID) * Number(units), 0);
+    const fidelity = require("./playerBotFidelityRuntime");
+    fidelity.observeLiveMiningTrip({ m3, seconds: elapsedMs / 1000, estimatedRate: fidelity.estimateMiningRate(getMiningModules(bot)) });
+  } catch (_) { /* calibration is best effort */ }
+}
+
+function startSimulatedMiningTrip(operation, bot, belt) {
+  const fidelity = require("./playerBotFidelityRuntime");
+  const systemID = stationSystemID(operation.homeStationID);
+  if (!fidelity.shouldSimulate(systemID, { characterID: bot.characterID })) return null;
+  const character = getCharacterRecord(bot.characterID) || {};
+  if (Number(character.stationID || character.structureID) !== Number(operation.homeStationID)) return null;
+  const plan = fidelity.planMiningTrip({
+    ores: fidelity.oreCandidates(systemID),
+    capacityM3: getInventory().getCargoCapacity(bot).free,
+    rawRateM3s: fidelity.estimateMiningRate(getMiningModules(bot)),
+    maxTripMs: operation.maxTripMs,
+  });
+  if (!plan) return null;
+  const now = Date.now();
+  operation.beltID = Number(belt.itemID);
+  operation.simTrip = { startedAt: now, endsAt: now + plan.durationMs, ore: plan.ore, shipID: Number(character.shipID) || 0 };
+  operation.stage = "sim-mining";
+  record(operation, `Trip ${operation.trips + 1} to asteroid belt ${operation.beltID} is simulated (no player nearby): about ${Math.round(plan.m3)} m³ over ${Math.round(plan.durationMs / 60_000)} min.`);
+  saveOperation(operation);
+  return { delayMs: Math.min(plan.durationMs, 60_000) };
+}
+
+function finishSimulatedMiningTrip(operation, bot) {
+  const fidelity = require("./playerBotFidelityRuntime");
+  const sim = operation.simTrip;
+  const now = Date.now();
+  const systemID = stationSystemID(operation.homeStationID);
+  const promoted = !fidelity.shouldSimulate(systemID, { characterID: bot.characterID });
+  if (sim && now < Number(sim.endsAt) && !promoted) {
+    return { delayMs: Math.min(Number(sim.endsAt) - now, 60_000) };
+  }
+  delete operation.simTrip;
+  const span = Math.max(1, Number(sim && sim.endsAt) - Number(sim && sim.startedAt));
+  const ore = sim ? fidelity.portion(sim.ore, (now - Number(sim.startedAt)) / span) : {};
+  const character = getCharacterRecord(bot.characterID) || {};
+  const shipID = Number(character.shipID) || 0;
+  if (!Object.keys(ore).length || !shipID || shipID !== Number(sim.shipID)) {
+    operation.stage = "undock";
+    record(operation, promoted ? "A player came nearby; the next mining trip is flown live." : "Simulated trip ended without ore; starting a new trip.");
+    saveOperation(operation);
+    return { delayMs: STEP_DELAY_MS };
+  }
+  const itemStore = require("../inventory/itemStore");
+  const hasOreHold = (Number(require("../fitting/liveFittingState")
+    .getTypeAttributeValue(Number(character.shipTypeID), "generalMiningHoldCapacity", "specialOreHoldCapacity")) || 0) > 0;
+  const flagID = hasOreHold ? 134 : getInventory().FLAG_CARGO;
+  const grants = Object.entries(ore).map(([typeID, quantity]) => ({ itemType: Number(typeID), quantity }));
+  const granted = itemStore.grantItemsToCharacterLocation(bot.characterID, shipID, flagID, grants);
+  if (!granted || granted.success === false) {
+    operation.stage = "undock";
+    record(operation, `Simulated trip could not deliver ore (${granted && granted.errorMsg || "unknown"}); starting a new trip.`);
+    saveOperation(operation);
+    return { delayMs: STEP_DELAY_MS };
+  }
+  operation.simulatedTrip = true;
+  operation.stage = "unload";
+  record(operation, `Simulated trip returned ore ${JSON.stringify(ore)}${promoted ? " (cut short: a player came nearby)" : ""}.`);
+  saveOperation(operation);
+  return { delayMs: STEP_DELAY_MS };
+}
+
 function pickBelt(operation, now = Date.now()) {
   const belts = worldData.getAsteroidBeltsForSystem(stationSystemID(operation.homeStationID)) || [];
   if (!belts.length) return null;
@@ -1043,6 +1119,8 @@ async function advanceMining(operation, bot) {
       saveOperation(operation);
       return { delayMs };
     }
+    const simulated = startSimulatedMiningTrip(operation, bot, belt);
+    if (simulated) return simulated;
     const result = space.undock(bot, { allowOverCapacityDeparture: true });
     if (!result.success) return result.capacityQueued
       ? { delayMs: TRAVEL_DELAY_MS, capacityQueued: true, capacityReason: result.message }
@@ -1054,6 +1132,7 @@ async function advanceMining(operation, bot) {
     saveOperation(operation);
     return { delayMs: TRAVEL_DELAY_MS };
   }
+  if (operation.stage === "sim-mining") return finishSimulatedMiningTrip(operation, bot);
   if (operation.stage === "mining" && Number(operation.beltID) > 0) {
     const state = space.getSpaceState(bot);
     if (state.inSpace && state.isCapsule) {
@@ -1319,6 +1398,11 @@ async function advanceMining(operation, bot) {
       record(operation, "Empty return; no productive trip counted. Selecting another belt after docking.");
       saveOperation(operation);
       return { delayMs: STEP_DELAY_MS };
+    }
+    if (operation.simulatedTrip) {
+      delete operation.simulatedTrip;
+    } else if (!operation.shipLost && Number(operation.tripStartedAt) > 0) {
+      observeLiveMiningTrip(bot, delivered, Date.now() - Number(operation.tripStartedAt));
     }
     operation.trips += 1;
     operation.miningCargoSnapshot = {};

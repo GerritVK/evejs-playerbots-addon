@@ -420,6 +420,18 @@ rest. This keeps the server's space simulation for the systems players are in.
 | `EVEJS_PLAYER_BOTS_QUIET_SECONDS_PER_JUMP` | `45` | Trip time per jump (5 – 600) |
 | `EVEJS_PLAYER_BOTS_QUIET_BUFFER_JUMPS` | `1` | How far from a player a route counts as watched (0 – 5) |
 
+### Offline simulation
+
+The same rule covers work. A miner or a PvE security patrol about to undock
+where no player can see it stays docked for the length of a live trip and
+returns what a live trip returns, on average: ore for its hold at its lasers'
+rate, or a replay of a recent live patrol's kills, bounty and loot. Live trips
+keep calibrating it. The trip then continues through the normal docked steps.
+A player arriving ends the trip early with its share; the next one is flown
+live. PvP, anomalies, escorts, fleets, missions and sovereignty always fly
+live. `EVEJS_PLAYER_BOTS_OFFLINE_SIM=0` turns it off. "Nearby" uses
+`EVEJS_PLAYER_BOTS_QUIET_BUFFER_JUMPS`.
+
 ## Your data and safety
 
 - **Install, upgrade and rollback never touch the game database.** The

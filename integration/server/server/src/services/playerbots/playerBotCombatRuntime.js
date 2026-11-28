@@ -1193,6 +1193,114 @@ async function repairAtStation(operation, bot, kit, options = {}) {
   return { success: true, repaired: true, amount };
 }
 
+// ---------------------------------------------------------------- offline simulation
+//
+// A PvE security patrol in a system no real player can see is resolved docked
+// (playerBotFidelityRuntime): it replays a recent live patrol of the same kind
+// and rejoins the pipeline at "return" (repair, sell loot, corp share). PvP
+// modes, anomaly sites, escorts and defensive responses always fly live: they
+// involve other pilots or shared site state.
+function isSimulatablePatrol(operation) {
+  return operation.mode === "security" && !operation.siteInstanceID && !operation.miningEscortBeltID &&
+    !operation.miningEscortGroupKey && !operation.defensiveTargetID;
+}
+
+function cargoCounts(inventory, bot) {
+  const counts = {};
+  for (const item of inventory.listCargo(bot)) {
+    counts[String(item.typeID)] = (counts[String(item.typeID)] || 0) + inventory.unitsOf(item);
+  }
+  return counts;
+}
+
+function patrolKey(operation) {
+  const system = worldData.getSolarSystemByID(Number(operation.targetSystemID)) || {};
+  return require("./playerBotFidelityRuntime").combatKey(operation.mode, system.security);
+}
+
+function startSimulatedPatrol(operation, bot, kit, character) {
+  if (!isSimulatablePatrol(operation)) return null;
+  const fidelity = require("./playerBotFidelityRuntime");
+  if (!fidelity.shouldSimulate(operation.targetSystemID, { characterID: bot.characterID })) return null;
+  if (!(Number(character.stationID || character.structureID) > 0) ||
+      Number(character.solarSystemID) !== Number(operation.targetSystemID)) return null;
+  const plan = fidelity.planCombatTrip(patrolKey(operation));
+  const now = Date.now();
+  operation.simTrip = { startedAt: now, endsAt: now + plan.durationMs, kills: plan.kills, isk: plan.isk, loot: plan.loot,
+    shipID: Number(character.shipID) || 0 };
+  operation.tripStartedAt = now;
+  operation.stage = "sim-patrol";
+  record(operation, kit, `Security patrol in system ${operation.targetSystemID} is simulated (no player nearby): about ${plan.kills} kill(s) over ${Math.round(plan.durationMs / 60_000)} min.`);
+  return { delayMs: Math.min(plan.durationMs, 60_000) };
+}
+
+async function finishSimulatedPatrol(operation, bot, kit) {
+  const fidelity = require("./playerBotFidelityRuntime");
+  const sim = operation.simTrip;
+  const now = Date.now();
+  const promoted = !fidelity.shouldSimulate(operation.targetSystemID, { characterID: bot.characterID });
+  if (sim && now < Number(sim.endsAt) && !promoted) return { delayMs: Math.min(Number(sim.endsAt) - now, 60_000) };
+  delete operation.simTrip;
+  const span = Math.max(1, Number(sim && sim.endsAt) - Number(sim && sim.startedAt));
+  const fraction = sim ? Math.min(1, Math.max(0, (now - Number(sim.startedAt)) / span)) : 0;
+  const kills = Math.floor(Number(sim && sim.kills || 0) * fraction);
+  const isk = Math.floor(Number(sim && sim.isk || 0) * fraction);
+  const loot = sim ? fidelity.portion(sim.loot, fraction) : {};
+  const character = require("../character/characterState").getCharacterRecord(bot.characterID) || {};
+  const shipID = Number(character.shipID) || 0;
+  if ((!kills && !isk && !Object.keys(loot).length) || !shipID || shipID !== Number(sim.shipID)) {
+    operation.stage = "undock";
+    record(operation, kit, promoted ? "A player came nearby; the patrol is flown live." : "Simulated patrol found nothing; patrolling again.");
+    return { delayMs: 5_000 };
+  }
+  if (isk > 0) {
+    const wallet = require("../account/walletState");
+    await wallet.adjustCharacterBalanceAsync(bot.characterID, isk,
+      { description: `Bounty prizes, system ${operation.targetSystemID} (simulated patrol)` },
+      { source: "playerbot-simulated-bounty", idempotencyKey: `playerbots.sim-bounty:${operation.operationID}:${sim.startedAt}` });
+  }
+  const grants = Object.entries(loot).map(([typeID, quantity]) => ({ itemType: Number(typeID), quantity }));
+  if (grants.length) {
+    const granted = require("../inventory/itemStore").grantItemsToCharacterLocation(bot.characterID, shipID, kit.inventory.FLAG_CARGO, grants);
+    if (!granted || granted.success === false) kit.record(operation, `Simulated loot could not be delivered (${granted && granted.errorMsg || "unknown"}).`);
+  }
+  operation.kills = Number(operation.kills || 0) + kills;
+  operation.simulatedTrip = true;
+  operation.stage = "return";
+  record(operation, kit, `Simulated patrol: ${kills} kill(s), ${isk.toLocaleString("en-US")} ISK bounty, loot ${JSON.stringify(loot)}${promoted ? " (cut short: a player came nearby)" : ""}.`);
+  return { delayMs: 5_000 };
+}
+
+// A live patrol reports what it earned so simulated patrols replay it.
+function observeLivePatrol(operation, bot, kit) {
+  const baseline = operation.liveTripBaseline;
+  delete operation.liveTripBaseline;
+  if (operation.simulatedTrip) {
+    delete operation.simulatedTrip;
+    return;
+  }
+  if (!baseline || operation.combatHullLost || !isSimulatablePatrol(operation)) return;
+  try {
+    const kills = Math.max(0, Number(operation.kills || 0) - Number(baseline.kills || 0));
+    const pending = require("../bounty/bountyRuntime").listPendingBuckets()
+      .filter((bucket) => Number(bucket.characterID) === Number(bot.characterID));
+    const pendingKills = pending.reduce((sum, bucket) => sum + (Number(bucket.kills) || 0), 0);
+    const pendingAmount = pending.reduce((sum, bucket) => sum + (Number(bucket.amount) || 0), 0);
+    const perKill = pendingKills > 0 ? pendingAmount / pendingKills : 0;
+    const loot = {};
+    for (const [typeID, units] of Object.entries(cargoCounts(kit.inventory, bot))) {
+      const gained = Number(units) - Number(baseline.cargo && baseline.cargo[typeID] || 0);
+      if (gained > 0) loot[typeID] = gained;
+    }
+    require("./playerBotFidelityRuntime").observeCombatTrip(patrolKey(operation), {
+      seconds: (Date.now() - Number(operation.tripStartedAt || Date.now())) / 1000,
+      kills,
+      isk: kills * perKill,
+      loot,
+    });
+  } catch (_) { /* calibration is best effort */ }
+}
+
 async function advanceCombat(operation, bot, kit) {
   const space = kit.space;
   const inventory = kit.inventory;
@@ -1263,6 +1371,7 @@ async function advanceCombat(operation, bot, kit) {
     operation.stage = "undock";
     kit.save(operation);
   }
+  if (operation.stage === "sim-patrol") return finishSimulatedPatrol(operation, bot, kit);
   if (operation.stage === "undock") {
     // A bot leading its own fleet waits for its pilots, as a person would.
     if (fleetCommanderShouldWait(bot.characterID, "undock")) return { delayMs: 5_000 };
@@ -1286,6 +1395,8 @@ async function advanceCombat(operation, bot, kit) {
       record(operation, kit, `${alreadyInSpace ? "Arrived in space for" : "Undocked for"} combat anomaly ${operation.siteLabel} (tier ${operation.siteDifficulty}, ${operation.siteFactionKey || "unknown NPC faction"}).`);
       return { delayMs: 15_000 };
     }
+    const simulated = startSimulatedPatrol(operation, bot, kit, character);
+    if (simulated) return simulated;
     const asteroidBelts = worldData.getAsteroidBeltsForSystem(operation.targetSystemID) || [];
     const structurePatrolTarget = operation.mode === "nullsec-conflict" && operation.patrolEntityID
       ? worldData.getStructureByID(operation.patrolEntityID)
@@ -1312,6 +1423,9 @@ async function advanceCombat(operation, bot, kit) {
     operation.beltID = belt ? Number(belt.itemID) : null;
     operation.tripStartedAt = Date.now();
     operation.emptySinceAt = 0;
+    if (isSimulatablePatrol(operation)) {
+      operation.liveTripBaseline = { kills: Number(operation.kills || 0), cargo: cargoCounts(inventory, bot) };
+    }
     operation.stage = belt ? "to-belt" : "engage";
     record(operation, kit, belt
       ? `${alreadyInSpace ? "Reached space for" : "Undocked for"} a ${operation.mode} patrol in system ${operation.targetSystemID}, ${belt.entityType === "structure" ? `structure ${operation.beltID}` : belt.entityType === "stargate" ? `stargate ${operation.beltID}` : `belt ${operation.beltID}`}.`
@@ -2126,6 +2240,7 @@ async function advanceCombat(operation, bot, kit) {
       return kit.block(operation, "blocked", `The combat ship is safely docked, but ${repaired.message} The director will leave it idle until repairs are available.`);
     }
     if (repaired.repaired) record(operation, kit, `Repaired the combat ship through the station repair service for ${repaired.amount.toFixed(2)} ISK.`);
+    observeLivePatrol(operation, bot, kit);
     operation.emergencyRetreat = false;
     operation.emergencyDepartureOrderedAt = null;
     operation.stage = "to-market";
