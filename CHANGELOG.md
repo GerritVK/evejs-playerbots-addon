@@ -5,6 +5,18 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Quiet travel: bots don't fly routes nobody can see.** A live route puts
+  the bot's ship in the space simulation in every system it passes, about six
+  server steps per jump; on a large world that is much of the server's work,
+  spent where no player is looking. When a docked bot starts a route and no
+  real player is on it or within a jump of it, the bot now stays docked for
+  the trip time (45 s a jump) and is moved, docked, to a station or one of its
+  corporation's structures nearest the destination; the live route finishes
+  from there. A player coming near the route cancels the quiet trip and the
+  bot flies the rest. `EVEJS_PLAYER_BOTS_QUIET_TRAVEL=0` turns it off;
+  `EVEJS_PLAYER_BOTS_QUIET_SECONDS_PER_JUMP` and
+  `EVEJS_PLAYER_BOTS_QUIET_BUFFER_JUMPS` tune it.
+
 - **Fixed: installing broke the market.** The throttle on the per-second
   structure tick made `tickStructures()` return nothing between passes, and
   the market reads its structure list from that call, so market windows

@@ -405,6 +405,21 @@ and so on; see [Roster and population](GUIDE.md#roster-and-population)).
 
 ---
 
+### Quiet travel
+
+Bots only fly routes a real player could see. When a docked bot starts a trip
+and no player is on the route or within a jump of it, it stays docked for the
+trip time and is then moved, docked, to a station or one of its corporation's
+structures nearest the destination, and flies any last jumps from there. A
+player coming near the route cancels the quiet trip and the bot flies the
+rest. This keeps the server's space simulation for the systems players are in.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `EVEJS_PLAYER_BOTS_QUIET_TRAVEL` | `1` | `0` turns quiet travel off |
+| `EVEJS_PLAYER_BOTS_QUIET_SECONDS_PER_JUMP` | `45` | Trip time per jump (5 – 600) |
+| `EVEJS_PLAYER_BOTS_QUIET_BUFFER_JUMPS` | `1` | How far from a player a route counts as watched (0 – 5) |
+
 ## Your data and safety
 
 - **Install, upgrade and rollback never touch the game database.** The

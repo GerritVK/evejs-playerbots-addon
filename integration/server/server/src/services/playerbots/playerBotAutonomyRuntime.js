@@ -449,10 +449,19 @@ async function handleNavigationJob(job = {}) {
     if (Number(task.resourceOwnerCharacterID) !== Number(provider.characterID)) {
       throw new Error("PLAYERBOT_ROUTE_OWNER_MISMATCH");
     }
-    const result = require("./playerBotSpaceRuntime").advanceSystemRoute(
-      provider,
-      task.payload && task.payload.destinationSystemID,
-    );
+    // Quiet travel: no real player on or near the route, so the bot stays
+    // docked for the trip time and is then moved, docked, near the destination.
+    let result = null;
+    try { result = require("./playerBotQuietTravelRuntime").step(provider, task); } catch (error) {
+      require("../../utils/logger").warn(`[PlayerBots] Quiet travel skipped task=${taskID}: ${String(error && error.message || error).slice(0, 160)}`);
+      result = null;
+    }
+    if (!result) {
+      result = require("./playerBotSpaceRuntime").advanceSystemRoute(
+        provider,
+        task.payload && task.payload.destinationSystemID,
+      );
+    }
     if (!result || result.success !== true) throw new Error(result && result.message || "PLAYERBOT_ROUTE_STEP_FAILED");
     if (result.completed === true) {
       const completion = tasks.completeTask(task.taskID, task.leaseToken, {
