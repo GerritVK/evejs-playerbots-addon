@@ -18,12 +18,13 @@ import * as world from "./view-world.js";
 import * as killmails from "./view-killmails.js";
 import * as brain from "./view-brain.js";
 import * as economy from "./view-economy.js";
+import * as director from "./view-director.js";
 import * as performance from "./view-performance.js";
 import * as settings from "./view-settings.js";
 import * as guide from "./view-guide.js";
 import { PAGE_TOPICS } from "./guide-content.js";
 
-const VIEWS = { activity, corporations, alliances, fleets, reputation, history, world, killmails, brain, economy, performance, settings, guide };
+const VIEWS = { activity, corporations, alliances, fleets, reputation, history, world, killmails, brain, economy, director, performance, settings, guide };
 export const NAV = [
   { view: "activity", label: "Activity", icon: "activity", key: "a", group: "Monitor" },
   { view: "world", label: "World", icon: "world", key: "w", group: "Monitor" },
@@ -31,6 +32,7 @@ export const NAV = [
   { view: "history", label: "History", icon: "history", key: "h", group: "Monitor" },
   { view: "brain", label: "Brain", icon: "brain", key: "b", group: "Monitor" },
   { view: "economy", label: "War economy", icon: "target", key: "e", group: "Monitor" },
+  { view: "director", label: "Director", icon: "briefcase", key: "d", group: "Monitor" },
   { view: "performance", label: "Performance", icon: "performance", key: "p", group: "Monitor" },
   { view: "corporations", label: "Corporations", icon: "corporations", key: "c", group: "Manage" },
   { view: "alliances", label: "Alliances", icon: "flag", key: "n", group: "Manage" },

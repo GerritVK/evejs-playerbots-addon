@@ -138,7 +138,8 @@ async function ensurePendingDirectorThinkJobs(bots = null) {
   if (!durableScheduler) throw new Error("PLAYERBOT_SCHEDULER_NOT_BOUND");
   const roster = Array.isArray(bots) ? bots : getPlayerBotRuntime().listBots();
   const space = require("./playerBotSpaceRuntime");
-  const eligibleIDs = new Set(space.getConnectionPlan(roster).characterIDs);
+  // The director process gives out jobs: per-pilot think jobs are retired.
+  const eligibleIDs = directorProcessOwnsWork() ? new Set() : new Set(space.getConnectionPlan(roster).characterIDs);
   const jobs = await durableScheduler.list({ type: DIRECTOR_THINK_JOB_TYPE, states: ["scheduled", "running"] });
   const pending = new Set();
   const sequences = new Map();
@@ -655,7 +656,9 @@ async function handleIndustryCycleJob(job = {}) {
     // five-minute autonomy cycle.
     try {
       const bot = playerBots.getBotByCharacterID(characterID);
-      if (bot) {
+      if (bot && directorProcessOwnsWork()) {
+        require("./playerBotDirectorProcessRuntime").noteIdle(characterID);
+      } else if (bot) {
         await require("./playerBotDirectorRuntime").runDirector([bot], {
           allBots: roster,
           skipGlobalMaintenance: true,
@@ -679,7 +682,12 @@ async function handleIndustryCycleJob(job = {}) {
   return { processed: true, delayMs, staggerMs };
 }
 
+function directorProcessOwnsWork() {
+  try { return require("./playerBotDirectorProcessRuntime").enabled(); } catch (_) { return false; }
+}
+
 async function handleDirectorThinkJob(job = {}) {
+  if (directorProcessOwnsWork()) return { processed: true, skipped: true, reason: "director-process" };
   const characterID = Math.trunc(Number(job && job.payload && job.payload.characterID) || 0);
   const sequence = Math.max(0, Math.trunc(Number(job && job.payload && job.payload.sequence) || 0));
   if (!characterID) return { processed: false, reason: "missing-character-id" };

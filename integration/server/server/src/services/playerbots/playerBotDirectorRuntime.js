@@ -20,7 +20,9 @@ const INDUSTRY_MAX_RUNS = 5;
 const AUTO_PRODUCT = 0;
 const MINING_TRIPS_PER_ASSIGNMENT = 2;
 // A failed start waits ten minutes (was an hour) before the pilot is tried again.
-const FAILURE_COOLDOWN_MS = 10 * 60 * 1000;
+// A failed start is retried soon; the director process doubles the wait for
+// a pilot that keeps failing.
+const FAILURE_COOLDOWN_MS = 90 * 1000;
 const LOSS_COOLDOWN_MS = 2 * 60 * 60 * 1000;
 const NO_OPPORTUNITY_COOLDOWN_MS = 30 * 60 * 1000;
 const MARKET_ORDER_CAPACITY_RETRY_COOLDOWN_MS = 5 * 60 * 1000;
@@ -1650,6 +1652,28 @@ function chooseAssignment(bot, options = {}) {
   return chooseByWorkOrder(workOrder, [primaryKind, workOrder[0]], bot, options, workContext);
 }
 
+// When nothing in the pilot's priorities fits: a haul for a pilot with a
+// hauler, else belt ratting in a combat ship (a first T1 hull bought when the
+// pilot can pay for it). Null: the pilot has nothing and logs off.
+function chooseFallbackAssignment(bot, operations) {
+  try {
+    const last = operations.getOperation(bot.characterID);
+    if (operations.hasRoleShipFit(bot, "trade")) {
+      const plan = require("./playerBotTradeRunRuntime").planTradeRun(bot);
+      if (plan) return { kind: "trade-run", plan };
+    }
+    if (operations.hasRoleShipFit(bot, "security")) {
+      return combatCoolingDown(last) ? null : { kind: "combat", mode: "security" };
+    }
+    const balance = Number(getCharacterWallet(bot.characterID)?.balance) || 0;
+    const hull = operations.nextShipUpgrade(bot, "security", { skipDoctrine: true });
+    if (hull && balance >= Number(hull.minBalance) && !upgradeCoolingDown(last)) {
+      return { kind: "upgrade", role: "security", rung: hull, marketStationID: operations.findUpgradeMarketStation(bot, hull) };
+    }
+  } catch (_) { /* nothing fits */ }
+  return null;
+}
+
 // The first kind of work in the pilot's order that has a job for it.
 function chooseByWorkOrder(workOrder, tried, bot, options, context) {
   for (const kind of workOrder) {
@@ -2231,10 +2255,11 @@ async function runDirectorInternal(bots = [], options = {}) {
     return entry;
   };
   let assignmentAttempts = 0;
+  const maxAttemptsPerPass = Number(options.maxAttempts) || MAX_DIRECTOR_ASSIGNMENT_ATTEMPTS_PER_PASS;
   const maxCapacityRelocations = getMaxConcurrentCapacityRelocations();
   budget.switchStage("assignment");
   for (const bot of candidates) {
-    if (assignmentAttempts >= MAX_DIRECTOR_ASSIGNMENT_ATTEMPTS_PER_PASS) break;
+    if (assignmentAttempts >= maxAttemptsPerPass) break;
     if (await budget.checkpoint()) {
       // Another scheduler job may have started work for this pilot while the
       // pass was parked.
@@ -2373,7 +2398,8 @@ async function runDirectorInternal(bots = [], options = {}) {
     if (!assignment && headquartersWorkCanStart && structureRuntime.isMissingCorporationHeadquarters?.(bot)) continue;
     if (!assignment && !humanControlled && !overSystemLimit && activeAgentMissions < maxAgentMissions &&
         summary["agent-mission"] < 4 && ["security", "trade", "industry"].includes(bot.specialty) &&
-        require("./playerBotSpaceRuntime").isBotConnectedForWork(bot.characterID, allRosterBots)) {
+        (options.plannedByProcess === true ||
+          require("./playerBotSpaceRuntime").isBotConnectedForWork(bot.characterID, allRosterBots))) {
       const plan = require("./playerBotAgentMissionRuntime").getPlan(bot, readSharedCharacterRecord(bot.characterID), operationRuntime);
       if (plan) assignment = { kind: "agent-mission", plan };
     }
@@ -2383,6 +2409,7 @@ async function runDirectorInternal(bots = [], options = {}) {
       skipColony: !canResumeColonySetup(activeColonySetups),
       allowTerritorialMining: true,
     });
+    if (!assignment && options.fallback === true && !humanControlled) assignment = chooseFallbackAssignment(bot, operationRuntime);
     const colonySetupLimit = getMaxConcurrentColonySetups();
     let colonyMarketCapacityBlocked = null;
     let upgradeMarketCapacityBlocked = null;
@@ -2577,6 +2604,7 @@ async function runDirectorInternal(bots = [], options = {}) {
       ? require("./playerBotOperationRuntime").startShipUpgrade(bot.characterName,
         assignment.role || (["security", "piracy", "sovereignty"].includes(bot.specialty) ? bot.specialty : "mining"),
         { autonomous: true, marketStationID: assignment.marketStationID,
+          ...(assignment.rung ? { rung: assignment.rung } : {}),
           ...(industryReviewFallback ? { industryReviewFallback: true } : {}),
           ...(assignment.warMobilizationSupportID ? {
             maxSpend: assignment.maxSpend,
@@ -2939,6 +2967,8 @@ module.exports = {
   getMaxConcurrentCapacityRelocations,
   getMaxConcurrentColonySetups,
   getBotDirectorAssignment,
+  listActiveWorkEntries,
+  chooseFallbackAssignment,
   createDashboardAssignmentReader,
   getQueuedColonySetupCount,
   listQueuedColonySetupAssignments,

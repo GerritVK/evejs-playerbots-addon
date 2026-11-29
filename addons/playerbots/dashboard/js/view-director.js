@@ -1,0 +1,72 @@
+// Director: the separate process that gives idle bots work. Whether it runs,
+// how fast it hands out jobs, the working cap it keeps under server load, the
+// mix of jobs, and why bots are left without one. "In space" and "working,
+// simulated" are shown apart: bots no player can see work without a ship in
+// space.
+
+import { getJSON, postJSON } from "./api.js";
+import { $, esc, icon, num, pageHead, emptyState, stat, notice } from "./ui.js";
+
+const panel = (iconName, title, text, body) =>
+  `<div class="panel"><div class="panel-head"><h2>${icon(iconName)}${esc(title)}</h2><p>${esc(text)}</p></div>${body}</div>`;
+const table = (head, rows) => `<div class="table-wrap"><table><thead><tr>${head.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+const ago = (iso) => {
+  if (!iso) return "never";
+  const seconds = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+  return seconds < 90 ? `${seconds}s ago` : `${Math.round(seconds / 60)} min ago`;
+};
+
+let timer = null;
+
+export async function render(ctx) {
+  ctx.setCrumbs([{ label: "Director", href: "#director" }]);
+  const data = await getJSON("/api/director");
+  const worker = data.worker || {};
+  const snapshot = data.snapshot || {};
+  const batch = data.lastBatch || {};
+  const minute = worker.lastMinute || {};
+  const ten = worker.tenMinutes || {};
+  const working = Number(snapshot.working) || 0;
+  const simulated = Number(snapshot.simulated) || 0;
+  const state = !data.enabled ? ["Off", "The in-server director gives out jobs and idle bots rotate online."]
+    : data.running ? ["Running", `Process ${data.pid}, up since ${ago(data.startedAt)}; ${data.restarts || 0} restart(s).`]
+      : ["Down", `No new jobs until it restarts${data.lastExit ? ` (last exit ${ago(data.lastExit.at)}, code ${data.lastExit.code})` : ""}.`];
+  const action = `<button class="btn" id="director-toggle" data-on="${data.enabled ? "1" : "0"}">${data.enabled ? "Use in-server director" : "Use director process"}</button>`;
+  const kinds = Object.entries(snapshot.kinds || {}).sort((a, b) => b[1] - a[1]);
+  const assignedKinds = Object.entries(worker.assignedKinds || {});
+  $("view").innerHTML = `${pageHead("target", "Director", "The process that gives idle bots work: pace, working cap, job mix and why bots are left idle.", action)}
+    ${notice(`<strong>${esc(state[0])}.</strong> ${esc(state[1])}${data.lastError ? ` Last error: ${esc(data.lastError)}` : ""}`, state[0] === "Running" ? "info" : "")}
+    <div class="stats">
+      ${stat("Working", num(working), `of ${num(snapshot.roster || 0)} bots`, "", "activity")}
+      ${stat("In space", num(data.inSpace || 0), "bots players can see", "", "ship")}
+      ${stat("Working, simulated", num(simulated), "far from players, no ship in space", "", "world")}
+      ${stat("Online", num(data.online || 0), "working, near players or human-linked", "", "users")}
+      ${stat("Working cap", num(worker.cap || 0), "follows server load, up to Max online", "", "performance")}
+    </div>
+    <div class="stats">
+      ${stat("Idle, ready", num(worker.readyIdle || 0), `${num(snapshot.idle || 0)} idle in all`, "", "pause")}
+      ${stat("Waiting to retry", num(worker.backingOff || 0), "90 s, doubling on repeat failures", "", "history")}
+      ${stat("Tried per tick", num(worker.perTick || 0), `every ${data.tickSeconds || 5} s`, "", "refresh")}
+      ${stat("Jobs, last minute", num(minute.assigned || 0), `${num(minute.nothing || 0)} nothing fits · ${num(minute.failed || 0)} failed`, "", "check")}
+      ${stat("Jobs, 10 minutes", num(ten.assigned || 0), `${num(ten.skipped || 0)} skipped`, "", "check")}
+    </div>
+    ${panel("activity", "Last batch", "The last set of bots the process sent and what came of them.", batch.at ? table(["When", "Bots", "Got a job", "Nothing fits", "Failed", "Skipped", "Took"],
+      [`<tr><td>${esc(ago(batch.at))}</td><td>${num(batch.size)}</td><td>${num(batch.assigned)}</td><td>${num(batch.nothing)}</td><td>${num(batch.failed)}</td><td>${num(batch.skipped)}</td><td>${num(batch.ms)} ms</td></tr>`])
+      : emptyState("activity", "No batch yet", "The first plan comes a few seconds after the process starts."))}
+    ${panel("briefcase", "Work now", "Running jobs by kind.", kinds.length ? table(["Kind", "Bots"], kinds.map(([kind, n]) => `<tr><td>${esc(kind)}</td><td>${num(n)}</td></tr>`))
+      : emptyState("briefcase", "No jobs running", ""))}
+    ${panel("check", "Jobs given, 10 minutes", "What the process handed out.", assignedKinds.length ? table(["Kind", "Jobs"], assignedKinds.map(([kind, n]) => `<tr><td>${esc(kind || "?")}</td><td>${num(n)}</td></tr>`))
+      : emptyState("check", "None yet", ""))}
+    ${panel("alert", "Why bots got nothing", "Most common reasons, last 10 minutes.", (worker.topReasons || []).length ? table(["Reason", "Times"], worker.topReasons.map((r) => `<tr><td>${esc(r.reason)}</td><td>${num(r.n)}</td></tr>`))
+      : emptyState("alert", "No misses", ""))}`;
+  const button = document.getElementById("director-toggle");
+  if (button) {
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try { await postJSON("/api/settings", { directorProcessEnabled: button.dataset.on !== "1" }); } catch (_) { /* shown on refresh */ }
+      render({ ...ctx, fresh: true });
+    });
+  }
+  clearTimeout(timer);
+  timer = setTimeout(() => { if (location.hash.startsWith("#director")) render(ctx).catch(() => {}); }, 10_000);
+}

@@ -657,6 +657,13 @@ function createDashboardServer(options = {}) {
       }
       return proxyApi(response, "/v1/dashboard/war-economy");
     }
+    if (url.pathname === "/api/director") {
+      if (request.method !== "GET") {
+        send(response, 405, "text/plain; charset=utf-8", "Method not allowed.", { allow: "GET" });
+        return;
+      }
+      return proxyApi(response, "/v1/dashboard/director");
+    }
     if (url.pathname === "/api/recall") {
       if (request.method === "GET") return proxyApi(response, "/v1/dashboard/recall");
       if (request.method !== "POST") {

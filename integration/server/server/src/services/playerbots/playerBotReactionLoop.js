@@ -39,6 +39,7 @@ function install() {
   if (state.timer) return;
   const kick = setTimeout(() => {
     state.running = true;
+    try { require("./playerBotDirectorProcessRuntime").start(); } catch (error) { state.lastError = `director: ${error.message}`; }
     state.timer = setInterval(beat, BEAT_MS);
     if (state.timer.unref) state.timer.unref();
     beat();

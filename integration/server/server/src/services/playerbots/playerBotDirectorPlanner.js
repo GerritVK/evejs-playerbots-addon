@@ -1,0 +1,205 @@
+"use strict";
+
+// The director process's planner: which idle bots to try for work, when, and
+// in what order. It holds no game state; the server sends a snapshot every
+// few seconds and gets back the bots to try. Pure, so it runs (and is tested)
+// outside the server.
+//
+// - Pace: every idle bot tried within FILL_SECONDS (15 min) of going idle.
+// - Even mix: the specialty with the smallest share of its pilots working
+//   goes next, round robin.
+// - Retry: 90 s after a failure or "nothing fits", doubling for a bot that
+//   keeps failing, at most 30 min.
+// - Load: the working cap follows the server's tick lag and CPU, up to the
+//   Max online setting.
+
+const FILL_SECONDS = 15 * 60;
+const MIN_PER_TICK = 5;
+const MAX_PER_TICK = 100;
+const BASE_RETRY_MS = 90_000;
+const MAX_RETRY_MS = 30 * 60_000;
+const SKIP_RETRY_MS = 30_000;
+const MIN_CAP = 50;
+const LAG_HIGH_MS = 250;
+const LAG_LOW_MS = 100;
+const CPU_HIGH = 85;
+const CPU_LOW = 70;
+const HISTORY_MS = 10 * 60_000;
+
+function positive(value) {
+  const number = Math.trunc(Number(value) || 0);
+  return number > 0 ? number : 0;
+}
+
+function createPlanner(options = {}) {
+  const random = typeof options.random === "function" ? options.random : Math.random;
+  const bots = new Map(); // id -> { failures, nextTryAt, lastTriedAt, idleSince }
+  const urgent = new Set(); // bots that just finished a job
+  const inFlight = new Map(); // id -> plannedAt
+  const history = []; // { at, outcome, kind, reason }
+  let cap = null;
+  let lastSnapshot = null;
+  let lastPlan = { at: 0, size: 0, perTick: 0 };
+  let ticks = 0;
+
+  function entry(id) {
+    let row = bots.get(id);
+    if (!row) {
+      row = { failures: 0, nextTryAt: 0, lastTriedAt: 0, idleSince: 0 };
+      bots.set(id, row);
+    }
+    return row;
+  }
+
+  function adjustCap(snapshot) {
+    const maxOnline = Math.max(1, positive(snapshot.maxOnline) || 300);
+    if (cap === null) cap = maxOnline;
+    const load = snapshot.load || {};
+    const lag = Number(load.eventLoopP95Ms) || 0;
+    const cpu = Number(load.processCpuPercent) || 0;
+    if (load.pauseLowPriorityWork === true || lag > LAG_HIGH_MS || cpu > CPU_HIGH) {
+      cap = Math.max(Math.min(MIN_CAP, maxOnline), Math.floor(cap * 0.95));
+    } else if (lag < LAG_LOW_MS && cpu < CPU_LOW) {
+      cap = Math.ceil(cap * 1.02) + 5;
+    }
+    cap = Math.min(maxOnline, cap);
+    return cap;
+  }
+
+  // snapshot: { now, tickSeconds, maxOnline, load, working, idle: [{ id, specialty }],
+  //   workingBySpecialty: { specialty: n } }
+  function plan(snapshot) {
+    ticks += 1;
+    lastSnapshot = snapshot;
+    const now = Number(snapshot.now) || Date.now();
+    const tickSeconds = Math.max(1, Number(snapshot.tickSeconds) || 5);
+    const limit = adjustCap(snapshot);
+    const idle = Array.isArray(snapshot.idle) ? snapshot.idle : [];
+    const idleIDs = new Set();
+    for (const bot of idle) {
+      const id = positive(bot.id);
+      if (!id) continue;
+      idleIDs.add(id);
+      const row = entry(id);
+      if (!row.idleSince) row.idleSince = now;
+    }
+    // Bots that went to work (or left the roster) start fresh next time.
+    for (const [id, row] of bots) {
+      if (!idleIDs.has(id)) { row.idleSince = 0; if (!inFlight.has(id)) row.failures = 0; }
+    }
+    for (const [id, at] of inFlight) if (now - at > 120_000) inFlight.delete(id);
+    const ready = idle.filter((bot) => {
+      const id = positive(bot.id);
+      return id && !inFlight.has(id) && entry(id).nextTryAt <= now;
+    });
+    const headroom = Math.max(0, limit - positive(snapshot.working));
+    const pace = Math.ceil(ready.length / (FILL_SECONDS / tickSeconds));
+    const perTick = Math.min(headroom, ready.length, MAX_PER_TICK, Math.max(MIN_PER_TICK, pace));
+    lastPlan = { at: now, size: 0, perTick, headroom, ready: ready.length };
+    if (perTick <= 0) return [];
+
+    const chosen = [];
+    const taken = new Set();
+    for (const bot of ready) {
+      const id = positive(bot.id);
+      if (urgent.has(id) && chosen.length < perTick) { chosen.push(id); taken.add(id); urgent.delete(id); }
+    }
+    // Even mix: queue per specialty, longest idle first.
+    const queues = new Map();
+    for (const bot of ready) {
+      const id = positive(bot.id);
+      if (taken.has(id)) continue;
+      const key = String(bot.specialty || "other");
+      if (!queues.has(key)) queues.set(key, []);
+      queues.get(key).push(id);
+    }
+    for (const list of queues.values()) {
+      list.sort((a, b) => (entry(a).lastTriedAt - entry(b).lastTriedAt) || (entry(a).idleSince - entry(b).idleSince) || (random() - 0.5));
+    }
+    const rosterBySpecialty = snapshot.rosterBySpecialty || {};
+    const working = { ...(snapshot.workingBySpecialty || {}) };
+    const share = (key) => (Number(working[key]) || 0) / Math.max(1, Number(rosterBySpecialty[key]) || 1);
+    while (chosen.length < perTick && queues.size) {
+      let best = null;
+      for (const [key, list] of queues) {
+        if (!list.length) { queues.delete(key); continue; }
+        if (best === null || share(key) < share(best)) best = key;
+      }
+      if (best === null) break;
+      chosen.push(queues.get(best).shift());
+      working[best] = (Number(working[best]) || 0) + 1;
+    }
+    for (const id of chosen) {
+      inFlight.set(id, now);
+      entry(id).lastTriedAt = now;
+    }
+    lastPlan.size = chosen.length;
+    return chosen;
+  }
+
+  // results: [{ id, outcome: assigned|nothing|failed|skipped, kind, reason }]
+  function report(results, now = Date.now()) {
+    for (const result of Array.isArray(results) ? results : []) {
+      const id = positive(result.id);
+      if (!id) continue;
+      inFlight.delete(id);
+      const row = entry(id);
+      if (result.outcome === "assigned") {
+        row.failures = 0;
+        row.nextTryAt = 0;
+        row.idleSince = 0;
+      } else if (result.outcome === "skipped") {
+        row.nextTryAt = now + SKIP_RETRY_MS;
+      } else {
+        row.failures += 1;
+        const delay = Math.min(MAX_RETRY_MS, BASE_RETRY_MS * 2 ** (row.failures - 1));
+        row.nextTryAt = now + Math.round(delay * (0.85 + random() * 0.3));
+      }
+      history.push({ at: now, outcome: String(result.outcome || "skipped"), kind: String(result.kind || ""), reason: String(result.reason || "").slice(0, 120) });
+    }
+    while (history.length && now - history[0].at > HISTORY_MS) history.shift();
+    if (history.length > 20_000) history.splice(0, history.length - 20_000);
+  }
+
+  function noteIdle(id) {
+    id = positive(id);
+    if (!id) return;
+    urgent.add(id);
+    const row = entry(id);
+    row.nextTryAt = 0;
+    row.failures = 0;
+  }
+
+  function status(now = Date.now()) {
+    const recent = history.filter((item) => now - item.at <= 60_000);
+    const count = (list, outcome) => list.filter((item) => item.outcome === outcome).length;
+    const reasons = new Map();
+    const kinds = new Map();
+    for (const item of history) {
+      if (item.outcome === "assigned") kinds.set(item.kind, (kinds.get(item.kind) || 0) + 1);
+      else if (item.reason) reasons.set(item.reason, (reasons.get(item.reason) || 0) + 1);
+    }
+    let backingOff = 0;
+    for (const row of bots.values()) if (row.idleSince && row.nextTryAt > now) backingOff += 1;
+    return {
+      ticks,
+      cap,
+      perTick: lastPlan.perTick || 0,
+      readyIdle: lastPlan.ready || 0,
+      headroom: lastPlan.headroom || 0,
+      lastPlanSize: lastPlan.size || 0,
+      inFlight: inFlight.size,
+      urgent: urgent.size,
+      backingOff,
+      lastMinute: { assigned: count(recent, "assigned"), nothing: count(recent, "nothing"), failed: count(recent, "failed"), skipped: count(recent, "skipped") },
+      tenMinutes: { assigned: count(history, "assigned"), nothing: count(history, "nothing"), failed: count(history, "failed"), skipped: count(history, "skipped") },
+      assignedKinds: Object.fromEntries([...kinds].sort((a, b) => b[1] - a[1]).slice(0, 12)),
+      topReasons: [...reasons].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([reason, n]) => ({ reason, n })),
+      snapshotAt: lastSnapshot ? lastSnapshot.now : null,
+    };
+  }
+
+  return { plan, report, noteIdle, status, _state: { bots, urgent, inFlight, history } };
+}
+
+module.exports = { createPlanner, FILL_SECONDS, BASE_RETRY_MS, MAX_RETRY_MS };

@@ -5,6 +5,28 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Director process.** Job assignment moved out of the game server into its
+  own process. Every 5 seconds the server sends it a small snapshot (idle
+  bots, how many work, tick lag and CPU); it answers with the bots to try,
+  and the server runs the job choice for just those bots. The server no
+  longer scans every online bot each pass or waits on 5,000 per-bot think
+  jobs. The process paces work so every idle bot is tried within 15 minutes,
+  takes specialties in turn (the one with the smallest share working goes
+  next), retries after 90 s and doubles that for a bot that keeps failing (at
+  most 30 min), and keeps a working cap that shrinks under tick lag or CPU
+  load and grows back to Max online. A bot that finishes a job is tried
+  first. When nothing fits, a bot hauls (with a hauler), rats in a combat
+  ship (buying a first T1 hull if it can pay), or logs off. If the process is
+  down, no new jobs are given out until it restarts. Turn it off in the
+  Director page or with `EVEJS_PLAYER_BOTS_DIRECTOR_PROCESS=0`.
+- **Online means working.** With the director process on, only bots with work,
+  bots in systems a player can see, and bots tied to a human corp, fleet or
+  test are online; the idle rotation is gone.
+- **Director page** on the dashboard (key d): process state, working, in
+  space, working-simulated (out of sight, no ship in space), online, working
+  cap, idle and retry counts, jobs per minute, the last batch, running jobs by
+  kind, jobs given and the commonest reasons bots got nothing.
+
 - **Up to 100 working bots per system** (was 30). A setting saved at the
   old default of 30 reads as 100 until someone saves it again. The recall
   fills each system to 80. With GM assistance on, a docked pilot leaving a

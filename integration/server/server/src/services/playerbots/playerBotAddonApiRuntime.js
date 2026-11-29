@@ -311,6 +311,10 @@ function createPlayerBotAddonApiRuntime(options = {}) {
       sendJson(response, 200, { ...economy, gangs, capitals });
       return;
     }
+    if (request.method === "GET" && url.pathname === "/v1/dashboard/director") {
+      sendJson(response, 200, require("./playerBotDirectorProcessRuntime").status());
+      return;
+    }
     if (url.pathname === "/v1/dashboard/recall") {
       const recall = require("./playerBotRecallRuntime");
       if (request.method === "POST") sendJson(response, 200, recall.start());

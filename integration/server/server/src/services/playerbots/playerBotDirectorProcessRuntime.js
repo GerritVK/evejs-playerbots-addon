@@ -1,0 +1,261 @@
+"use strict";
+
+// The server side of the director process (playerBotDirectorProcess.worker.js).
+// Every TICK_MS it sends the worker a small snapshot (idle bots, how many work,
+// server load); the worker answers with the bots to try now. The server then
+// runs the normal job choice for just those bots and reports what happened.
+// So the server never scans the whole roster for work, and the pace, the mix
+// and the retries are decided outside it.
+//
+// While the process is down (crashed, restarting) no new jobs are given out;
+// running jobs carry on. Turning the setting off brings back the old
+// in-server director.
+
+const path = require("path");
+
+const TICK_MS = 5_000;
+const RESTART_MS = 5_000;
+const WORKER = path.join(__dirname, "playerBotDirectorProcess.worker.js");
+
+const lazy = (file) => { let cached; return () => (cached ||= require(file)); };
+const deps = {
+  bots: lazy("./playerBotRuntime"),
+  director: lazy("./playerBotDirectorRuntime"),
+  space: lazy("./playerBotSpaceRuntime"),
+  capacity: lazy("./playerBotCapacityRuntime"),
+  config: lazy("./playerBotConfigurationRuntime"),
+  load: lazy("./playerBotLoadController"),
+  fork: () => require("child_process").fork,
+};
+
+const state = {
+  child: null, ready: false, pid: 0, startedAt: 0, restarts: 0, lastExit: null, lastError: null,
+  timer: null, restartTimer: null, seq: 0, executing: false, worker: null, snapshot: null,
+  lastBatch: null, totals: { batches: 0, tried: 0, assigned: 0, nothing: 0, failed: 0, skipped: 0 },
+};
+
+function positive(value) {
+  const number = Math.trunc(Number(value) || 0);
+  return number > 0 ? number : 0;
+}
+
+function settings() {
+  try { return deps.config().getSettings(); } catch (_) { return {}; }
+}
+
+// The process owns job assignment unless the setting turns it off.
+function enabled() {
+  return settings().directorProcessEnabled !== false;
+}
+
+function roster() {
+  const runtime = deps.bots();
+  return typeof runtime.getPlanningRoster === "function" ? runtime.getPlanningRoster() : runtime.listBots();
+}
+
+function log(level, message) {
+  try { require("../../utils/logger")[level](`[PlayerBots] ${message}`); } catch (_) { /* no logger */ }
+}
+
+function spawn() {
+  if (state.child || !enabled()) return;
+  let child;
+  try {
+    child = deps.fork()(WORKER, [], { stdio: ["ignore", "inherit", "inherit", "ipc"], execArgv: [], env: { ...process.env } });
+  } catch (error) {
+    state.lastError = `fork: ${error.message}`;
+    scheduleRestart();
+    return;
+  }
+  state.child = child;
+  state.ready = false;
+  state.startedAt = Date.now();
+  child.on("message", onMessage);
+  child.on("error", (error) => { state.lastError = String(error && error.message || error).slice(0, 200); });
+  child.on("exit", (code, signal) => {
+    if (state.child !== child) return;
+    state.child = null;
+    state.ready = false;
+    state.executing = false;
+    state.lastExit = { at: new Date().toISOString(), code, signal };
+    log("warn", `Director process exited (code ${code}, signal ${signal || "none"}); new jobs wait until it restarts.`);
+    scheduleRestart();
+  });
+}
+
+function scheduleRestart() {
+  if (state.restartTimer || !enabled()) return;
+  state.restartTimer = setTimeout(() => {
+    state.restartTimer = null;
+    state.restarts += 1;
+    spawn();
+  }, RESTART_MS);
+  if (state.restartTimer.unref) state.restartTimer.unref();
+}
+
+function send(message) {
+  if (!state.child || !state.child.connected) return false;
+  try { state.child.send(message); return true; } catch (error) { state.lastError = `send: ${error.message}`; return false; }
+}
+
+function buildSnapshot(now = Date.now()) {
+  const bots = roster();
+  const entries = deps.director().listActiveWorkEntries();
+  const working = new Set(entries.map((entry) => positive(entry.characterID)));
+  let humanControlled = new Set();
+  try { humanControlled = deps.capacity().getHumanControlledBotIDs(bots); } catch (_) { humanControlled = new Set(); }
+  const idle = [];
+  const rosterBySpecialty = {};
+  const workingBySpecialty = {};
+  for (const bot of bots) {
+    const id = positive(bot.characterID);
+    if (!id) continue;
+    const specialty = String(bot.specialty || "other");
+    rosterBySpecialty[specialty] = (rosterBySpecialty[specialty] || 0) + 1;
+    if (working.has(id)) { workingBySpecialty[specialty] = (workingBySpecialty[specialty] || 0) + 1; continue; }
+    if (bot.status === "paused" || bot.autonomyPaused === true || humanControlled.has(id)) continue;
+    idle.push({ id, specialty });
+  }
+  const kinds = {};
+  let simulated = 0;
+  for (const entry of entries) {
+    kinds[entry.kind] = (kinds[entry.kind] || 0) + 1;
+    if (String(entry.stage || "").startsWith("sim-")) simulated += 1;
+  }
+  let load = {};
+  try { load = deps.load().getPlayerBotLoadController().getStatus(); } catch (_) { load = {}; }
+  const config = settings();
+  const autowork = (() => { try { return deps.director().isEnabled(); } catch (_) { return true; } })();
+  return {
+    now,
+    tickSeconds: TICK_MS / 1000,
+    maxOnline: positive(config.maxOnline) || 300,
+    load: { eventLoopP95Ms: Number(load.eventLoopP95Ms) || 0, processCpuPercent: Number(load.processCpuPercent) || 0, pauseLowPriorityWork: load.pauseLowPriorityWork === true },
+    working: working.size,
+    idle: autowork ? idle : [],
+    rosterBySpecialty,
+    workingBySpecialty,
+    _summary: { roster: bots.length, idle: idle.length, working: working.size, simulated, kinds, autowork },
+  };
+}
+
+function tick() {
+  if (!enabled()) { stopChild(); return; }
+  if (!state.child) { spawn(); return; }
+  if (!state.ready || state.executing) return;
+  let snapshot;
+  try { snapshot = buildSnapshot(); } catch (error) { state.lastError = `snapshot: ${error.message}`; return; }
+  const { _summary, ...payload } = snapshot;
+  state.snapshot = { at: snapshot.now, ..._summary };
+  state.seq += 1;
+  send({ type: "snapshot", seq: state.seq, snapshot: payload });
+}
+
+function onMessage(message) {
+  if (!message || typeof message !== "object") return;
+  if (message.type === "ready") { state.ready = true; state.pid = positive(message.pid); log("info", `Director process ready (pid ${state.pid}).`); return; }
+  if (message.type === "status") { state.worker = message.status || null; return; }
+  if (message.type === "error") { state.lastError = String(message.message || "").slice(0, 300); return; }
+  if (message.type === "plan") {
+    state.worker = message.status || state.worker;
+    const ids = (Array.isArray(message.characterIDs) ? message.characterIDs : []).map(positive).filter(Boolean);
+    if (!ids.length) return;
+    state.executing = true;
+    execute(ids).catch((error) => { state.lastError = `execute: ${error.message}`; })
+      .finally(() => { state.executing = false; });
+  }
+}
+
+// What the director made of each planned bot, read from its saved assignment.
+function classify(id, startedAt) {
+  const director = deps.director();
+  let entry = {};
+  try { entry = director.getBotDirectorAssignment(id) || {}; } catch (_) { entry = {}; }
+  const message = String(entry.lastMessage || "");
+  if (Number(entry.lastAssignedAt) >= startedAt) {
+    return Number(entry.cooldownUntil) > Date.now()
+      ? { id, outcome: "failed", kind: entry.lastAssignment || "", reason: message }
+      : { id, outcome: "assigned", kind: entry.lastAssignment || "" };
+  }
+  if (Number(entry.noWorkUntil) > startedAt + 60_000) return { id, outcome: "nothing", reason: message || "nothing fits" };
+  return { id, outcome: "skipped", reason: "not eligible right now" };
+}
+
+async function execute(ids) {
+  const startedAt = Date.now();
+  const all = roster();
+  const byID = new Map(all.map((bot) => [positive(bot.characterID), bot]));
+  const bots = ids.map((id) => byID.get(id)).filter(Boolean);
+  if (bots.length) {
+    await deps.director().runDirector(bots, {
+      allBots: all,
+      skipGlobalMaintenance: true,
+      plannedByProcess: true,
+      fallback: true,
+      maxAttempts: bots.length,
+    });
+  }
+  const results = ids.map((id) => (byID.has(id) ? classify(id, startedAt) : { id, outcome: "skipped", reason: "left the roster" }));
+  const assigned = results.filter((result) => result.outcome === "assigned").map((result) => result.id);
+  if (assigned.length) {
+    try { deps.space().admitForWork(assigned); } catch (error) { state.lastError = `admit: ${error.message}`; }
+  }
+  send({ type: "results", now: Date.now(), results });
+  const counts = { assigned: 0, nothing: 0, failed: 0, skipped: 0 };
+  for (const result of results) counts[result.outcome] = (counts[result.outcome] || 0) + 1;
+  state.lastBatch = { at: new Date(startedAt).toISOString(), size: ids.length, ms: Date.now() - startedAt, ...counts };
+  state.totals.batches += 1;
+  state.totals.tried += ids.length;
+  for (const key of Object.keys(counts)) state.totals[key] += counts[key];
+}
+
+// A bot that just finished a job is tried first in the next plan.
+function noteIdle(characterID) {
+  const id = positive(characterID);
+  if (id) send({ type: "idle", characterIDs: [id] });
+}
+
+function stopChild() {
+  if (state.restartTimer) { clearTimeout(state.restartTimer); state.restartTimer = null; }
+  const child = state.child;
+  state.child = null;
+  state.ready = false;
+  if (child) { try { child.kill(); } catch (_) { /* gone */ } }
+}
+
+function start() {
+  if (state.timer) return;
+  if (enabled()) spawn();
+  state.timer = setInterval(tick, TICK_MS);
+  if (state.timer.unref) state.timer.unref();
+}
+
+function stop() {
+  if (state.timer) { clearInterval(state.timer); state.timer = null; }
+  stopChild();
+}
+
+function status() {
+  let online = 0;
+  let inSpace = 0;
+  try { online = deps.space().getConnectedBotCharacterIDs().size; } catch (_) { online = 0; }
+  try { inSpace = Number(deps.space().getStatusSummary().activeActors) || 0; } catch (_) { inSpace = 0; }
+  return {
+    enabled: enabled(),
+    running: Boolean(state.child && state.ready),
+    pid: state.pid || null,
+    startedAt: state.startedAt ? new Date(state.startedAt).toISOString() : null,
+    restarts: state.restarts,
+    lastExit: state.lastExit,
+    lastError: state.lastError,
+    tickSeconds: TICK_MS / 1000,
+    online,
+    inSpace,
+    snapshot: state.snapshot,
+    worker: state.worker,
+    lastBatch: state.lastBatch,
+    totals: state.totals,
+  };
+}
+
+module.exports = { start, stop, enabled, noteIdle, status, _testing: { state, deps, buildSnapshot, classify, execute, onMessage } };

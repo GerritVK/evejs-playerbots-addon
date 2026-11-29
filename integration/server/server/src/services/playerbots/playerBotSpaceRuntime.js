@@ -564,6 +564,31 @@ function getHumanConnectedCorporationIDs() {
   return corporationIDs;
 }
 
+const ADMITTED_TTL_MS = 10 * 60_000;
+const admittedForWork = new Map(); // characterID -> admittedAt
+
+function directorProcessOwnsWork() {
+  try { return require("./playerBotDirectorProcessRuntime").enabled(); } catch (_) { return false; }
+}
+
+// The director process started work for these pilots: put them online now
+// instead of at the next 30-second reconcile.
+function admitForWork(characterIDs = []) {
+  const now = Date.now();
+  let connected = 0;
+  for (const raw of characterIDs) {
+    const id = normalizePositiveID(raw);
+    if (!id) continue;
+    admittedForWork.set(id, now);
+    if (started) desiredConnectedCharacterIDs.add(id);
+    unstartedPlan = null;
+    const bot = playerBots.getBotByCharacterID(id);
+    if (!bot || !started) continue;
+    try { getActorSession(bot); connected += 1; } catch (error) { log.warn(`[PlayerBots] Could not connect char=${id} for new work: ${error.message}`); }
+  }
+  return connected;
+}
+
 function buildConnectionPlan(bots = playerBots.listBots(), options = {}) {
   const capacity = require("./playerBotCapacityRuntime");
   const humanCorporations = options.humanCorporations || getHumanConnectedCorporationIDs();
@@ -584,7 +609,22 @@ function buildConnectionPlan(bots = playerBots.listBots(), options = {}) {
     [...activeWorkCharacterIDs()],
   ];
   if (Array.isArray(options.priorityGroups)) priorityGroups.push(...options.priorityGroups);
+  const priorityOnly = directorProcessOwnsWork();
+  if (priorityOnly) {
+    // Pilots the director process just gave a job, until it shows as work.
+    const now = Date.now();
+    for (const [id, at] of admittedForWork) if (now - at > ADMITTED_TTL_MS) admittedForWork.delete(id);
+    priorityGroups.splice(1, 0, [...admittedForWork.keys()]);
+    // Pilots docked or flying where a player can see them stay online.
+    let watched = new Set();
+    try { watched = require("./playerBotQuietTravelRuntime").watchedSystems(); } catch (_) { watched = new Set(); }
+    if (watched.size) {
+      priorityGroups.push(bots.filter((bot) => watched.has(normalizePositiveID(
+        (getCharacterRecord(bot.characterID) || {}).solarSystemID))).map((bot) => Number(bot.characterID)));
+    }
+  }
   return require("./playerBotConnectionScheduleRuntime").buildConnectionPlan(bots, {
+    priorityOnly,
     priorityGroups,
     nowMs: options.nowMs,
     maxConnected: options.maxConnected,
@@ -618,6 +658,8 @@ function isBotConnectedForWork(characterID, bots = null) {
 }
 
 function nextBotConnectionAtMs(characterID, bots = playerBots.listBots(), nowMs = Date.now()) {
+  // No idle rotation: a pilot with work is online by the next reconcile.
+  if (directorProcessOwnsWork()) return nowMs + 30_000;
   return require("./playerBotConnectionScheduleRuntime").getNextScheduledAtMs(
     characterID,
     bots,
@@ -1730,6 +1772,7 @@ module.exports = {
   getConnectedBotCharacterIDs,
   getConnectionPlan: (bots, options) => buildConnectionPlan(bots || playerBots.listBots(), options || {}),
   isBotConnectedForWork,
+  admitForWork,
   getActorSpace,
   getNearbyPirateNpcCount,
   getActorSession,

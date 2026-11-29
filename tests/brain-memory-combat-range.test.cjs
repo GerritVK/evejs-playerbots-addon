@@ -380,3 +380,68 @@ test("recall spreads a crowded home over the nearest systems with room", () => {
   assert.equal(per[300], undefined); // low security is skipped from a high-security home
   assert.equal(per[400], 12);
 });
+
+test("director planner: paces, mixes specialties, backs off and follows load", () => {
+  const { createPlanner } = require(`${root}playerBotDirectorPlanner`);
+  const planner = createPlanner({ random: () => 0.5 });
+  const idle = [];
+  for (let i = 1; i <= 900; i += 1) idle.push({ id: i, specialty: i <= 600 ? "mining" : "security" });
+  const snap = (extra = {}) => ({ now: 1_000_000, tickSeconds: 5, maxOnline: 5000, load: {}, working: 0, idle,
+    rosterBySpecialty: { mining: 600, security: 300 }, workingBySpecialty: { mining: 0, security: 0 }, ...extra });
+  const first = planner.plan(snap());
+  assert.equal(first.length, 5); // 900 idle over 15 min at 5 s ticks
+  // Even mix: both specialties get turns although mining has twice the bots.
+  assert.ok(first.some((id) => id > 600) && first.some((id) => id <= 600));
+  planner.report(first.map((id) => ({ id, outcome: "nothing" })), 1_000_000);
+  const second = planner.plan(snap({ now: 1_005_000 }));
+  assert.ok(second.every((id) => !first.includes(id))); // backing off 90 s
+  planner.report([{ id: first[0], outcome: "failed" }], 1_100_000); // second miss: about 3 min
+  const row = planner._state.bots.get(first[0]);
+  assert.ok(row.nextTryAt - 1_100_000 >= 150_000 && row.nextTryAt - 1_100_000 <= 210_000);
+  planner.noteIdle(77);
+  assert.ok(planner.plan(snap({ now: 1_010_000 })).includes(77)); // just finished: first in line
+  // Lag shrinks the cap, and the cap limits new work.
+  for (let i = 0; i < 40; i += 1) planner.plan(snap({ now: 1_020_000 + i, load: { eventLoopP95Ms: 900 }, working: 0 }));
+  const capped = planner.status(1_030_000).cap;
+  assert.ok(capped < 5000);
+  assert.equal(planner.plan(snap({ now: 1_040_000, working: 6000, load: { eventLoopP95Ms: 900 } })).length, 0);
+});
+
+test("connection plan: priority only puts no idle rotation online", () => {
+  const configPath = require.resolve(`${root}playerBotConfigurationRuntime`);
+  if (!require.cache[configPath]) {
+    require.cache[configPath] = { id: configPath, filename: configPath, loaded: true, exports: { getSettings: () => ({ maxOnline: 20, connectionWindowMs: 600_000 }) } };
+  }
+  const schedule = require(`${root}playerBotConnectionScheduleRuntime`);
+  const bots = Array.from({ length: 50 }, (_, i) => ({ characterID: i + 1, specialty: "mining", corporationID: 1 }));
+  const rotating = schedule.buildConnectionPlan(bots, { maxConnected: 20, windowMs: 600_000, priorityGroups: [[1, 2, 3]] });
+  const only = schedule.buildConnectionPlan(bots, { maxConnected: 20, windowMs: 600_000, priorityGroups: [[1, 2, 3]], priorityOnly: true });
+  assert.ok(rotating.selectedCount > 10); // the idle rotation fills the rest
+  assert.deepEqual([...only.characterIDs].sort((a, b) => a - b), [1, 2, 3]);
+});
+
+test("director process runtime: runs the planned bots and reports each outcome", async () => {
+  const runtime = require(`${root}playerBotDirectorProcessRuntime`);
+  const d = runtime._testing.deps;
+  const entries = {};
+  const admitted = [];
+  const sent = [];
+  d.bots = () => ({ listBots: () => [1, 2, 3].map((id) => ({ characterID: id, characterName: `B${id}`, specialty: "mining" })) });
+  d.director = () => ({
+    runDirector: async (bots) => {
+      const now = Date.now();
+      entries[1] = { lastAssignedAt: now, cooldownUntil: 0, lastAssignment: "mine" };
+      entries[2] = { lastAssignedAt: now, cooldownUntil: now + 90_000, lastAssignment: "upgrade", lastMessage: "no market" };
+      entries[3] = { noWorkUntil: now + 90_000, lastMessage: "No work" };
+      return { assigned: 1, ran: bots.length };
+    },
+    getBotDirectorAssignment: (id) => entries[id] || {},
+  });
+  d.space = () => ({ admitForWork: (ids) => admitted.push(...ids) });
+  runtime._testing.state.child = { connected: true, send: (m) => sent.push(m) };
+  await runtime._testing.execute([1, 2, 3, 9]);
+  const results = sent.find((m) => m.type === "results").results;
+  assert.deepEqual(results.map((r) => r.outcome), ["assigned", "failed", "nothing", "skipped"]);
+  assert.deepEqual(admitted, [1]);
+  runtime._testing.state.child = null;
+});

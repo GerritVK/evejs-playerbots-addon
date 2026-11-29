@@ -88,7 +88,9 @@ function buildConnectionPlan(bots, options = {}) {
     );
   }
   prioritized.forEach(add);
-  scheduled.forEach(add);
+  // "Online means working": only the priority groups (pilots with work, near
+  // players, or tied to a human) are online; no idle rotation fills the rest.
+  if (options.priorityOnly !== true) scheduled.forEach(add);
 
   const selectedPriorityIDs = new Set(prioritized.map((bot) => Number(bot.characterID)));
   const nextRotationAtMs = (windowNumber + 1) * windowMs;
