@@ -578,6 +578,19 @@ function choosePostCapacityAssignment(assignment, systemCount, limit, humanContr
 // reach a less crowded one.
 const RELOCATION_SPREAD_HOPS = 4;
 
+// With GM assistance on, a docked pilot leaving a crowded system is moved
+// at once instead of flying out. Returns true when it was moved.
+function gmRelocate(bot, stationID) {
+  try {
+    if (require("./playerBotConfigurationRuntime").getSettings().gmAssistEnabled !== true) return false;
+    const character = readSharedCharacterRecord(bot.characterID) || {};
+    if (!Number(character.stationID || character.structureID) || !Number(stationID)) return false;
+    const session = require("./playerBotSpaceRuntime").getActorSession(bot);
+    const result = require("../../space/transitions").jumpSessionToStation(session, Number(stationID));
+    return !(result && result.success === false);
+  } catch (_) { return false; }
+}
+
 function findRelocationStation(bot, rosterCounts, options = {}) {
   const worldData = require("../../space/worldData");
   const character = readSharedCharacterRecord(bot.characterID) || {};
@@ -2588,6 +2601,8 @@ async function runDirectorInternal(bots = [], options = {}) {
       })
       : assignment.kind === "sovereignty"
       ? require("./playerBotSovereigntyRuntime").startOperation(bot.characterName, assignment.objective, { autonomous: true })
+      : assignment.kind === "relocate" && gmRelocate(bot, assignment.stationID)
+      ? { success: true, message: `GM assistance moved ${bot.characterName} to station ${assignment.stationID} out of a crowded system.` }
       : assignment.kind === "relocate"
       ? operationRuntime.startRelocation(bot.characterName, assignment.stationID, assignment.home === true ? { home: true } : {})
       : assignment.kind === "mine" && assignment.territorialBase

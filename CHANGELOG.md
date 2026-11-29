@@ -5,6 +5,12 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Up to 100 working bots per system** (was 30). A setting saved at the
+  old default of 30 reads as 100 until someone saves it again. The recall
+  fills each system to 80. With GM assistance on, a docked pilot leaving a
+  crowded system is moved at once, and a purchase trip stuck for an hour
+  gets its ship where the pilot is docked (paid at market prices).
+
 - **Recall spreads the bots out.** A recall used to put every pilot in its
   HQ system; with hundreds there the director treated the system as over its
   per-system limit and gave almost nobody work, so the bots sat docked. Each

@@ -2731,6 +2731,19 @@ async function advanceUpgrade(operation, bot) {
       saveOperation(operation);
     } else if (["to-market", "buy", "collect-hull"].includes(operation.stage) &&
         Date.now() - Number(operation.progressAtMs) > UPGRADE_STALL_MS) {
+      // With GM assistance on, a docked pilot gets the ship where it is (paid
+      // from its wallet at market prices) instead of giving up.
+      const dockedAt = Number(here.stationID || here.structureID) || 0;
+      let gm = null;
+      try { gm = require("./playerBotGmOutfitRuntime"); } catch (_) { gm = null; }
+      if (dockedAt && gm && typeof gm.enabled === "function" && gm.enabled()) {
+        const rung = { ...operation, name: String(operation.name || "ship") };
+        const role = operation.role || "security";
+        const outcome = block(operation, "blocked", `No progress in the ${operation.stage} stage for an hour; GM assistance supplies ${rung.name} at ${dockedAt}.`);
+        const later = setTimeout(() => { gm.outfit(bot, { role, rung, stationID: dockedAt, catalog: false }).catch(() => {}); }, 5_000);
+        if (later.unref) later.unref();
+        return outcome;
+      }
       noteDoctrineMiss(bot.characterID, operation.hullTypeID);
       return block(operation, "blocked", `No progress in the ${operation.stage} stage for an hour; giving up on ${operation.name} for now.`);
     }
