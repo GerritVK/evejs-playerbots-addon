@@ -1972,6 +1972,14 @@ function selectBootstrapRung(role, currentIndex, balance, ladder = SHIP_LADDER[r
 function nextShipUpgrade(bot, role = "mining", options = {}) {
   const character = getCharacterRecord(bot.characterID) || {};
   const currentHull = Number(character.shipTypeID) || 0;
+  // A community fit from GM outfitting is kept: it is restocked, never traded
+  // down for a ladder hull.
+  let catalogRung = null;
+  try { catalogRung = require("./playerBotFitCatalogRuntime").ladderRungFor(bot, role, currentHull); } catch (_) { catalogRung = null; }
+  if (catalogRung) {
+    if (hasRoleShipFit(bot, role, { allowPartialDrones: true })) return null;
+    return canUseRung(bot, catalogRung) ? { ...catalogRung, replenishOnly: true } : null;
+  }
   const ladder = roleLadder(role, bot);
   let currentIndex = ladder.findIndex((rung) => rung.hullTypeID === currentHull);
   // A trader in another race's hauler climbs from that hauler's tier.
@@ -2211,12 +2219,22 @@ function queueUpgradeForMarketCapacity(characterID, reason, retryAfterAtMs = Dat
   return { success: true, operation };
 }
 
+// The rung for the hull a bot flies: its community (catalog) fit when GM
+// outfitting gave it one, otherwise the role ladder's rung for that hull.
+function roleRungForShip(bot, role, shipTypeID) {
+  try {
+    const catalog = require("./playerBotFitCatalogRuntime").ladderRungFor(bot, role, shipTypeID);
+    if (catalog) return catalog;
+  } catch (_) { /* the ladder still applies */ }
+  return (SHIP_LADDER[role] || []).map(resolveShipLadderRung).filter(Boolean)
+    .find((entry) => Number(entry.hullTypeID) === Number(shipTypeID)) || null;
+}
+
 function hasRoleShipFit(bot, role, options = {}) {
   // A fleet command ship (Orca, Rorqual) is a mining ship for every purpose.
   if (role === "mining" && hasRoleShipFit(bot, "mining-command", options)) return true;
-  const ladder = (SHIP_LADDER[role] || []).map(resolveShipLadderRung).filter(Boolean);
   const character = getCharacterRecord(bot && bot.characterID) || {};
-  const rung = ladder.find((entry) => Number(entry.hullTypeID) === Number(character.shipTypeID));
+  const rung = roleRungForShip(bot, role, character.shipTypeID);
   if (!rung || !canUseRung(bot, rung)) return false;
   const itemStore = require("../inventory/itemStore");
   const fitting = require("../fitting/liveFittingState");
@@ -2270,6 +2288,9 @@ function hasRoleShipFit(bot, role, options = {}) {
   const requiredCargo = new Map();
   for (const typeID of rung.cargoTypeIDs || []) requiredCargo.set(Number(typeID), (requiredCargo.get(Number(typeID)) || 0) + 1);
   if ([...requiredCargo].some(([typeID, quantity]) => (cargoCounts.get(typeID) || 0) < quantity)) return false;
+  // Community fits only need some of each charge left; guns empty it as they fire.
+  const fitCharges = rung.fitCargoPlan || [];
+  if (fitCharges.length && !fitCharges.some((entry) => (cargoCounts.get(Number(entry.typeID)) || 0) > 0)) return false;
   if (["security", "piracy"].includes(role)) {
     const requiredDroneTypes = new Map();
     for (const typeID of rung.droneTypeIDs || []) requiredDroneTypes.set(Number(typeID), (requiredDroneTypes.get(Number(typeID)) || 0) + 1);
@@ -2296,8 +2317,7 @@ function hasRoleShipFit(bot, role, options = {}) {
 
 function getRoleShipFitProfile(bot, role) {
   const character = getCharacterRecord(bot && bot.characterID) || {};
-  const rung = (SHIP_LADDER[role] || []).map(resolveShipLadderRung).filter(Boolean)
-    .find((entry) => Number(entry.hullTypeID) === Number(character.shipTypeID));
+  const rung = roleRungForShip(bot, role, character.shipTypeID);
   if (!rung) return null;
   const itemStore = require("../inventory/itemStore");
   const shipID = Number(character.shipID) || 0;
@@ -2320,6 +2340,7 @@ function getRoleShipFitProfile(bot, role) {
     ...rung,
     droneControlRange: fitSnapshot.success ? fitSnapshot.fit.droneControlRange : null,
     shieldResistances: fitSnapshot.success ? fitSnapshot.fit.shieldResistances : {},
+    tankResistances: fitSnapshot.success ? fitSnapshot.fit.tankResistances : {},
     requiredDroneTypes: (rung.droneTypeIDs || []).reduce((counts, typeID) => {
       counts.set(Number(typeID), (counts.get(Number(typeID)) || 0) + 1);
       return counts;
@@ -3102,6 +3123,8 @@ async function advanceUpgrade(operation, bot) {
     if (finalOnlineFailures.length) {
       return failFit("holding", `${finalOnlineFailures.length} combat fit module(s) remain offline.`);
     }
+    // Load the guns and launchers from the cargo, as a pilot does before undocking.
+    try { require("./playerBotCombatRangeRuntime").loadEmptyWeapons(bot, session, shipID); } catch (_) { /* loaded in space instead */ }
     const resumed = prepareResumedCombat(operation);
     if (resumed) {
       record(resumed, `Combat fit replenished at ${operation.marketStationID}; returning to ${resumed.siteLabel || "the same anomaly"} to finish it.`);
@@ -3139,6 +3162,9 @@ function startSeededShipUpgrade(botQuery, role, rung, stationID) {
     moduleTypeIDs: [...(rung.moduleTypeIDs || [])],
     droneTypeIDs: [...(rung.droneTypeIDs || [])],
     cargoTypeIDs: [...(rung.cargoTypeIDs || [])],
+    ...(Array.isArray(rung.fitSlotPlan) ? { fitSlotPlan: rung.fitSlotPlan.map((entry) => ({ ...entry })) } : {}),
+    ...(Array.isArray(rung.fitCargoPlan) ? { fitCargoPlan: rung.fitCargoPlan.map((entry) => ({ ...entry })) } : {}),
+    ...(Array.isArray(rung.fighterTypeIDs) && rung.fighterTypeIDs.length ? { fighterTypeIDs: [...rung.fighterTypeIDs] } : {}),
     replenishOnly: false,
     marketStationID: normalizePositiveInteger(stationID),
     maxSpend: 0,
@@ -3174,6 +3200,9 @@ function startShipUpgrade(botQuery, role = "mining", options = {}) {
     moduleTypeIDs: [...(rung.moduleTypeIDs || [])],
     droneTypeIDs: [...(rung.droneTypeIDs || [])],
     cargoTypeIDs: [...(rung.cargoTypeIDs || [])],
+    ...(Array.isArray(rung.fitSlotPlan) ? { fitSlotPlan: rung.fitSlotPlan.map((entry) => ({ ...entry })) } : {}),
+    ...(Array.isArray(rung.fitCargoPlan) ? { fitCargoPlan: rung.fitCargoPlan.map((entry) => ({ ...entry })) } : {}),
+    ...(Array.isArray(rung.fighterTypeIDs) && rung.fighterTypeIDs.length ? { fighterTypeIDs: [...rung.fighterTypeIDs] } : {}),
     replenishOnly: rung.replenishOnly === true,
     marketStationID: normalizePositiveInteger(options.marketStationID) || findUpgradeMarketStation(bot, rung),
     maxSpend: Math.round(maxSpend * 100) / 100,

@@ -19,6 +19,10 @@ const ATTRIBUTE_FALLBACKS = Object.freeze({
   shieldExplosiveDamageResonance: 272,
   shieldKineticDamageResonance: 273,
   shieldThermalDamageResonance: 274,
+  armorEmDamageResonance: 267,
+  armorExplosiveDamageResonance: 268,
+  armorKineticDamageResonance: 269,
+  armorThermalDamageResonance: 270,
 });
 
 function attributeValue(attributes, name, fallback = 0) {
@@ -61,8 +65,17 @@ function calculateCapacitorUse(bot, shipID, modules) {
       fitting.typeHasEffectName(module.typeID, "launcherFitted");
     if (offensiveWeapon) {
       const charge = fitting.getLoadedChargeByFlag(bot.characterID, shipID, module.flagID);
-      if (!charge || itemUnits(charge) < 100) {
-        problems.push(`weapon module ${module.itemID} needs at least 100 loaded charges`);
+      // A full load or 100 charges, whichever is fewer: a heavy launcher
+      // holds about 45 missiles, a large turret fewer than 100 rounds.
+      let needed = 100;
+      if (charge) {
+        const capacity = Number(fitting.getTypeAttributeValue(module.typeID, "capacity")) || 0;
+        const type = require("../inventory/itemTypeRegistry").resolveItemByTypeID(Number(charge.typeID)) || {};
+        const volume = Number(type.volume) || 0;
+        if (capacity > 0 && volume > 0) needed = Math.max(1, Math.min(100, Math.floor((capacity + 1e-9) / volume)));
+      }
+      if (!charge || itemUnits(charge) < needed) {
+        problems.push(`weapon module ${module.itemID} needs at least ${needed} loaded charges`);
       }
     }
   }
@@ -122,9 +135,20 @@ function buildCombatFitSnapshot(bot, entity, state = {}) {
     const resonance = attributeValue(attributes, name, NaN);
     if (Number.isFinite(resonance)) resistances[damageType] = Math.max(0, Math.min(1, 1 - resonance));
   }
+  const armorResistances = {};
+  for (const damageType of ["em", "explosive", "kinetic", "thermal"]) {
+    const resonance = attributeValue(attributes, `armor${damageType[0].toUpperCase()}${damageType.slice(1)}DamageResonance`, NaN);
+    if (Number.isFinite(resonance)) armorResistances[damageType] = Math.max(0, Math.min(1, 1 - resonance));
+  }
+  const armorHPValue = attributeValue(attributes, "armorHP", 0);
+  // An armor-tanked ship is judged by its armor; a shield ship by its shield.
+  const tankResistances = armorHPValue > shieldCapacity * 1.2 && Object.keys(armorResistances).length === 4
+    ? armorResistances : resistances;
   const fit = {
     shipID,
     shipTypeID,
+    armorResistances,
+    tankResistances,
     modules,
     moduleTypeIDs: modules.map((module) => Number(module.typeID)),
     totalDrones,

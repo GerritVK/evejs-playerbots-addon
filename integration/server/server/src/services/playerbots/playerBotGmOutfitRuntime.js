@@ -34,6 +34,7 @@ const deps = {
   economy: lazy("./playerBotEconomyRuntime"),
   wallet: lazy("../account/walletState"),
   registry: lazy("../inventory/itemTypeRegistry"),
+  catalog: lazy("./playerBotFitCatalogRuntime"),
 };
 
 function enabled() {
@@ -93,14 +94,19 @@ function skillsFor(rung) {
       visit(skillTypeID, depth + 1);
     }
   };
-  for (const typeID of [rung.hullTypeID, ...(rung.moduleTypeIDs || []), ...(rung.droneTypeIDs || [])]) visit(Number(typeID), 0);
+  for (const typeID of [rung.hullTypeID, ...(rung.moduleTypeIDs || []), ...(rung.droneTypeIDs || []),
+    ...(rung.fighterTypeIDs || []), ...(rung.fitCargoPlan || []).map((entry) => entry.typeID)]) visit(Number(typeID), 0);
   return [...required].map(([typeID, level]) => ({ typeID, level }));
 }
 
 function partCounts(rung) {
   const counts = new Map();
-  for (const typeID of [...(rung.moduleTypeIDs || []), ...(rung.droneTypeIDs || []), ...(rung.cargoTypeIDs || [])]) {
+  for (const typeID of [...(rung.moduleTypeIDs || []), ...(rung.droneTypeIDs || []), ...(rung.fighterTypeIDs || []), ...(rung.cargoTypeIDs || [])]) {
     counts.set(Number(typeID), (counts.get(Number(typeID)) || 0) + 1);
+  }
+  for (const entry of rung.fitCargoPlan || []) {
+    const typeID = Number(entry.typeID);
+    counts.set(typeID, (counts.get(typeID) || 0) + Math.max(0, Math.trunc(Number(entry.quantity) || 0)));
   }
   return counts;
 }
@@ -129,6 +135,18 @@ function plan(bot) {
   // Near players pilots are "real": no GM help.
   if (!deps.fidelity().shouldSimulate(positive(character.solarSystemID), { characterID: id })) return null;
   const role = roleFor(bot);
+  // Fighters fly real fits from the community catalog (guns, missiles or
+  // drones, with their charges); the ladder is the fallback.
+  if (role === "security" || role === "piracy") {
+    let fit = null;
+    try {
+      if (deps.catalog().ladderRungFor(bot, role, character.shipTypeID)) return null; // already in one
+      // Killmail fits can carry faction and officer modules: keep the bill sane.
+      const cap = role === "security" ? 1_500_000_000 : 600_000_000;
+      fit = deps.catalog().pick(bot, role, { accept: (rung) => costOf(rung) <= cap });
+    } catch (_) { fit = null; }
+    if (fit && positive(character.shipTypeID) !== positive(fit.hullTypeID)) return { role, rung: fit, stationID, catalog: true };
+  }
   const rung = targetRung(bot, role);
   if (!rung || positive(character.shipTypeID) === positive(rung.hullTypeID)) return null;
   // Already flying something as good on the same ladder: leave it.
@@ -183,6 +201,9 @@ async function outfit(bot, planned) {
   const paid = await charge(bot, cost, `GM outfitting: ${rung.name}`);
   const started = deps.operations().startSeededShipUpgrade(bot.characterName, role === "mining-command" ? "mining-command" : role, rung, stationID);
   if (!started || !started.success) return started || { success: false, message: "The upgrade could not start." };
+  if (planned.catalog) {
+    try { deps.catalog().remember(bot, role, rung); } catch (_) { /* next plan retries */ }
+  }
   return { success: true, operation: started.operation,
     message: `GM outfitting: ${rung.name} with ${skills.length} skill(s) at ${stationID}; charged ${paid.toLocaleString("en-US")} of ${cost.toLocaleString("en-US")} ISK.` };
 }

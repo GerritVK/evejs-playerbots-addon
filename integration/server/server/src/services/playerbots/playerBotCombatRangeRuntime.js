@@ -180,6 +180,9 @@ function pickAmmo(bot, attached, distance) {
   const characterID = positive(bot.characterID);
   if (Date.now() - Number(lastSwap.get(characterID) || 0) < SWAP_EVERY_MS) return 0;
   const shipID = positive(attached.entity.itemID);
+  // Empty guns first (a reload after the cargo ran dry, or a fresh fit).
+  const refilled = loadEmptyWeapons(bot, attached.session, shipID, Math.max(1_000, Number(distance) || 15_000));
+  if (refilled) { lastSwap.set(characterID, Date.now()); return refilled; }
   const current = profile(bot, shipID, attached.entity);
   if (!current || !current.hasTurrets) return 0;
   const ship = snapshotFor(bot, shipID);
@@ -211,7 +214,35 @@ function pickAmmo(bot, attached, distance) {
   return swapped;
 }
 
+// Load every gun and launcher that has nothing in it with the cargo charge
+// best at middling range (or, for missiles, the one that hits hardest).
+function loadEmptyWeapons(bot, session, shipID, distance = 15_000) {
+  if (!bot || !session || !positive(shipID)) return 0;
+  const characterID = positive(bot.characterID);
+  const ship = snapshotFor(bot, positive(shipID));
+  if (!ship) return 0;
+  const modules = (deps.fitting().getFittedModuleItems(characterID, positive(shipID)) || [])
+    .filter((module) => isWeapon(positive(module.typeID)));
+  let loaded = 0;
+  const groups = new Map(); // one stack per charge type for each weapon kind
+  for (const module of modules) {
+    if (loadedCharge(bot, positive(shipID), module)) continue;
+    const key = positive(module.typeID);
+    if (!groups.has(key)) groups.set(key, chooseCharge(ammoOptions(bot, positive(shipID), module, ship), distance));
+    const best = groups.get(key);
+    if (!best) continue;
+    try {
+      if (!dogma) dogma = new (require("../dogma/dogmaService"))();
+      dogma.Handle_LoadAmmo([positive(shipID), [positive(module.itemID)], [best.chargeItemID], positive(shipID)], session);
+      loaded += 1;
+    } catch (_) { /* tried again next time */ }
+  }
+  if (loaded) profiles.delete(`${characterID}:${positive(shipID)}`);
+  return loaded;
+}
+
 module.exports = {
+  loadEmptyWeapons,
   ammoOptions,
   chooseCharge,
   pickAmmo,

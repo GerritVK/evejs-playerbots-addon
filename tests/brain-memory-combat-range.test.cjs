@@ -155,3 +155,41 @@ test("a lost ship starts a grudge hunt for three days", () => {
     deps.bots = saved;
   }
 });
+
+test("GM fits come from the community catalog: armed fits only, best classes first", () => {
+  const catalog = require(`${root}playerBotFitCatalogRuntime`);
+  const deps = catalog._testing.deps;
+  const fits = [
+    { name: "FitALL | Ishtar", description: "ship=Ishtar group=Heavy Assault Cruiser provider=x score=900", shipTypeID: 12005 },
+    { name: "FitALL | Zealot", description: "ship=Zealot group=Heavy Assault Cruiser provider=x score=950", shipTypeID: 12003 },
+    { name: "FitALL | Scimitar", description: "ship=Scimitar group=Logistics provider=x score=990", shipTypeID: 11978 },
+    { name: "FitALL | Vagabond", description: "ship=Vagabond group=Heavy Assault Cruiser provider=x score=10", shipTypeID: 11999 },
+  ];
+  const plans = {
+    12005: { moduleTypeIDs: [1, 1], droneTypeIDs: [2448, 2448, 2448, 2448, 2448], cargoPlan: [] },
+    12003: { moduleTypeIDs: [3, 3, 3, 3], droneTypeIDs: [], cargoPlan: [{ typeID: 30, quantity: 4000 }] },
+    11999: { moduleTypeIDs: [4], droneTypeIDs: [], cargoPlan: [] }, // unarmed tackle
+  };
+  deps.fitall = () => fits;
+  deps.planner = () => ({ buildFitPlan: (record) => plans[record.shipTypeID]
+    ? { success: true, plan: { shipTypeID: record.shipTypeID, shipName: record.name.slice(9), fitSlotPlan: [], fighterTypeIDs: [], ...plans[record.shipTypeID] } }
+    : { success: false } });
+  deps.fitting = () => ({
+    typeHasEffectName: (typeID, effect) => typeID === 3 && effect === "turretFitted",
+    getTypeAttributeValue: (typeID, name) => (typeID === 2448 && name === "thermalDamage" ? 10 : 0),
+  });
+  deps.registry = () => ({ resolveItemByTypeID: (typeID) => (typeID === 2448 ? { categoryID: 18, groupID: 100 } : { categoryID: 7 }) });
+  catalog._testing.reset();
+  const picked = new Set();
+  for (let id = 1; id < 200; id += 1) {
+    const rung = catalog.pick({ characterID: id }, "security");
+    if (rung) picked.add(rung.hullTypeID);
+  }
+  assert.ok(picked.has(12003) && picked.has(12005), [...picked].join(","));
+  assert.ok(!picked.has(11999) && !picked.has(11978), "unarmed and logistics fits are never picked");
+  const zealot = catalog._testing.rungFor(1, 4);
+  assert.equal(zealot.weapons, 4);
+  assert.equal(zealot.maxSiteDifficulty, 4);
+  assert.deepEqual(catalog._testing.rungFor(0, 4).droneDamageTypeByID, { 2448: "thermal" });
+  assert.equal(catalog.pick({ characterID: 5 }, "security", { accept: () => false }), null);
+});

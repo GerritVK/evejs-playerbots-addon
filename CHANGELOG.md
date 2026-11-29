@@ -13,6 +13,17 @@ the Windows launcher package adds a fourth number for its own releases.
   falloff; missiles 90% of flight distance; a ship with guns and no drones now
   counts as combat ready. Bots swap turret charges for the hardest-hitting one
   in the cargo that still reaches the target.
+- **Real fits for fighters.** GM outfitting now gives security and piracy
+  pilots a community fit from the bundled FitALL catalog (about 5,300 fits
+  taken from killmails, charges included) instead of a drone-only ladder fit:
+  security mostly Marauders, battleships, command ships and HACs; piracy HACs,
+  T3s, recons and T3 destroyers. Only armed fits (two or more guns or
+  launchers with charges, or four or more combat drones) under 1.5 billion ISK
+  (600 million for piracy) are used. The fit is remembered per pilot, is
+  restocked rather than traded down, loads its guns before undocking, and runs
+  anomalies: gun and missile ships no longer need the "right" drones, armor
+  tanks are judged by their armor, and a weapon needs a full load (or 100
+  charges), not 100 charges a heavy launcher cannot hold.
 - **Grudges and hunts.** A pilot who destroys a bot's ship is hunted by that
   corporation's security and piracy pilots for 3 days while within 5 jumps of
   its home, in low and null security only (a hunt is called off in highsec).

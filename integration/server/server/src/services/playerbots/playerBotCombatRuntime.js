@@ -582,6 +582,8 @@ function findNearestCombatAnomalyBase(bot, fitProfile, maxHops = 20, options = {
     Number(fitProfile.maxWaveThreatScore) || 0,
     Number(fitProfile.maxSiteWaves) || 0,
     fitProfile.shieldResistances || {},
+    fitProfile.tankResistances || {},
+    Number(fitProfile.weapons) || 0,
     fitProfile.droneDamageTypeByID || {},
   ]);
   const targetDifficulty = normalizeID(options.targetDifficulty);
