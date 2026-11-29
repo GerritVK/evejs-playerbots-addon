@@ -26,6 +26,11 @@ const FAILED_SITE_COOLDOWN_MS = 60 * 60 * 1000;
 const combatSiteCache = new Map();
 const combatBaseCache = new Map();
 
+function rosterForReading() {
+  const runtime = require("./playerBotRuntime");
+  return typeof runtime.getPlanningRoster === "function" ? runtime.getPlanningRoster() : runtime.listBots();
+}
+
 function selectAvailableAnomaly(candidates, bot, excludedSiteInstanceIDs = []) {
   const capacity = require("./playerBotCapacityRuntime");
   const controlled = capacity.getHumanControlledBotIDs();
@@ -39,7 +44,8 @@ function selectAvailableAnomaly(candidates, bot, excludedSiteInstanceIDs = []) {
     if (!loads.has(id)) loads.set(id, new Set());
     loads.get(id).add(pilotID);
   };
-  for (const pilot of require("./playerBotRuntime").listBots()) {
+  // The cached read-only roster: this runs for every anomaly choice.
+  for (const pilot of rosterForReading()) {
     add(capacity.getBotSystemID(pilot), Number(pilot.characterID));
   }
   const claims = new Set();
@@ -435,7 +441,7 @@ function findNearestWarBase(bot, maxHops = 20) {
   const startSystemID = getCurrentSystemID(bot);
   if (!startSystemID) return { success: false, message: "Could not determine the bot's current system." };
   // With bot-versus-bot combat on, bot war opponents are targets too.
-  const managedIDs = botVersusBotCombatEnabled() ? new Set() : new Set(require("./playerBotRuntime").listBots()
+  const managedIDs = botVersusBotCombatEnabled() ? new Set() : new Set(rosterForReading()
     .map((entry) => Number(entry.characterID) || 0));
   const wars = require("../corporation/warRuntimeState");
   const characterState = require("../character/characterState");
@@ -1269,6 +1275,30 @@ async function finishSimulatedPatrol(operation, bot, kit) {
   operation.stage = "return";
   record(operation, kit, `Simulated patrol: ${kills} kill(s), ${isk.toLocaleString("en-US")} ISK bounty, loot ${JSON.stringify(loot)}${promoted ? " (cut short: a player came nearby)" : ""}.`);
   return { delayMs: 5_000 };
+}
+
+// Salvage: a patrol salvages its wrecks for what its corporation's industry
+// plan needs (rig materials), about one piece every other kill. It is sold or
+// filed with the rest of the loot.
+function salvagePatrolWrecks(operation, bot, kit) {
+  if (operation.salvaged || !(Number(operation.kills) > 0)) return;
+  operation.salvaged = true;
+  try {
+    const demand = require("./playerBotIndustryChainRuntime").rawDemand(operation.corporationID).salvage || {};
+    const types = Object.keys(demand);
+    if (!types.length) return;
+    const haul = {};
+    for (let kill = 0; kill < Number(operation.kills); kill += 1) {
+      if (Math.random() >= 0.5) continue;
+      const typeID = types[Math.floor(Math.random() * types.length)];
+      haul[typeID] = (haul[typeID] || 0) + 1 + (Math.random() < 0.3 ? 1 : 0);
+    }
+    const grants = Object.entries(haul).map(([typeID, quantity]) => ({ itemType: Number(typeID), quantity }));
+    const shipID = Number((require("../character/characterState").getCharacterRecord(bot.characterID) || {}).shipID) || 0;
+    if (!grants.length || !shipID) return;
+    const result = require("../inventory/itemStore").grantItemsToCharacterLocation(bot.characterID, shipID, kit.inventory.FLAG_CARGO, grants);
+    if (result && result.success !== false) kit.record(operation, `Salvaged the patrol's wrecks: ${JSON.stringify(haul)}.`);
+  } catch (_) { /* salvage is a bonus */ }
 }
 
 // A live patrol reports what it earned so simulated patrols replay it.
@@ -2241,6 +2271,7 @@ async function advanceCombat(operation, bot, kit) {
     }
     if (repaired.repaired) record(operation, kit, `Repaired the combat ship through the station repair service for ${repaired.amount.toFixed(2)} ISK.`);
     observeLivePatrol(operation, bot, kit);
+    salvagePatrolWrecks(operation, bot, kit);
     operation.emergencyRetreat = false;
     operation.emergencyDepartureOrderedAt = null;
     operation.stage = "to-market";

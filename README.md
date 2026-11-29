@@ -420,6 +420,23 @@ rest. This keeps the server's space simulation for the systems players are in.
 | `EVEJS_PLAYER_BOTS_QUIET_SECONDS_PER_JUMP` | `45` | Trip time per jump (5 – 600) |
 | `EVEJS_PLAYER_BOTS_QUIET_BUFFER_JUMPS` | `1` | How far from a player a route counts as watched (0 – 5) |
 
+### Industry chains
+
+Bot-run corporations with a headquarters office build the full production
+tree, from minerals and planetary goods through reactions, components,
+invention and T2/T3 to capitals, for their own pilots' ship ladders first and
+for profit second. Industry pilots work the plan at headquarters with
+corporation blueprints and the Industry hangar (division 3); miners, PI
+pilots, patrols (salvage) and gatherers (gas, moon materials, relics,
+datacores) feed it, and anything short is bought. Output is sold at
+headquarters. `/bots` corp deposit settings still apply.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `EVEJS_PLAYER_BOTS_INDUSTRY_CHAINS` | `1` | `0` turns corporation chains off (the old per-pilot cycle runs instead) |
+| `EVEJS_PLAYER_BOTS_INDUSTRY_SPEED` | `10` | How much faster bot industry jobs finish (1 – 1000); player jobs are unchanged |
+| `EVEJS_PLAYER_BOTS_GATHER_ISK_PER_HOUR` | `20000000` | Value a gathering trip returns per hour of work |
+
 ### Offline simulation
 
 The same rule covers work. A miner or a PvE security patrol about to undock

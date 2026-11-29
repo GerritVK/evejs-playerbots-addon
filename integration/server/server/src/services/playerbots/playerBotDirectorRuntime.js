@@ -499,7 +499,7 @@ function clearColonySetupAssignment(characterID) {
 
 function isProductiveWorkEntry(entry) {
   return entry.source === "cycle" ||
-    ["mine", "sell", "haul", "fulfill", "trade-run", "pi-collect", "combat", "sovereignty", "alliance-courier", "structure-procurement", "structure-deployment", "structure-core-install", "structure-service-provision"]
+    ["mine", "sell", "haul", "fulfill", "trade-run", "pi-collect", "combat", "sovereignty", "alliance-courier", "structure-procurement", "structure-deployment", "structure-core-install", "structure-service-provision", "industry-chain", "gather"]
       .includes(entry.kind);
 }
 
@@ -1507,6 +1507,16 @@ function chooseAssignment(bot, options = {}) {
   if (expiredCorporateOutput && !marketCapacityRetryCoolingDown) {
     return { kind: "sell", corporateListing: true, originStationID: Number(expiredCorporateOutput.stationID) };
   }
+  // Raw materials mining and PI do not cover (gas, moon materials, relics,
+  // datacores) for a corporation's industry plan (playerBotGatheringRuntime).
+  // Both are optional layers: a failure there never blocks ordinary work.
+  let gathering = null;
+  try { gathering = require("./playerBotGatheringRuntime").chooseGathering(bot); } catch (_) { gathering = null; }
+  if (gathering) return { kind: "gather", plan: gathering };
+  // Bot-run corporations build their production tree (playerBotIndustryChainRuntime).
+  let chainWork = false;
+  try { chainWork = bot.specialty === "industry" && require("./playerBotIndustryChainRuntime").shouldAssign(bot); } catch (_) { chainWork = false; }
+  if (chainWork) return { kind: "industry-chain" };
   if (bot.specialty === "industry" && balance >= INDUSTRY_MIN_BALANCE &&
       !industryCycleNeedsManualReview(lastCycle) &&
       !industryCoolingDown(lastCycle)) {
@@ -1615,7 +1625,7 @@ function getProductiveBotCountsByCorporation(corporationIDs, entries = listActiv
   const productiveKinds = new Set([
     "mine", "sell", "haul", "fulfill", "trade-run", "pi-collect", "combat", "agent-mission", "sovereignty",
     "alliance-courier", "structure-procurement", "structure-deployment",
-    "structure-core-install", "structure-service-provision",
+    "structure-core-install", "structure-service-provision", "industry-chain", "gather",
   ]);
   for (const entry of entries) {
     const corporationID = Number(entry.corporationID) || 0;
@@ -1632,7 +1642,7 @@ function getProductiveBotCountsByCorporation(corporationIDs, entries = listActiv
 function isProductiveAssignment(assignment) {
   return assignment.headquarters === true || assignment.headquartersStructureUpgrade === true ||
     ["mine", "industry", "sell", "haul", "fulfill", "trade-run", "pi-collect", "combat", "sovereignty",
-      "alliance-courier", "alliance-founding", "structure-procurement", "structure-deployment", "structure-core-install", "structure-service-provision", "order-build", "order-courier"]
+      "alliance-courier", "alliance-founding", "structure-procurement", "structure-deployment", "structure-core-install", "structure-service-provision", "order-build", "order-courier", "industry-chain", "gather"]
       .includes(assignment.kind);
 }
 
@@ -1640,6 +1650,7 @@ async function runDirectorInternal(bots = [], options = {}) {
   const summary = { enabled: isEnabled(), active: 0, assigned: 0, mine: 0, industry: 0, upgrade: 0,
     sell: 0, "trade-run": 0, "order-courier": 0, "order-build": 0, "alliance-courier": 0, "structure-procurement": 0, "structure-deployment": 0, "structure-core-install": 0, "structure-service-provision": 0, colony: 0,
     "alliance-founding": 0, combat: 0, "agent-mission": 0, sovereignty: 0, relocate: 0, activeRelocations: 0,
+    "industry-chain": 0, gather: 0,
     recoveredColonyReviews: 0, recoveredLegacyPIExports: 0, capsuleRecoveries: 0, structureConflictWarsDeclared: 0,
     firstWarGrants: 0, warShipBudgetsFunded: 0, warPilotsRecruited: 0, failures: 0 };
   const skipGlobalMaintenance = options.skipGlobalMaintenance === true;
@@ -2426,6 +2437,10 @@ async function runDirectorInternal(bots = [], options = {}) {
       ? operationRuntime.startAgentMission(bot.characterName, assignment.plan)
       : assignment.kind === "trade-run"
       ? operationRuntime.startTradeRun(bot.characterName, assignment.plan)
+      : assignment.kind === "industry-chain"
+      ? operationRuntime.startIndustryChain(bot.characterName)
+      : assignment.kind === "gather"
+      ? operationRuntime.startGathering(bot.characterName, assignment.plan)
       : assignment.kind === "combat"
       ? require("./playerBotOperationRuntime").startCombat(bot.characterName, assignment.mode, {
         autonomous: true,

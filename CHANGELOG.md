@@ -5,6 +5,37 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Industry chains: bot corporations build the whole tree.** A bot-run
+  corporation with a headquarters office now plans production from its own
+  needs (the hulls, modules and drones its pilots fly, kept stocked for
+  replacements) and from profit (a rotating sample of everything buildable,
+  priced against its full input tree). Each target is expanded through the
+  server's blueprint data into reactions, components, invention and the
+  product, T1 through T3 and capitals, netted against what the corp holds.
+  Industry pilots work the plan at headquarters from the Industry hangar with
+  corporation blueprints: originals are bought and researched, copied for
+  invention, T2 copies invented from datacores and T3 from ancient relics.
+  Inputs come from the corp's hangars first and are bought (with a corp
+  advance) when short, hauled home in as many trips as it takes. Up to five
+  jobs run at once per builder, through the normal industry authority; bot
+  jobs finish `EVEJS_PLAYER_BOTS_INDUSTRY_SPEED` times faster (default 10).
+  Finished goods are listed at headquarters: doctrine items near cost for the
+  members, profit items at market value. What cannot be built where the corp
+  is (no reactor, no capital yard, missing skills, no seller for the
+  blueprint) is bought instead for a day. `EVEJS_PLAYER_BOTS_INDUSTRY_CHAINS=0`
+  turns it off; corporations without an office keep the old single-blueprint
+  cycle.
+- **Supply for the chains.** While a plan needs minerals or planetary goods,
+  the corp's miners refine and deliver to headquarters and PI pilots deliver
+  there instead of selling (unless deposits were turned off by hand).
+  Security patrols salvage their wrecks for the rig materials a plan needs.
+  New gathering jobs fetch what nobody else covers: gas from nearby systems,
+  moon materials from low or null security, and relics, datacores and
+  decryptors from exploration sites. Gathering is resolved docked at a nearby
+  station and value-balanced (`EVEJS_PLAYER_BOTS_GATHER_ISK_PER_HOUR`, default
+  20M), then filed in the corp's Industry hangar.
+- **Performance:** anomaly selection and war-base search read the cached
+  roster instead of rebuilding all 5,000 bot records per call.
 - **Offline simulation: mining and security patrols nobody can see are
   resolved docked.** A miner or a PvE security patrol about to undock in a
   system with no real player in it or within a jump now stays docked for the

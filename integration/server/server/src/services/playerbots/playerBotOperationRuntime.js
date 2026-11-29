@@ -4541,6 +4541,23 @@ const HANDLERS = {
   "pi-collect": advancePlanetaryCollection,
   colony: (operation, bot) => require("./playerBotColonyRuntime").advanceColony(operation, bot, COLONY_KIT),
   fulfill: advanceFulfill,
+  "industry-chain": (operation, bot) => require("./playerBotIndustryChainRuntime").advance(operation, bot, {
+    travelToStation: (current, actor, stationID) => travelToStation(current, actor, stationID),
+    record,
+    save: saveOperation,
+    block,
+    finish,
+  }),
+  gather: (operation, bot) => require("./playerBotGatheringRuntime").advance(operation, bot, {
+    space: getSpace(),
+    inventory: getInventory(),
+    travelToStation: (current, actor, stationID) => travelToStation(current, actor, stationID),
+    travelToSystem: (current, actor, systemID) => travelToSystem(current, actor, systemID),
+    record,
+    save: saveOperation,
+    block,
+    finish,
+  }),
   "trade-run": (operation, bot) => require("./playerBotTradeRunRuntime").advance(operation, bot, {
     travelToStation: (current, actor, stationID) => travelToStation(current, actor, stationID),
     record,
@@ -5123,6 +5140,29 @@ function startTradeRun(botQuery, plan = null) {
   record(operation, `Trade run: buying ${operation.items.length} kind(s) of goods at ${operation.sourceStationID} for the hub ${operation.hubStationID}; spend limit ${operation.maxSpend.toFixed(2)} ISK.`);
   saveOperation(operation);
   return { success: true, operation, message: `${bot.characterName} will run goods from ${operation.sourceStationID} to its hub ${operation.hubStationID} (operation ${operation.operationID}).` };
+}
+
+// A builder shift on its corporation's industry plan (playerBotIndustryChainRuntime).
+function startIndustryChain(botQuery) {
+  const bot = getPlayerBots().resolveBot(botQuery);
+  const refusal = assertCanStart(bot);
+  if (refusal) return { success: false, message: refusal };
+  const operation = baseOperation("industry-chain", bot, { stage: "to-hub", jobsDone: 0, autonomous: true });
+  record(operation, "Industry shift: working the corporation's production plan at headquarters.");
+  saveOperation(operation);
+  return { success: true, operation, message: `${bot.characterName} is working its corporation's production plan (operation ${operation.operationID}).` };
+}
+
+// Gathering raw materials for the corporation's plan (playerBotGatheringRuntime).
+function startGathering(botQuery, plan) {
+  const bot = getPlayerBots().resolveBot(botQuery);
+  const refusal = assertCanStart(bot);
+  if (refusal) return { success: false, message: refusal };
+  if (!plan || !plan.kind) return { success: false, message: "No gathering plan." };
+  const operation = baseOperation("gather", bot, { stage: "start", gatherKind: plan.kind, ...plan.fields, autonomous: true });
+  record(operation, `Gathering ${plan.kind} for the corporation's industry plan.`);
+  saveOperation(operation);
+  return { success: true, operation, message: `${bot.characterName} is gathering ${plan.kind} (operation ${operation.operationID}).` };
 }
 
 function startAllianceCourier(botQuery, contractID, options = {}) {
@@ -6754,6 +6794,8 @@ module.exports = {
   startAllianceCourier,
   startAllianceFounding,
   startMining,
+  startIndustryChain,
+  startGathering,
   startAgentMission,
   startCombat,
   startSovereignty,
