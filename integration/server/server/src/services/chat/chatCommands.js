@@ -1471,6 +1471,12 @@ function executeChatCommand(session, rawMessage, chatHub, options = {}) {
     if (!argumentText || /^(status|info)$/i.test(argumentText)) {
       return handledResult(chatHub, session, options, playerBots.getStatusMessage());
     }
+    if (/^recall(?:\s+status)?$/i.test(argumentText)) {
+      if (!hasStaffDebugRole(session)) return handledResult(chatHub, session, options, "/playerbots recall needs a staff/admin role.");
+      const recall = require("../playerbots/playerBotRecallRuntime");
+      const result = /status/i.test(argumentText) ? recall.status() : recall.start();
+      return handledResult(chatHub, session, options, `Recall: ${result.running ? "running" : "idle"}, ${result.done} of ${result.total} done, ${result.moved} home, ${result.failed} failed.`);
+    }
     // In-game tests (staff): /playerbots test <diag|say|spawn <role>|clear>
     const testMatch = argumentText.match(/^test(?:\s+(.*))?$/i);
     if (testMatch) {

@@ -47,6 +47,7 @@ const KEEP_ALIVE = process.env.BRAIN_KEEP_ALIVE || "10m";
 const PAUSE_WHEN_LOADED = String(process.env.BRAIN_PAUSE_WHEN_LOADED || "gemma4").split(",").map((v) => v.trim().toLowerCase()).filter(Boolean);
 const CORP_STRATEGY_MS = 15 * 60_000;
 const BANTER_MS = 20 * 60_000;
+const GANG_CALL_MS = 30_000;
 const DECISION_BATCH = 20;
 const PRIORITY_IDS = ["economy", "logistics", "planetary", "security", "patrols", "wars", "sovereignty", "stations", "ships"];
 const WORK_KINDS = ["mining", "industry", "trade", "planetary", "combat"];
@@ -59,7 +60,7 @@ const HEADERS = { "content-type": "application/json", ...(API_KEY ? { authorizat
 const state = {
   modelReady: false, pulling: false, lastSnapshot: null, served: 0, failed: 0,
   paused: false, pausedBy: null, pending: [], thinking: false,
-  lastCorpStrategyAt: 0, lastJobsAt: 0, lastBanterBySystem: new Map(), decided: 0,
+  lastCorpStrategyAt: 0, lastJobsAt: 0, lastBanterBySystem: new Map(), lastGangCall: new Map(), decided: 0,
   manualPause: false, recentLines: [], recentDecisions: [], filtered: 0, personasPending: new Set(),
 };
 
@@ -236,15 +237,49 @@ async function corpStrategy(snapshot) {
     const answer = await askJSON([
       "You run EVE Online corporations like player CEOs. For each corporation choose 2 to 4 priorities, most important first.",
       `Priorities: ${PRIORITY_IDS.join(", ")}. A corporation under attack (hostile: true) should weigh security and patrols.`,
+      "You may also declare war on a rival corporation (warOn: its id, from this list or the players' corporations) when it competes for space or trade or keeps killing your pilots, and say whether your capital ships should join fights near players (capitals: true or false). Leave them out when unsure.",
       "Corporations: " + JSON.stringify(batch),
-      'Answer JSON only: {"corporations":[{"id":123,"priorities":["economy","security"]}]}',
-    ].join("\n"), 600);
+      "Player corporations nearby: " + JSON.stringify([...new Set((snapshot.players || []).map((p) => p.corporationID))].slice(0, 30)),
+      'Answer JSON only: {"corporations":[{"id":123,"priorities":["economy","security"],"warOn":456,"capitals":false}]}',
+    ].join("\n"), 700);
     for (const corp of (answer && answer.corporations) || []) {
+      if (Number(corp.warOn) > 0) {
+        state.pending.push({ type: "declare-war", corporationID: Number(corp.id), targetCorporationID: Number(corp.warOn) });
+        remember(state.recentDecisions, { type: "declare-war", corporationID: Number(corp.id), priorityIDs: [`war on ${corp.warOn}`] });
+      }
+      if (typeof corp.capitals === "boolean") {
+        state.pending.push({ type: "capital-commit", corporationID: Number(corp.id), commit: corp.capitals });
+      }
       const ids = (corp.priorities || []).map(String).filter((id) => PRIORITY_IDS.includes(id)).slice(0, 4);
       if (ids.length) {
         state.pending.push({ type: "corp-priorities", corporationID: Number(corp.id), priorityIDs: ids });
         remember(state.recentDecisions, { type: "corp-priorities", corporationID: Number(corp.id), priorityIDs: ids });
       }
+    }
+  }
+}
+
+// Gangs fighting near players: the brain may call the primary or a retreat.
+async function gangCalls(snapshot) {
+  for (const gang of (snapshot.gangs || []).slice(0, 6)) {
+    if (!gang.enemies || !gang.enemies.length) continue;
+    if (Date.now() - Number(state.lastGangCall.get(gang.id) || 0) < GANG_CALL_MS) continue;
+    state.lastGangCall.set(gang.id, Date.now());
+    const answer = await askJSON([
+      "You are the fleet commander of a small EVE Online gang fighting players.",
+      `Gang: ${JSON.stringify({ purpose: gang.purpose, members: gang.members, tank: gang.tank, losses: gang.losses, primary: gang.primary })}.`,
+      `Enemies on grid: ${JSON.stringify(gang.enemies)}.`,
+      "Pick the primary (an enemy entityID) and say whether to retreat (true only when losing badly).",
+      'Answer JSON only: {"primary":123,"retreat":false}',
+    ].join("\n"), 120);
+    if (!answer) continue;
+    if (Number(answer.primary) > 0 && gang.enemies.some((enemy) => enemy.entityID === Number(answer.primary))) {
+      state.pending.push({ type: "gang-primary", gangID: gang.id, targetEntityID: Number(answer.primary) });
+      remember(state.recentDecisions, { type: "gang-primary", corporationID: gang.corporationID, priorityIDs: [`gang ${gang.id} primary ${answer.primary}`] });
+    }
+    if (answer.retreat === true) {
+      state.pending.push({ type: "gang-retreat", gangID: gang.id, retreat: true });
+      remember(state.recentDecisions, { type: "gang-retreat", corporationID: gang.corporationID, priorityIDs: [`gang ${gang.id} retreat`] });
     }
   }
 }
@@ -288,6 +323,7 @@ async function think(snapshot) {
       state.lastCorpStrategyAt = Date.now();
       await corpStrategy(snapshot);
     }
+    await gangCalls(snapshot);
     await banter(snapshot);
   } catch (error) {
     state.failed += 1;

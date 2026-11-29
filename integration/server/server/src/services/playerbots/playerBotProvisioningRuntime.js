@@ -16,7 +16,7 @@ const PROVISIONING_PATH = "/_provisioning";
 // v17 trains trade specialists to fly their race's hauler line up to the Jump
 // Freighter. The v3 random profile roll stays stable and migrations only
 // raise skills.
-const SKILL_PROFILE_VERSION = 18;
+const SKILL_PROFILE_VERSION = 19;
 const SKILL_PROFILE_ROLL_VERSION = 3;
 const DEFAULT_STARTING_CAPITAL = 1_000_000_000;
 const DEFAULT_OPENING_WALLET_BALANCE = 100_000;
@@ -164,6 +164,24 @@ function doctrineSkillRequirements(bot, maxTier) {
       for (const typeID of [rung.hullTypeID, ...rung.moduleTypeIDs, ...rung.droneTypeIDs, ...rung.fitCargoPlan.map((entry) => entry.typeID)]) visit(Number(typeID), 0);
     }
   }
+  // v19: some veterans fly capitals (one in 15: carrier, force auxiliary or
+  // dreadnought; one in 200: a titan), and one combat pilot in 8 can light a
+  // cynosural field.
+  const id = Math.trunc(Number(bot.characterID) || 0);
+  try {
+    const capitals = require("./playerBotCapitalRuntime");
+    const kinds = [];
+    if (maxTier >= 5 && id % 15 === 0) kinds.push(["carrier", "fax", "dread"][Math.floor(id / 15) % 3]);
+    if (maxTier >= 5 && id % 200 === 0) kinds.push("titan");
+    for (const kind of kinds) {
+      const rung = capitals.capitalRung(kind);
+      if (rung) for (const typeID of [rung.hullTypeID, ...rung.moduleTypeIDs, ...(rung.fighterTypeIDs || [])]) visit(Number(typeID), 0);
+    }
+    if (id % 8 === 0) {
+      const cyno = capitals.cynoRung();
+      if (cyno) for (const typeID of [cyno.hullTypeID, ...cyno.moduleTypeIDs]) visit(Number(typeID), 0);
+    }
+  } catch (_) { /* no capital data */ }
   return required;
 }
 

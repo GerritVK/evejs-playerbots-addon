@@ -131,6 +131,9 @@ function pageHtml(effectiveAutowork, roster) {
     <div id="world-plan-view"></div>
     <div class="toolbar" style="margin-top:10px"><label class="stack">Type SEED NEW EDEN to confirm<input class="field" id="world-confirm" autocomplete="off" spellcheck="false"></label><button type="button" class="btn primary" id="world-start">${icon("check")}<span>Seed New Eden</span></button></div>
     <p class="muted" id="world-status" style="margin:10px 0 0">Loading…</p></div></div>
+  <div class="panel"><div class="panel-head"><div><h2>${icon("history")}Recall all bots</h2><p>A clean start without deleting anyone: every bot's job stops, cooldowns are forgotten, bot fleets and gangs break up, and every bot is teleported, docked, to its corporation's headquarters (or its home station). Ships, cargo, skills, wallets, standings, grudges, wars, industry jobs, market orders and planetary colonies are kept. The director then assigns work fresh.</p></div></div>
+    <div class="panel-body"><div class="toolbar"><button type="button" class="btn" id="recall-start">${icon("history")}<span>Recall all bots</span></button></div>
+    <p class="muted" id="recall-status" style="margin:10px 0 0">Loading…</p></div></div>
   <div class="panel danger-zone"><div class="panel-head"><div><h2>${icon("trash")}Delete all bots</h2><p>Cancels every playerbot's market orders, stops its work and deletes the character. Assets go to its corporation. Human characters are untouched. This cannot be undone.</p></div></div>
     <div class="panel-body"><div class="toolbar"><label class="stack">Type DELETE ALL BOTS to confirm<input class="field" id="reset-confirm" autocomplete="off" spellcheck="false"></label><label class="check"><input type="checkbox" id="reset-reseed" checked> Seed a new roster afterwards</label><button type="button" class="btn danger" id="reset-start">${icon("trash")}<span>Delete all bots</span></button></div>
     <p class="muted" id="reset-status" style="margin:10px 0 0">Loading…</p></div></div>`;
@@ -311,9 +314,33 @@ async function load(fresh) {
       await loadWorldSeed();
     } catch (error) { toast(error.message, "bad"); }
   });
+  $("recall-start").addEventListener("click", async () => {
+    let total = 0;
+    try { total = Number((await getJSON("/api/recall")).total) || 0; } catch (_) { total = 0; }
+    if (!(await confirmDialog("Recall all bots", `Stop the work of ${total.toLocaleString()} bots and teleport them home to their corporation headquarters?`, "Continue"))) return;
+    if (!(await confirmDialog("Are you sure?", "Every bot job stops now. Ships, cargo, skills, wallets, grudges, wars, industry, market orders and colonies are kept.", "Recall all bots", true))) return;
+    try {
+      await postJSON("/api/recall", {});
+      toast("Recall started.", "good");
+      void loadRecall();
+    } catch (error) { toast(error.message, "bad"); }
+  });
+  void loadRecall();
   void loadNames();
   void loadReset();
   void loadWorldSeed();
+}
+
+async function loadRecall() {
+  const node = document.getElementById("recall-status");
+  if (!node) return;
+  try {
+    const data = await getJSON("/api/recall");
+    node.textContent = data.running ? `Recalling: ${data.done} of ${data.total} done (${data.moved} home, ${data.failed} failed).`
+      : data.finishedAt ? `Last recall: ${data.moved} of ${data.total} home, ${data.failed} failed${data.lastError ? ` (${data.lastError})` : ""}.`
+        : `${Number(data.total || 0).toLocaleString()} bots would be recalled.`;
+    if (data.running) setTimeout(() => void loadRecall(), 3_000);
+  } catch (error) { node.textContent = error.message; }
 }
 
 export async function render(ctx) {

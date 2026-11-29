@@ -48,6 +48,8 @@ const state = {
   lastKillPollAt: 0,
   lastPmByRoom: new Map(),
   lastLossByBot: new Map(),
+  gangCalls: new Map(), // gangID -> { primaryID, retreat, until }
+  capitalCalls: new Map(), // corporationID -> { commit, until }
 };
 const KILL_POLL_MS = 5_000;
 const PM_EVERY_MS = 8_000;
@@ -185,6 +187,14 @@ function pollKillmails(now = Date.now()) {
     const systemID = positive(record.solarSystemID);
     const victimBot = victimID && bots.getBotByCharacterID(victimID);
     const killerBot = killerID && bots.getBotByCharacterID(killerID);
+    const shipTypeID = positive(record.victimShipTypeID);
+    // The cost of war, capital losses, and the corp replacing doctrine ships.
+    try {
+      const economy = require("./playerBotWarEconomyRuntime");
+      if (victimBot) economy.recordLoss(victimID, shipTypeID, killerID);
+      else if (killerBot) economy.recordKill(killerID, shipTypeID);
+    } catch (_) { /* tracking is best effort */ }
+    if (victimBot) { try { require("./playerBotCapitalRuntime").noteLoss(victimID, shipTypeID); } catch (_) { /* not a capital */ } }
     if (victimBot && killerID && !killerBot) {
       // A pod kill right after the ship loss is one loss, not two.
       const recent = now - Number(state.lastLossByBot.get(victimID) || 0) < 120_000;
@@ -368,12 +378,52 @@ function buildSnapshot() {
     if (!characterID) continue;
     players.push({ characterID, corporationID: positive(session.corporationID || session.corpid), systemID: positive(session.solarsystemid2 || session.solarsystemid), inSpace: Boolean(session._space) });
   }
-  return { at: Date.now(), bots: out, players, corporations };
+  // Gangs and capitals near players, for primary calls, retreats and commits.
+  let gangs = [];
+  try {
+    const playerSystems = new Set(players.map((player) => player.systemID));
+    gangs = require("./playerBotGangRuntime").status().filter((gang) => playerSystems.has(gang.system)).slice(0, 20);
+  } catch (_) { gangs = []; }
+  let capitals = [];
+  try { capitals = require("./playerBotCapitalRuntime").status().slice(0, 40); } catch (_) { capitals = []; }
+  return { at: Date.now(), bots: out, players, corporations, gangs, capitals };
+}
+
+// Calls the brain made for gangs and capitals near players (2 minutes).
+const BRAIN_CALL_MS = 2 * 60_000;
+function gangPrimary(gangID) {
+  const call = state.gangCalls.get(positive(gangID));
+  return call && call.until > Date.now() ? positive(call.primaryID) : 0;
+}
+function gangRetreat(gangID) {
+  const call = state.gangCalls.get(positive(gangID));
+  return Boolean(call && call.until > Date.now() && call.retreat);
+}
+function capitalCommit(corporationID) {
+  const call = state.capitalCalls.get(positive(corporationID));
+  return call && call.until > Date.now() ? call.commit : null;
 }
 
 // Whitelisted commands only; anything else is ignored.
 function applyCommands(commands) {
   for (const command of commands.slice(0, 400)) {
+    if (command && (command.type === "gang-primary" || command.type === "gang-retreat")) {
+      const previous = state.gangCalls.get(positive(command.gangID)) || {};
+      state.gangCalls.set(positive(command.gangID), { ...previous, until: Date.now() + BRAIN_CALL_MS,
+        ...(command.type === "gang-primary" ? { primaryID: positive(command.targetEntityID) } : { retreat: command.retreat !== false }) });
+      state.stats.commands += 1;
+      continue;
+    }
+    if (command && command.type === "capital-commit") {
+      state.capitalCalls.set(positive(command.corporationID), { commit: command.commit === true, until: Date.now() + BRAIN_CALL_MS * 5 });
+      state.stats.commands += 1;
+      continue;
+    }
+    if (command && command.type === "declare-war") {
+      try { require("./playerBotGrievanceRuntime").markRivalWar(positive(command.corporationID), positive(command.targetCorporationID), "brain"); } catch (_) { /* refused */ }
+      state.stats.commands += 1;
+      continue;
+    }
     if (command && command.type === "corp-priorities" && Array.isArray(command.priorityIDs)) {
       state.corpPriorities.set(positive(command.corporationID), {
         priorityIDs: command.priorityIDs.map(String).slice(0, 8), until: Date.now() + CORP_PRIORITY_MS,
@@ -433,6 +483,9 @@ module.exports = {
   enabled,
   noteEvent,
   paused,
+  capitalCommit,
+  gangPrimary,
+  gangRetreat,
   pollKillmails,
   preferredWork,
   requestLine,

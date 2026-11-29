@@ -5,6 +5,42 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Recall all bots** (Settings, two confirmations; `/playerbots recall`):
+  stops every job, forgets cooldowns, breaks up bot fleets and gangs, and
+  teleports every bot docked to its corporation headquarters (or home
+  station). Ships, cargo, skills, wallets, grudges, wars, industry, market
+  orders and colonies are kept.
+- **Corp gangs** of 3-6 (one tackle, one logistics per four, the rest
+  damage; the ship decides the role) for roaming patrols, home defense,
+  grudge hunts and war targets. The most experienced damage pilot leads,
+  calls the primary in fleet chat (biggest threat, then logistics, tackle,
+  the rest; the brain may override near players), and moves extra ships to a
+  secondary once the primary is doomed. Losing gangs call corp chat for help,
+  then cover the tackled and leave together.
+- **Capitals:** wealthy corps buy carriers, force auxiliaries, dreadnoughts
+  and (the richest corp of an alliance, at most 2 per alliance) titans from a
+  wallet holding 3x the price above a 20% reserve. They defend home against 5+
+  hostiles or hostile capitals, join structure fights and big gangs, and rat
+  at home; jump to a corp cyno pilot's cyno (gates otherwise; never highsec).
+  Siege only when safe, triage to save the fleet, fighters recalled under 30%,
+  doomsday only at capitals, titans bridge defense gangs. A lost capital makes
+  the corp cautious for a week. Some veterans train capitals; 1 in 8 combat
+  pilots can light cynos.
+- **Wars:** bot corps declare war freely on rivals (losses, territory), at
+  most 2 open wars each, paid from the war treasury; the brain may pick them.
+- **Combat:** missiles fire only if the target will still be in reach on
+  arrival; damage on its way to a target is shared so gangs spread fire;
+  drones come home before a pursuit warp; fast 2-second steps for up to 12
+  bots where a player can see (load-guarded). Out-of-sight bot fights are
+  10-second damage rounds through the game's damage path (logistics soak
+  some), so a player who arrives finds the survivors damaged and a finished
+  fight keeps its kill.
+- **War economy page and costs:** losses, ISK destroyed, ammo and fuel spent,
+  replacements, doctrine issues and survival by role. The corp replaces lost
+  doctrine and capital ships within its reserve; doctrine ships carry three
+  fights of ammo and restock under a third.
+- **Tests:** `/playerbots test gang | capital <kind> | load [pairs|status] |
+  war`.
 - **Combat step hardening (from contributor feedback).** Movement now really
   happens: follow beyond 1.5x the orbit, orbit inside 1.2x, keep the current
   order in between, never resend an order the ship is already flying (the

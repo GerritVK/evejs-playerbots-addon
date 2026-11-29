@@ -252,69 +252,121 @@ function repairStep(bot, attached, modules) {
 }
 
 // ------------------------------------------------- out of sight: the math
+// A fight between bots with no player within 3 jumps runs as 10-second damage
+// rounds instead of live steps: each bot's damage per second (guns, missiles,
+// drones) times the round goes onto its target through the game's own damage
+// path (resists, destruction, wreck, killmail). Friendly logistics on grid
+// soak part of it. Because the damage is real, a player who arrives finds the
+// survivors carrying what they took, and a finished fight keeps its kill.
+const OOS_ROUND_MS = 10_000;
+const lastRound = new Map(); // `${botID}:${targetID}` -> ms
 
-function strength(bot, attached) {
+function dpsOf(bot, attached) {
   const profile = deps.ranges().profile(bot, attached.entity.itemID, attached.entity) || { weapons: [] };
-  const dps = profile.weapons.reduce((sum, weapon) => sum + (Number(weapon.dps) || 0), 0) +
+  return profile.weapons.reduce((sum, weapon) => sum + (Number(weapon.dps) || 0), 0) +
     deps.combat().getControlledDrones(attached.scene, attached.entity.itemID).length * 25;
-  let ehp = 0;
-  try {
-    const fit = deps.fit().buildCombatFitSnapshot(bot, attached.entity).fit || {};
-    const resist = (values) => {
-      const list = Object.values(values || {});
-      return list.length ? list.reduce((sum, value) => sum + value, 0) / list.length : 0;
-    };
-    ehp = (Number(fit.shieldCapacity) || 0) / Math.max(0.2, 1 - resist(fit.shieldResistances)) +
-      (Number(fit.armorHP) || 0) / Math.max(0.2, 1 - resist(fit.armorResistances)) + (Number(fit.structureHP) || 0);
-  } catch (_) { ehp = 0; }
-  return { dps: Math.max(10, dps), ehp: Math.max(500, ehp) };
 }
 
-// Returns true while an out-of-sight bot fight is being decided.
+function logiOnGrid(scene, corporationID) {
+  let count = 0;
+  for (const ship of scene.dynamicEntities ? scene.dynamicEntities.values() : []) {
+    if (!ship || String(ship.kind || "").toLowerCase() !== "ship" || !ship.session) continue;
+    if (positive(ship.session.corporationID || ship.session.corpid) !== corporationID) continue;
+    const groupID = positive((deps.registry().resolveItemByTypeID(positive(ship.typeID)) || {}).groupID);
+    if (LOGI_GROUPS.has(groupID)) count += 1;
+  }
+  return count;
+}
+
 function outOfSight(bot, attached, target) {
-  const targetBotID = positive(target.session && target.session._playerBotActor === true && (target.session.characterID || target.session.charid));
-  if (!targetBotID) return false;
+  const session = target.session;
+  const targetIsBot = Boolean(session && session._playerBotActor === true);
+  if (!targetIsBot) return false; // a player in the fight means it is live
   const systemID = positive(attached.scene && attached.scene.systemID);
   let simulate = false;
   try { simulate = deps.fidelity().shouldSimulate(systemID, { characterID: positive(bot.characterID) }); } catch (_) { simulate = false; }
-  const ids = [positive(bot.characterID), targetBotID].sort((a, b) => a - b);
-  const key = ids.join(":");
-  // A player came near: the live fight takes over and the math result is
-  // dropped, so one fight never ends twice.
-  if (!simulate) { oosFights.delete(key); return false; }
+  if (!simulate) return false;
+  const key = `${positive(bot.characterID)}:${positive(target.itemID)}`;
   const now = Date.now();
-  let fight = oosFights.get(key);
-  if (!fight) {
-    const otherBot = deps.bots().getBotByCharacterID(targetBotID);
-    let other;
-    try { other = otherBot && deps.space().getActorSpace(otherBot); } catch (_) { other = null; }
-    if (!other || !other.entity) return false;
-    const mine = strength(bot, attached);
-    const theirs = strength(otherBot, other);
-    const myKill = theirs.ehp / mine.dps; // seconds for me to kill them
-    const theirKill = mine.ehp / theirs.dps;
-    // The faster killer usually wins; luck decides close fights.
-    const edge = myKill / (myKill + theirKill);
-    const iWin = Math.random() > edge;
-    fight = {
-      endsAt: now + Math.round(Math.max(20, Math.min(300, Math.min(myKill, theirKill))) * 1000),
-      winnerID: iWin ? positive(bot.characterID) : targetBotID,
-      loserShipID: iWin ? positive(target.itemID) : positive(attached.entity.itemID),
-      winnerShipID: iWin ? positive(attached.entity.itemID) : positive(target.itemID),
-    };
-    oosFights.set(key, fight);
-  }
-  if (now < fight.endsAt) return true;
-  oosFights.delete(key);
-  const scene = attached.scene;
-  const loser = scene.getEntityByID(fight.loserShipID);
-  const winner = scene.getEntityByID(fight.winnerShipID);
-  if (loser && winner && !loser.destroying) {
-    try {
-      deps.spaceRuntime().destroyCombatEntity(scene, loser, { attackerEntity: winner, destructionReason: "playerbot-out-of-sight-fight" });
-    } catch (_) { /* the live fight takes over */ }
-  }
+  const last = Number(lastRound.get(key) || 0);
+  if (last && now - last < OOS_ROUND_MS) return true;
+  lastRound.set(key, now);
+  if (lastRound.size > 20_000) lastRound.clear();
+  if (!last) return true; // the first round starts the clock
+  const seconds = Math.min(30, (now - last) / 1000);
+  const soak = 1 + Math.min(1, 0.25 * logiOnGrid(attached.scene, positive(session.corporationID || session.corpid)));
+  const damage = dpsOf(bot, attached) * seconds / soak;
+  if (damage <= 0) return true;
+  try {
+    require("../../space/runtime/targetDamageApplication").applyWeaponDamageToTarget(attached.scene, attached.entity, target,
+      { em: damage * 0.25, thermal: damage * 0.25, kinetic: damage * 0.25, explosive: damage * 0.25 }, now);
+  } catch (_) { /* the next round */ }
   return true;
+}
+
+// Damage on its way to each target, so a gang can stop piling onto a ship
+// that is already going to die.
+const incoming = new Map(); // targetID -> Map(botID -> { dps, until })
+function noteIncoming(targetID, botID, dps) {
+  if (!incoming.has(targetID)) incoming.set(targetID, new Map());
+  incoming.get(targetID).set(botID, { dps, until: Date.now() + 10_000 });
+  if (incoming.size > 5_000) incoming.delete(incoming.keys().next().value);
+}
+
+function incomingDps(targetID, exceptBotID = 0) {
+  const entries = incoming.get(positive(targetID));
+  if (!entries) return 0;
+  let total = 0;
+  for (const [botID, entry] of entries) {
+    if (entry.until < Date.now()) { entries.delete(botID); continue; }
+    if (botID !== exceptBotID) total += entry.dps;
+  }
+  return total;
+}
+
+// A target is doomed when the damage already heading at it over the next
+// 6 seconds is at least 120% of what it has left.
+function isDoomed(scene, target, exceptBotID = 0) {
+  if (!target) return false;
+  let ehp = 0;
+  try { ehp = Number(deps.combat().estimateEffectiveHitPoints(positive(target.typeID), target)) || 0; } catch (_) { ehp = 0; }
+  return ehp > 0 && incomingDps(positive(target.itemID), exceptBotID) * 6 >= ehp * 1.2;
+}
+
+// Missiles: fire only if the target will still be in reach when the volley
+// gets there (radial speed times flight time added to the distance).
+function missileWillReach(attached, target, profile, distance) {
+  const missiles = (profile && profile.weapons || []).filter((weapon) => weapon.missile);
+  if (!missiles.length || !Number.isFinite(distance)) return true;
+  const reach = Math.min(...missiles.map((weapon) => weapon.range));
+  const a = attached.entity.position || {};
+  const b = target.position || {};
+  const va = attached.entity.velocity || {};
+  const vb = target.velocity || {};
+  const dx = (b.x || 0) - (a.x || 0), dy = (b.y || 0) - (a.y || 0), dz = (b.z || 0) - (a.z || 0);
+  const span = Math.hypot(dx, dy, dz) || 1;
+  const closing = ((vb.x || 0) - (va.x || 0)) * dx / span + ((vb.y || 0) - (va.y || 0)) * dy / span + ((vb.z || 0) - (va.z || 0)) * dz / span;
+  const speed = Math.max(1, reach / 0.9 / Math.max(1, Math.min(...missiles.map((weapon) => Number(weapon.flightSeconds) || 10))));
+  const flight = distance / speed;
+  return distance + Math.max(0, closing) * flight <= reach;
+}
+
+// Fast steps (2 s) only where a player can see, for at most 12 bots at once,
+// and only while the server is not overloaded.
+const FAST_STEP_MS = 2_000;
+const FAST_SLOTS = Math.max(1, Number(process.env.EVEJS_PLAYER_BOTS_ENGAGEMENT_FAST_SLOTS) || 12);
+const fastSlots = new Map(); // botID -> last ms
+function stepInterval(bot, scene) {
+  const id = positive(bot.characterID);
+  for (const [other, at] of fastSlots) if (Date.now() - at > 10_000) fastSlots.delete(other);
+  let human = false;
+  try { human = require("./playerBotUnobservedScenePolicy").sceneHasHumanPilot(scene) === true; } catch (_) { human = false; }
+  if (human && !busyServer(scene) && (fastSlots.has(id) || fastSlots.size < FAST_SLOTS)) {
+    fastSlots.set(id, Date.now());
+    return FAST_STEP_MS;
+  }
+  fastSlots.delete(id);
+  return busyServer(scene) ? LOADED_STEP_MS : STEP_EVERY_MS;
 }
 
 // ---------------------------------------------------------------- the step
@@ -328,7 +380,7 @@ function step(bot, targetEntityID, options = {}) {
   let attached;
   try { attached = deps.space().getActorSpace(bot); } catch (_) { return { handled: false }; }
   if (!attached || !attached.entity || !attached.session || !attached.scene) return { handled: false };
-  const every = busyServer(attached.scene) ? LOADED_STEP_MS : STEP_EVERY_MS;
+  const every = stepInterval(bot, attached.scene);
   if (!options.force && Date.now() - Number(lastStep.get(key) || 0) < every) return { handled: true, throttled: true };
   lastStep.set(key, Date.now());
   if (lastStep.size > 20_000) lastStep.clear();
@@ -362,10 +414,25 @@ function step(bot, targetEntityID, options = {}) {
         }
       } catch (_) { /* keeps the loaded charge */ }
     }
+    // Beyond 150 km: bring the drones home first, then warp after the target
+    // (an emergency retreat leaves them; that is the retreat's call).
+    if (Number.isFinite(distance) && distance > 150_000) {
+      const out = deps.combat().getControlledDrones(attached.scene, attached.entity.itemID);
+      if (out.length) {
+        try { deps.drones().commandReturnBay(attached.session, out.map((drone) => Number(drone.itemID))); } catch (_) { /* retried */ }
+        return { handled: true, role, pursuit: "recalling-drones" };
+      }
+      try { deps.space().warp(bot, targetID); } catch (_) { /* retried */ }
+      return { handled: true, role, pursuit: "warping" };
+    }
     const orbit = orbitFor(role, profile, modules);
     runModules(attached, modules, role, targetID, distance, orbit);
     let fired = 0;
-    try { fired = deps.fleet()._combatKit.fireWeapons(bot, attached, targetID); } catch (_) { fired = 0; }
+    const onlyMissiles = profile && profile.weapons.length && profile.weapons.every((weapon) => weapon.missile);
+    if (!onlyMissiles || missileWillReach(attached, target, profile, distance)) {
+      try { fired = deps.fleet()._combatKit.fireWeapons(bot, attached, targetID); } catch (_) { fired = 0; }
+    }
+    if (fired && profile) noteIncoming(targetID, positive(bot.characterID), profile.weapons.reduce((sum, weapon) => sum + (Number(weapon.dps) || 0), 0));
     let drones = deps.combat().getControlledDrones(attached.scene, attached.entity.itemID);
     const controlRange = (profile && profile.droneControlRange) || 20_000;
     if (!drones.length && (!Number.isFinite(distance) || distance <= controlRange)) {
@@ -402,6 +469,8 @@ module.exports = {
   prioritize,
   roleOf,
   step,
+  incomingDps,
+  isDoomed,
   maneuver,
-  _testing: { classify, orbitFor, priority, deps, oosFights, isDry, maneuver, reset() { lastStep.clear(); roles.clear(); oosFights.clear(); stayMemory.clear(); } },
+  _testing: { missileWillReach, stepInterval, fastSlots, incoming, classify, orbitFor, priority, deps, oosFights, isDry, maneuver, reset() { lastStep.clear(); roles.clear(); oosFights.clear(); stayMemory.clear(); } },
 };

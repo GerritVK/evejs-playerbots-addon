@@ -194,8 +194,10 @@ async function declareGrievanceWars(bots = [], options = {}) {
   const now = Number(options.now) || Date.now();
   if (now - (Number(data.lastWarAttemptAtMs) || 0) < WAR_ATTEMPT_MS) return { declared: false, reason: "waiting" };
   const botCorporationIDs = new Set((Array.isArray(bots) ? bots : []).map((bot) => positive(bot.corporationID)).filter(Boolean));
+  try { chooseRivals(bots, now); } catch { /* rivals are optional */ }
   const due = Object.values(data.pairs)
     .filter((record) => botCorporationIDs.has(record.victimCorporationID) && record.manual !== "clear" &&
+      openWarCount(record.victimCorporationID) < MAX_OPEN_WARS &&
       (recentIncidents(record, now).length >= WAR_AFTER || record.manual === "war") &&
       !unfinishedWarBetween(record.victimCorporationID, record.aggressorCorporationID))
     .sort((left, right) => recentIncidents(right, now).length - recentIncidents(left, now).length);
@@ -346,7 +348,76 @@ function runCommand(body = {}) {
   };
 }
 
+// Rival wars: bot corporations also declare war freely on rivals (territory
+// neighbours, trade competitors, corps that cost them ships), at most 2 open
+// wars per corporation, each paid from the war treasury as usual.
+const MAX_OPEN_WARS = 2;
+const RIVAL_EVERY_MS = 6 * 60 * 60 * 1000;
+
+function openWarCount(corporationID) {
+  try {
+    const now = BigInt(Date.now()) * 10_000n + 116_444_736_000_000_000n;
+    return deps.wars().listAllWars().filter((war) => {
+      const open = !war.timeFinished || (() => { try { return BigInt(String(war.timeFinished)) > now; } catch { return true; } })();
+      return open && (positive(war.declaredByID) === corporationID || positive(war.againstID) === corporationID);
+    }).length;
+  } catch { return 0; }
+}
+
+// Queue a war: the next grievance pass declares it.
+function markRivalWar(corporationID, targetCorporationID, reason = "rival") {
+  corporationID = positive(corporationID);
+  targetCorporationID = positive(targetCorporationID);
+  if (!corporationID || !targetCorporationID || corporationID === targetCorporationID) return false;
+  if (openWarCount(corporationID) >= MAX_OPEN_WARS || unfinishedWarBetween(corporationID, targetCorporationID)) return false;
+  const data = load();
+  const key = pairKey(corporationID, targetCorporationID);
+  const record = data.pairs[key] || { victimCorporationID: corporationID, aggressorCorporationID: targetCorporationID,
+    total: 0, incidents: [], hostileUntilMs: 0, manual: "", warID: 0, byPerson: false };
+  if (record.manual === "clear") return false;
+  record.manual = "war";
+  record.rivalReason = String(reason).slice(0, 40);
+  data.pairs[key] = record;
+  save();
+  return true;
+}
+
+// Pick rivals for bot corporations with room for a war.
+function chooseRivals(bots = [], now = Date.now()) {
+  const data = load();
+  if (now - (Number(data.lastRivalPassAtMs) || 0) < RIVAL_EVERY_MS) return 0;
+  data.lastRivalPassAtMs = now;
+  save();
+  const corps = [...new Set(bots.map((bot) => positive(bot.corporationID)).filter(Boolean))];
+  let marked = 0;
+  for (const corporationID of corps) {
+    if (marked >= 3 || openWarCount(corporationID) >= MAX_OPEN_WARS) continue;
+    // Past losses first, then territory neighbours.
+    const grudges = Object.values(data.pairs).filter((record) => record.victimCorporationID === corporationID && record.total > 0)
+      .sort((a, b) => b.total - a.total);
+    let target = positive(grudges[0] && grudges[0].aggressorCorporationID);
+    if (!target) {
+      try {
+        const claims = require("./playerBotTerritoryClaimsRuntime");
+        const near = claims.systemsNearTerritory(corporationID, 3);
+        const rival = near && corps.find((other) => other !== corporationID && [...(claims.systemsNearTerritory(other, 0) || [])].some((id) => near.has(id)));
+        target = positive(rival);
+      } catch { target = 0; }
+    }
+    if (target && Math.random() < 0.5 && markRivalWar(corporationID, target, grudges[0] ? "losses" : "territory")) marked += 1;
+  }
+  return marked;
+}
+
+function atWar(corporationID, otherCorporationID) {
+  return Boolean(unfinishedWarBetween(positive(corporationID), positive(otherCorporationID)));
+}
+
 module.exports = {
+  atWar,
+  chooseRivals,
+  markRivalWar,
+  openWarCount,
   HOSTILE_AFTER,
   WAR_AFTER,
   declareGrievanceWars,

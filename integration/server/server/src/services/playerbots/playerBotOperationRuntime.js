@@ -1983,7 +1983,8 @@ function corpShipAllowance(bot) {
   if (Date.now() - Number(corpIssues.get(Number(bot.characterID)) || 0) < CORP_ISSUE_EVERY_MS) return 0;
   try {
     const balance = Number(require("../corporation/corpWalletState").getCorporationWalletBalance(Number(bot.corporationID) || 0, 1000)) || 0;
-    return Math.max(0, Math.floor(balance * 0.1));
+    // Up to a tenth of the master wallet, never below a 20% reserve.
+    return Math.max(0, Math.min(Math.floor(balance * 0.1), Math.floor(balance * 0.8)));
   } catch (_) { return 0; }
 }
 
@@ -2004,6 +2005,7 @@ function issueCorpShipFunds(bot, cost) {
     return 0;
   }
   corpIssues.set(Number(bot.characterID), Date.now());
+  try { require("./playerBotWarEconomyRuntime").recordIssue(Number(bot.corporationID) || 0, amount); } catch (_) { /* tracking */ }
   return amount;
 }
 
@@ -2374,6 +2376,9 @@ function hasRoleShipFit(bot, role, options = {}) {
   // Community fits only need some of each charge left; guns empty it as they fire.
   const fitCharges = rung.fitCargoPlan || [];
   if (fitCharges.length && !fitCharges.some((entry) => (cargoCounts.get(Number(entry.typeID)) || 0) > 0)) return false;
+  // Doctrine ships restock ammunition once any charge type is under a third
+  // of what they carry out (three fights' worth).
+  if (rung.doctrine && fitCharges.some((entry) => (cargoCounts.get(Number(entry.typeID)) || 0) < Number(entry.quantity) / 3)) return false;
   if (["security", "piracy"].includes(role)) {
     const requiredDroneTypes = new Map();
     for (const typeID of rung.droneTypeIDs || []) requiredDroneTypes.set(Number(typeID), (requiredDroneTypes.get(Number(typeID)) || 0) + 1);
@@ -3268,7 +3273,7 @@ function startShipUpgrade(botQuery, role = "mining", options = {}) {
     allowIndependentIndustryReview: options.autonomous === true && options.industryReviewFallback === true,
   });
   if (refusal) return { success: false, message: refusal };
-  const rung = nextShipUpgrade(bot, role);
+  const rung = options.rung || nextShipUpgrade(bot, role);
   if (!rung) return { success: false, message: `${bot.characterName} already flies the best ship on the ${role} upgrade ladder.` };
   if (rung.doctrine && !rung.replenishOnly) {
     const issued = issueCorpShipFunds(bot, Number(rung.minBalance) || 0);
@@ -4716,6 +4721,24 @@ const HANDLERS = {
     block,
     finish,
   }),
+  capital: (operation, bot) => require("./playerBotCapitalRuntime").advanceCapital(operation, bot, {
+    travelToSystem: (current, actor, systemID) => travelToSystem(current, actor, systemID),
+    record,
+    save: saveOperation,
+    finish,
+  }),
+  cyno: (operation, bot) => require("./playerBotCapitalRuntime").advanceCyno(operation, bot, {
+    travelToSystem: (current, actor, systemID) => travelToSystem(current, actor, systemID),
+    record,
+    save: saveOperation,
+    finish,
+  }),
+  gang: (operation, bot) => require("./playerBotGangRuntime").advance(operation, bot, {
+    travelToSystem: (current, actor, systemID) => travelToSystem(current, actor, systemID),
+    record,
+    save: saveOperation,
+    finish,
+  }),
   hunt: (operation, bot) => require("./playerBotFightBackRuntime").advanceHunt(operation, bot, {
     travelToSystem: (current, actor, systemID) => travelToSystem(current, actor, systemID),
     record,
@@ -5337,6 +5360,45 @@ function startGathering(botQuery, plan) {
   record(operation, `Gathering ${plan.kind} for the corporation's industry plan.`);
   saveOperation(operation);
   return { success: true, operation, message: `${bot.characterName} is gathering ${plan.kind} (operation ${operation.operationID}).` };
+}
+
+// Capitals (playerBotCapitalRuntime): buy one with corp money, fly it to a
+// fight, or light a cyno for it.
+function startCapitalPurchase(botQuery, rung) {
+  const cost = (() => { try { return Number(require("./playerBotGmOutfitRuntime").costOf(rung)) || 0; } catch (_) { return 0; } })();
+  return startShipUpgrade(botQuery, "security", { rung: { ...rung, minBalance: Math.ceil(cost * 1.05) }, autonomous: true });
+}
+
+function startCapital(botQuery, systemID, purpose, capitalKind) {
+  const bot = getPlayerBots().resolveBot(botQuery);
+  const refusal = assertCanStart(bot);
+  if (refusal) return { success: false, message: refusal };
+  const operation = baseOperation("capital", bot, { stage: "capital", targetSystemID: normalizePositiveInteger(systemID),
+    purpose: String(purpose || "defense"), capitalKind: String(capitalKind || ""), autonomous: true });
+  record(operation, `Capital ${capitalKind} committed to ${purpose} in ${systemID}.`);
+  saveOperation(operation);
+  return { success: true, operation };
+}
+
+function startCyno(botQuery, systemID) {
+  const bot = getPlayerBots().resolveBot(botQuery);
+  const refusal = assertCanStart(bot);
+  if (refusal) return { success: false, message: refusal };
+  const operation = baseOperation("cyno", bot, { stage: "cyno", targetSystemID: normalizePositiveInteger(systemID), autonomous: true });
+  record(operation, `Lighting a cyno in ${systemID}.`);
+  saveOperation(operation);
+  return { success: true, operation };
+}
+
+// A corp gang member (playerBotGangRuntime).
+function startGang(botQuery, gangID) {
+  const bot = getPlayerBots().resolveBot(botQuery);
+  const refusal = assertCanStart(bot);
+  if (refusal) return { success: false, message: refusal };
+  const operation = baseOperation("gang", bot, { stage: "gang", gangID: normalizePositiveInteger(gangID), autonomous: true });
+  record(operation, `Joined corp gang ${gangID}.`);
+  saveOperation(operation);
+  return { success: true, operation, message: `${bot.characterName} joined gang ${gangID}.` };
 }
 
 // Grudge hunt: fly after a pilot who killed one of the corporation's ships.
@@ -6893,6 +6955,7 @@ function fleetCommanderShouldWait(characterID, phase) {
 module.exports = {
   retireOperationForRemovedPilot,
   _testing: {
+    canUseRung,
     advanceMining,
     sellMiningOutput,
     pickBelt,
@@ -6985,6 +7048,10 @@ module.exports = {
   roleLadder,
   requiredSkillsForType,
   startIndustryChain,
+  startCapital,
+  startCapitalPurchase,
+  startCyno,
+  startGang,
   startGathering,
   startHunt,
   startAgentMission,

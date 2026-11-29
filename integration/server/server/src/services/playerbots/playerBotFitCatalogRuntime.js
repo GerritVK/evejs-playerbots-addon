@@ -294,8 +294,20 @@ function twoAmmo(rung) {
     const sorted = [...pool].sort((a, b) => chargeRange(a) - chargeRange(b));
     const close = sorted[0];
     const long = sorted[sorted.length - 1];
-    if (close === long) out.push({ typeID: close, quantity: total });
-    else out.push({ typeID: close, quantity: Math.ceil(total / 2) }, { typeID: long, quantity: Math.ceil(total / 2) });
+    // Enough for three fights: what the fit carried plus three full reloads
+    // of every gun of this type, kept inside 80% of the hold.
+    const guns = rung.moduleTypeIDs.filter((typeID) => typeID === weapon).length;
+    const perLoad = (() => {
+      const capacity = Number(fitting.getTypeAttributeValue(weapon, "capacity")) || 0;
+      const volume = Number((deps.registry().resolveItemByTypeID(close) || {}).volume) || 0;
+      return capacity > 0 && volume > 0 ? Math.floor(capacity / volume) : 0;
+    })();
+    let want = total + 3 * guns * perLoad;
+    const hold = Number(fitting.getTypeAttributeValue(rung.hullTypeID, "capacity")) || 0;
+    const unitVolume = Number((deps.registry().resolveItemByTypeID(close) || {}).volume) || 0;
+    if (hold > 0 && unitVolume > 0) want = Math.max(total, Math.min(want, Math.floor(hold * 0.8 / unitVolume / Math.max(1, weaponTypes.length))));
+    if (close === long) out.push({ typeID: close, quantity: want });
+    else out.push({ typeID: close, quantity: Math.ceil(want / 2) }, { typeID: long, quantity: Math.ceil(want / 2) });
   }
   // Merge duplicates (two weapon types sharing a charge).
   const merged = new Map();

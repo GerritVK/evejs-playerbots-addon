@@ -10,6 +10,10 @@
 //                   kiter, tackle, drone, logi (a logistics pilot and a
 //                   corpmate to repair), miner (a miner at your position)
 //   doctrine [role] what the doctrine list produced (security, piracy, logistics)
+//   gang            a bot corp near you forms a defense gang against you
+//   capital <kind>  a carrier, fax, dread or titan comes to fight you
+//   load [n|status] 5 min quiet readings, then n bot pairs fight for 5 min
+//   war             gangs, capitals, today's losses and fast combat slots
 //   clear           stop the test bots' fights and send them home
 
 const lazy = (path) => { let cached; return () => (cached ||= require(path)); };
@@ -213,7 +217,12 @@ function startPoller() {
         test.brought = true;
         continue;
       }
-      if (test.attack) {
+      if (test.capital) {
+        try { require("./playerBotCapitalRuntime")._testing.fight(bot, deps.space().getActorSpace(bot), test.capital, false); } catch (_) { /* capital step */ }
+        const scene = require("../../space/runtime").getSceneForSession(playerSession);
+        const ship = scene && scene.getShipEntityForSession(playerSession);
+        if (ship && test.attack) require("./playerBotCombatStepRuntime").step(bot, positive(ship.itemID), { force: true });
+      } else if (test.attack) {
         const scene = require("../../space/runtime").getSceneForSession(playerSession);
         const ship = scene && scene.getShipEntityForSession(playerSession);
         if (ship) deps.fightBack().engage(bot, positive(ship.itemID), { force: true });
@@ -252,6 +261,133 @@ function doctrine(role) {
   return lines.join("\n");
 }
 
+// A bot corp near you forms a defense gang against you.
+function gangTest(session) {
+  const systemID = playerSystem(session);
+  const playerCorp = positive(session.corporationID || session.corpid);
+  const counts = new Map();
+  for (const bot of roster()) {
+    if (!["security", "piracy"].includes(bot.specialty) || positive(bot.corporationID) === playerCorp) continue;
+    counts.set(positive(bot.corporationID), (counts.get(positive(bot.corporationID)) || 0) + 1);
+  }
+  const gangs = require("./playerBotGangRuntime");
+  for (const [corporationID] of [...counts].sort((a, b) => b[1] - a[1]).slice(0, 25)) {
+    const gang = gangs.defend(corporationID, systemID, positive(session.characterID));
+    if (gang) return `Gang ${gang.id} of corporation ${corporationID} formed against you: ${gang.members.map((m) => m.role).join(", ")}. It flies to system ${systemID}; the leader calls targets in its fleet chat.`;
+  }
+  return "No bot corporation could form a gang near you (needs 3+ fitted security/piracy pilots within 5 jumps). Try /playerbots test spawn first, or a busier system.";
+}
+
+// A capital of the kind is bought for a bot (GM, charged ISK), brought to you, and fights you.
+async function capitalTest(session, kind, chatHub, options) {
+  if (!["carrier", "fax", "dread", "titan"].includes(kind)) return "Kinds: carrier, fax, dread, titan.";
+  if (!session || !session._space) return "Undock first.";
+  const capitals = require("./playerBotCapitalRuntime");
+  const rung = capitals.capitalRung(kind);
+  if (!rung) return `No catalog fit found for a ${kind}.`;
+  const bot = pickBot(session, ["security", "piracy"]);
+  if (!bot) return "No idle docked bot found to use.";
+  const result = await outfitForTest(bot, "security", rung);
+  if (!result || !result.success) return `Outfitting ${bot.characterName} failed: ${result && result.message}`;
+  pending.set(positive(bot.characterID), { role: kind, playerID: positive(session.characterID), until: Date.now() + 15 * 60_000,
+    attack: kind !== "fax", hullTypeID: positive(rung.hullTypeID), chatHub, options, capital: kind });
+  startPoller();
+  return `${bot.characterName} is being outfitted with a ${rung.name}. It comes to you once boarded and fights by the ${kind} rules (siege, triage, fighters or doomsday).`;
+}
+
+// Load test: 5 minutes of quiet readings, then <pairs> bot pairs fight in
+// your system for 5 minutes; /playerbots test load status reports.
+const load = { phase: "idle", baseline: null, fight: null, pairs: [], startedAt: 0, report: "" };
+function sampler() {
+  const { monitorEventLoopDelay, performance } = require("node:perf_hooks");
+  const delay = monitorEventLoopDelay({ resolution: 20 });
+  delay.enable();
+  const start = performance.eventLoopUtilization();
+  return () => {
+    delay.disable();
+    const used = performance.eventLoopUtilization(start);
+    return { busyPct: Math.round(used.utilization * 1000) / 10, p95Ms: Math.round(delay.percentile(95) / 1e6), maxMs: Math.round(delay.max / 1e6) };
+  };
+}
+
+function loadTest(session, argument, chatHub, options) {
+  if (String(argument || "") === "status") return load.report || `Load test: ${load.phase}.`;
+  if (load.phase !== "idle") return `A load test is already running (${load.phase}).`;
+  if (!session || !session._space) return "Undock first: the fights happen around you.";
+  const pairs = Math.max(1, Math.min(12, positive(argument) || 5));
+  load.phase = "baseline";
+  load.startedAt = Date.now();
+  load.report = "";
+  let stop = sampler();
+  setTimeout(() => {
+    load.baseline = stop();
+    // Bring 2 x pairs armed bots from two corporations and set them on each other.
+    const armed = roster().filter((bot) => ["security", "piracy"].includes(bot.specialty) && !pending.has(positive(bot.characterID)));
+    const byCorp = new Map();
+    for (const bot of armed) { const id = positive(bot.corporationID); if (!byCorp.has(id)) byCorp.set(id, []); byCorp.get(id).push(bot); }
+    const corps = [...byCorp.values()].sort((a, b) => b.length - a.length);
+    const left = (corps[0] || []).slice(0, pairs);
+    const right = (corps[1] || []).slice(0, pairs);
+    load.pairs = left.map((bot, index) => [bot, right[index]]).filter(([, other]) => other);
+    for (const bot of load.pairs.flat()) {
+      try { deps.operations().stopOperation(bot.characterName); } catch (_) { /* idle */ }
+      try { if (!deps.space().getSpaceState(bot).inSpace) deps.space().undock(bot, { allowOverCapacityDeparture: true }); } catch (_) { /* retried */ }
+    }
+    load.phase = "fighting";
+    stop = sampler();
+    const brought = new Set();
+    const beat = setInterval(() => {
+      for (const [a, b] of load.pairs) {
+        for (const bot of [a, b]) {
+          const id = positive(bot.characterID);
+          if (!brought.has(id) && deps.space().getSpaceState(bot).inSpace) {
+            try { deps.transport().handleTransportCommand(session, `${id} me`, chatHub, options || {}); brought.add(id); } catch (_) { /* retried */ }
+          }
+        }
+        try {
+          const shipA = deps.space().getActorSpace(a).entity;
+          const shipB = deps.space().getActorSpace(b).entity;
+          if (shipA && shipB) {
+            require("./playerBotCombatStepRuntime").step(a, positive(shipB.itemID));
+            require("./playerBotCombatStepRuntime").step(b, positive(shipA.itemID));
+          }
+        } catch (_) { /* a ship is gone */ }
+      }
+    }, 2_000);
+    if (beat.unref) beat.unref();
+    setTimeout(() => {
+      clearInterval(beat);
+      load.fight = stop();
+      load.phase = "idle";
+      load.report = `Load test (${load.pairs.length} pairs, 5 min each): quiet main thread ${load.baseline.busyPct}% busy, lag p95 ${load.baseline.p95Ms} ms (max ${load.baseline.maxMs}); fighting ${load.fight.busyPct}% busy, p95 ${load.fight.p95Ms} ms (max ${load.fight.maxMs}). Difference ${Math.round((load.fight.busyPct - load.baseline.busyPct) * 10) / 10} points.`;
+      for (const bot of load.pairs.flat()) { try { deps.operations().stopOperation(bot.characterName); } catch (_) { /* idle */ } }
+    }, 5 * 60_000).unref?.();
+  }, 5 * 60_000).unref?.();
+  return `Load test started: 5 minutes of quiet readings, then ${pairs} bot pairs fight around you for 5 minutes. Check with /playerbots test load status.`;
+}
+
+// Wars, gangs, capitals and out-of-sight fights, server-wide.
+function warStatus() {
+  const lines = ["War status:"];
+  try {
+    const gangs = require("./playerBotGangRuntime").status();
+    lines.push(`- gangs: ${gangs.length ? gangs.map((g) => `#${g.id} ${g.purpose} corp ${g.corporationID} in ${g.system} [${g.members.join(", ")}]${g.primary ? ` primary ${g.primary}` : ""}${g.retreating ? " leaving" : ""}`).join("; ") : "none"}`);
+  } catch (error) { lines.push(`- gangs: error ${error.message}`); }
+  try {
+    const caps = require("./playerBotCapitalRuntime").status();
+    lines.push(`- capitals: ${caps.length ? caps.map((c) => `${c.kind} corp ${c.corporationID}${c.lost ? " lost" : ""}`).join(", ") : "none yet"}`);
+  } catch (error) { lines.push(`- capitals: error ${error.message}`); }
+  try {
+    const economy = require("./playerBotWarEconomyRuntime").overview().today || {};
+    lines.push(`- today: ${economy.shipsLost || 0} lost, ${economy.kills || 0} kills, ammo ${Math.round((economy.ammoIsk || 0) / 1e6)}M, replacements ${Math.round((economy.replacementIsk || 0) / 1e6)}M`);
+  } catch (error) { lines.push(`- economy: error ${error.message}`); }
+  try {
+    const step = require("./playerBotCombatStepRuntime")._testing;
+    lines.push(`- fast combat slots in use: ${step.fastSlots.size} of 12; targets with damage incoming: ${step.incoming.size}`);
+  } catch (_) { /* older step */ }
+  return lines.join("\n");
+}
+
 async function handle(session, argumentText, chatHub, options) {
   const [sub, ...rest] = String(argumentText || "").trim().split(/\s+/);
   if (sub === "diag") return diag(session);
@@ -259,7 +395,11 @@ async function handle(session, argumentText, chatHub, options) {
   if (sub === "spawn") return spawn(session, String(rest[0] || "").toLowerCase(), chatHub, options);
   if (sub === "clear") return clear();
   if (sub === "doctrine") return doctrine(String(rest[0] || "security").toLowerCase());
-  return "Usage: /playerbots test <diag | say | doctrine [security|piracy|logistics] | spawn <brawler|sniper|kiter|tackle|drone|logi|miner> | clear>";
+  if (sub === "gang") return gangTest(session);
+  if (sub === "capital") return capitalTest(session, String(rest[0] || "").toLowerCase(), chatHub, options);
+  if (sub === "load") return loadTest(session, rest[0], chatHub, options);
+  if (sub === "war") return warStatus(session);
+  return "Usage: /playerbots test <diag | say | doctrine [role] | spawn <role> | gang | capital <carrier|fax|dread|titan> | load [pairs|status] | war | clear>";
 }
 
 module.exports = { handle, _testing: { fitForRole, pending, deps } };

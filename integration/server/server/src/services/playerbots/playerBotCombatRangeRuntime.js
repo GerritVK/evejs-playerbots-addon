@@ -37,6 +37,13 @@ function requestLoad(bot, session, shipID, module, option) {
   if (!dogma) dogma = new (require("../dogma/dogmaService"))();
   dogma.Handle_LoadAmmo([shipID, [positive(module.itemID)], [option.chargeItemID], shipID], session);
   loads.set(positive(module.itemID), { chargeTypeID: option.chargeTypeID, at: Date.now(), characterID: positive(bot.characterID), shipID, flagID: module.flagID });
+  // Ammunition spent (a full load per reload) for the War economy page.
+  try {
+    const capacity = Number(deps.fitting().getTypeAttributeValue(positive(module.typeID), "capacity")) || 0;
+    const volume = Number((require("../inventory/itemTypeRegistry").resolveItemByTypeID(option.chargeTypeID) || {}).volume) || 0;
+    const units = capacity > 0 && volume > 0 ? Math.floor(capacity / volume) : 1;
+    require("./playerBotWarEconomyRuntime").recordAmmo(positive(bot.characterID), option.chargeTypeID, units);
+  } catch (_) { /* tracking is best effort */ }
 }
 
 // Loads that did not land within the check window mark that charge as bad
@@ -114,6 +121,7 @@ function weaponStats(bot, ship, moduleItem, chargeItem) {
     range,
     // Where to sit: a turret's optimal, or most of a missile's flight.
     reach: missile ? range : optimal > 0 ? optimal : range,
+    flightSeconds: missile ? (Number(stats.flightTimeMs) || 0) / 1000 : 0,
     optimal: Number(stats.optimalRange) || 0,
     falloff: Number(stats.falloff) || 0,
     dps: shot > 0 ? shot / (Math.max(1, Number(stats.durationMs) || 1000) / 1000) : 0,

@@ -255,6 +255,7 @@ async function outfit(bot, planned) {
 
 module.exports = {
   costOf,
+  priceOf,
   enabled,
   gmAssist,
   outfit,

@@ -57,6 +57,9 @@ const KIND_LABELS = Object.freeze({
   "industry-chain": "Building for the corporation",
   "gather": "Gathering industry materials",
   "hunt": "Hunting a grudge target",
+  "gang": "Flying with a corp gang",
+  "capital": "Flying a capital ship",
+  "cyno": "Lighting a cynosural field",
   "unload-package": "Unloading a package",
   "upgrade": "Upgrading ship",
 });

@@ -120,6 +120,15 @@ function getBotDirectorAssignment(characterID) {
   return readDirectorBotAssignments()[String(Math.trunc(Number(characterID) || 0))] || {};
 }
 
+// Recall all bots: forget failure cooldowns and "no work" waits.
+function clearAssignmentCooldowns(characterID) {
+  const entry = { ...getBotDirectorAssignment(characterID) };
+  if (!entry.cooldownUntil && !entry.noWorkUntil) return false;
+  entry.cooldownUntil = 0;
+  entry.noWorkUntil = 0;
+  return saveBotDirectorAssignment(characterID, entry);
+}
+
 function createDashboardAssignmentReader() {
   const assignments = readDirectorBotAssignments();
   return characterID => assignments[characterID] || null;
@@ -2884,6 +2893,7 @@ function formatPlayerOrders() {
 }
 
 module.exports = {
+  clearAssignmentCooldowns,
   _testing: { industryCoolingDown, marketOrderCapacityCoolingDown, emptySaleCoolingDown, upgradeCoolingDown, combatCoolingDown, countProductiveBots, onlineHumanCorporationIDs,
     chooseAssignment, chooseMiningAssignment, isFiniteDestinationWork, countBotRosterBySystem, applyRelocationReservations,
     chooseStructureMaintenanceAssignment,

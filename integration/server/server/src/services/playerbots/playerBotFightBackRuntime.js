@@ -392,7 +392,22 @@ function warnAndDispatch(intruders, now) {
         try { require("./playerBotBrainBridge").noteEvent("sighting", { corporationID, playerCharacterID: intruder.characterID, systemID: intruder.systemID }); } catch (_) { /* optional */ }
       }
       recallMiners(members, intruder);
-      if (intruder.huntingCorporations.has(corporationID)) dispatchHunters(members, intruder);
+      try {
+        const hostilesHere = intruders.filter((other) => other.systemID === intruder.systemID).length;
+        const capitalHere = intruders.some((other) => other.systemID === intruder.systemID &&
+          require("./playerBotCapitalRuntime").isCapitalType(positive((other.scene && other.scene.getEntityByID(other.shipID) || {}).typeID)));
+        if (hostilesHere >= 5 || capitalHere) require("./playerBotCapitalRuntime").commit(corporationID, intruder.systemID, "defense", { ours: members.length, theirs: hostilesHere });
+      } catch (_) { /* no capitals */ }
+      // A gang goes after a grudge target or a hostile near home; single
+      // hunters only when no gang can form.
+      let gang = null;
+      try {
+        const gangs = require("./playerBotGangRuntime");
+        gang = intruder.huntingCorporations.has(corporationID)
+          ? gangs.hunt(corporationID, intruder.systemID, intruder.characterID)
+          : gangs.defend(corporationID, intruder.systemID, intruder.characterID);
+      } catch (_) { gang = null; }
+      if (!gang && intruder.huntingCorporations.has(corporationID)) dispatchHunters(members, intruder);
     }
   }
 }

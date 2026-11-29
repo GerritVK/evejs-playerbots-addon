@@ -15,6 +15,24 @@ function beat() {
   try { require("./playerBotBrainBridge").start(); } catch (error) { state.lastError = `bridge: ${error.message}`; }
   try { require("./playerBotFightBackRuntime").scanIntruders(now); } catch (error) { state.lastError = `scan: ${error.message}`; }
   try { require("./playerBotBrainBridge").pollKillmails(now); } catch (error) { state.lastError = `killmails: ${error.message}`; }
+  if (state.ticks % 15 === 0) {
+    try { require("./playerBotGangRuntime").maintain(now); } catch (error) { state.lastError = `gangs: ${error.message}`; }
+  }
+  if (state.ticks % 75 === 0) {
+    try {
+      const bots = require("./playerBotRuntime");
+      const roster = typeof bots.getPlanningRoster === "function" ? bots.getPlanningRoster() : bots.listBots();
+      require("./playerBotCapitalRuntime").buyCapitals(roster, now);
+      // Structure fights bring capitals (dreadnoughts siege structures).
+      const operations = require("./playerBotOperationRuntime");
+      const active = typeof operations.listActiveOperationRecords === "function" ? operations.listActiveOperationRecords() : [];
+      for (const job of active) {
+        if (job && job.kind === "combat" && job.mode === "nullsec-conflict" && job.patrolEntityID) {
+          require("./playerBotCapitalRuntime").commit(Number(job.corporationID) || 0, Number(job.targetSystemID) || 0, "structure");
+        }
+      }
+    } catch (error) { state.lastError = `capitals: ${error.message}`; }
+  }
 }
 
 function install() {

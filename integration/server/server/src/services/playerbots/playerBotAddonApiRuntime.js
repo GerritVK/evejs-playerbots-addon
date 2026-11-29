@@ -302,6 +302,21 @@ function createPlayerBotAddonApiRuntime(options = {}) {
       }
       return;
     }
+    if (request.method === "GET" && url.pathname === "/v1/dashboard/war-economy") {
+      const economy = require("./playerBotWarEconomyRuntime").overview();
+      let gangs = [];
+      let capitals = [];
+      try { gangs = require("./playerBotGangRuntime").status(); } catch (_) { gangs = []; }
+      try { capitals = require("./playerBotCapitalRuntime").status(); } catch (_) { capitals = []; }
+      sendJson(response, 200, { ...economy, gangs, capitals });
+      return;
+    }
+    if (url.pathname === "/v1/dashboard/recall") {
+      const recall = require("./playerBotRecallRuntime");
+      if (request.method === "POST") sendJson(response, 200, recall.start());
+      else sendJson(response, 200, recall.status());
+      return;
+    }
     if (request.method === "GET" && url.pathname === "/v1/dashboard/kills") {
       sendJson(response, 200, dashboard.getKillboardSnapshot());
       return;

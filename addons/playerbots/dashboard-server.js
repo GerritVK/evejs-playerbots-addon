@@ -650,6 +650,25 @@ function createDashboardServer(options = {}) {
       }
       return;
     }
+    if (url.pathname === "/api/war-economy") {
+      if (request.method !== "GET") {
+        send(response, 405, "text/plain; charset=utf-8", "Method not allowed.", { allow: "GET" });
+        return;
+      }
+      return proxyApi(response, "/v1/dashboard/war-economy");
+    }
+    if (url.pathname === "/api/recall") {
+      if (request.method === "GET") return proxyApi(response, "/v1/dashboard/recall");
+      if (request.method !== "POST") {
+        send(response, 405, "text/plain; charset=utf-8", "Method not allowed.", { allow: "GET, POST" });
+        return;
+      }
+      if (!isSameOriginRequest(request)) {
+        send(response, 403, "application/json; charset=utf-8", JSON.stringify({ error: "Cross-origin dashboard commands are blocked." }));
+        return;
+      }
+      return proxyMutation(response, "/v1/dashboard/recall", "POST", {});
+    }
     if (url.pathname === "/api/reputation") {
       if (request.method !== "GET") {
         send(response, 405, "text/plain; charset=utf-8", "Method not allowed.", { allow: "GET" });

@@ -252,3 +252,96 @@ test("a load that never lands marks that charge bad for the weapon", () => {
   assert.equal(ranges._testing.badCharges.size, 1);
   assert.equal(ranges._testing.loads.size, 0);
 });
+
+test("missiles hold fire when the target will be out of reach on arrival", () => {
+  const stepper = require(`${root}playerBotCombatStepRuntime`);
+  const { missileWillReach } = stepper._testing;
+  const profile = { weapons: [{ missile: true, range: 36_000, flightSeconds: 6 }] };
+  const attached = { entity: { position: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 } } };
+  assert.equal(missileWillReach(attached, { position: { x: 30_000, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 } }, profile, 30_000), true);
+  assert.equal(missileWillReach(attached, { position: { x: 30_000, y: 0, z: 0 }, velocity: { x: 2_000, y: 0, z: 0 } }, profile, 30_000), false);
+});
+
+test("fast combat steps: at most 12 at once, only where a player can see", () => {
+  const stepper = require(`${root}playerBotCombatStepRuntime`);
+  const { stepInterval, fastSlots } = stepper._testing;
+  fastSlots.clear();
+  const Module = require("node:module");
+  const original = Module._load;
+  let human = true;
+  Module._load = function load(request, parent, isMain) {
+    if (request === "./playerBotUnobservedScenePolicy") return { sceneHasHumanPilot: () => human };
+    if (request === "./playerBotLoadController") return { getPlayerBotLoadController: () => ({ shouldPauseLowPriorityWork: () => false }) };
+    return original.call(this, request, parent, isMain);
+  };
+  try {
+    const fast = [];
+    for (let id = 1; id <= 14; id += 1) fast.push(stepInterval({ characterID: id }, {}));
+    assert.equal(fast.filter((ms) => ms === 2_000).length, 12);
+    human = false;
+    assert.notEqual(stepInterval({ characterID: 99 }, {}), 2_000);
+  } finally {
+    Module._load = original;
+    fastSlots.clear();
+  }
+});
+
+test("gang targets: the biggest threat, then logistics, then tackle", () => {
+  const gangs = require(`${root}playerBotGangRuntime`);
+  const deps = gangs._testing.deps;
+  const saved = { ...deps };
+  const scene = { getEntityByID: (id) => (id === 50 ? { conditionState: { shieldCharge: 0.2, armorDamage: 0.5 } } : null) };
+  deps.bridge = () => ({ gangPrimary: () => 0 });
+  deps.bots = () => ({ getBotByCharacterID: (id) => ({ characterID: id }) });
+  deps.space = () => ({ getActorSpace: () => ({ entity: { itemID: 50 } }) });
+  deps.step = () => ({ prioritize: (list) => [...list].sort((a, b) => a.rank - b.rank) });
+  try {
+    const gang = { id: 1, members: [{ id: 7 }] };
+    const attached = { scene, entity: { position: {} } };
+    const logi = { itemID: 1, rank: 0 };
+    const dps = { itemID: 2, rank: 2, targetedEntityIDs: [50] };
+    assert.equal(gangs._testing.choosePrimary(gang, attached, [logi, dps]), 2, "the ship pulling a member under 40% first");
+    assert.equal(gangs._testing.choosePrimary(gang, attached, [logi, { itemID: 3, rank: 2 }]), 1);
+  } finally {
+    Object.assign(deps, saved);
+  }
+});
+
+test("dreadnoughts siege only when safe; force auxiliaries triage to save the fleet", () => {
+  const capitals = require(`${root}playerBotCapitalRuntime`);
+  const deps = capitals._testing.deps;
+  const saved = { ...deps };
+  const activated = [];
+  const names = { 1: "Siege Module II", 2: "Triage Module II" };
+  deps.fitting = () => ({ getFittedModuleItems: () => [{ itemID: 11, typeID: 1 }, { itemID: 12, typeID: 2 }] });
+  deps.registry = () => ({ resolveItemByTypeID: (typeID) => ({ name: names[typeID] || "", groupID: typeID === 900 ? 485 : 26 }) });
+  deps.step = () => ({ step: () => ({}) });
+  const Module = require("node:module");
+  const original = Module._load;
+  Module._load = function load(request, parent, isMain) {
+    if (String(request).endsWith("dogma/dogmaService")) return class { Handle_Activate(args) { activated.push(args[0]); } Handle_Deactivate() {} };
+    if (String(request).endsWith("moduleActivationEffectRecord")) return { resolveDefaultActivationEffect: () => ({ name: "x" }) };
+    if (request === "./playerBotGrievanceRuntime") return { isHostileCorporation: (a, b) => b === 2, atWar: () => false };
+    if (request === "./playerBotGangRuntime") return { gangOf: () => null };
+    return original.call(this, request, parent, isMain);
+  };
+  const ship = (id, corp, typeID = 26, tank = 1) => ({ itemID: id, kind: "ship", typeID, session: { corporationID: corp }, conditionState: { shieldCharge: tank, armorDamage: 0 } });
+  try {
+    const self = ship(100, 1);
+    const enemyCap = ship(200, 2, 900);
+    const scene = { dynamicEntities: new Map([[100, self], [200, enemyCap], [101, ship(101, 1)]]), getEntityByID: (id) => scene.dynamicEntities.get(id) };
+    capitals._testing.fight({ characterID: 1, corporationID: 1 }, { scene, entity: { itemID: 100, activeModuleEffects: new Map() }, session: {} }, "dread");
+    assert.deepEqual(activated, [11], "siege on a lone hostile capital with an escort");
+    activated.length = 0;
+    scene.dynamicEntities.set(201, ship(201, 2, 900));
+    capitals._testing.fight({ characterID: 1, corporationID: 1 }, { scene, entity: { itemID: 100, activeModuleEffects: new Map() }, session: {} }, "dread");
+    assert.deepEqual(activated, [], "no siege with a second hostile capital on grid");
+    scene.dynamicEntities.set(102, ship(102, 1, 26, 0.3));
+    scene.dynamicEntities.set(103, ship(103, 1, 26, 0.4));
+    capitals._testing.fight({ characterID: 1, corporationID: 1 }, { scene, entity: { itemID: 100, activeModuleEffects: new Map(), conditionState: {} }, session: {} }, "fax");
+    assert.deepEqual(activated, [12], "triage with two friendlies under 50%");
+  } finally {
+    Module._load = original;
+    Object.assign(deps, saved);
+  }
+});

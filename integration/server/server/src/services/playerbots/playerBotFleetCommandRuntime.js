@@ -745,6 +745,13 @@ function disbandBotFleet(entry, reason) {
   try { deps.logger().info(`[PlayerBots] ${entry.name} broke up: ${reason}.`); } catch { /* logging only */ }
 }
 
+// Recall all bots: every fleet the bots formed themselves breaks up.
+function disbandAllBotFleets(reason = "recall") {
+  const entries = [...botFleets.values()];
+  for (const entry of entries) disbandBotFleet(entry, reason);
+  return entries.length;
+}
+
 // Ends bot fleets whose commander stopped the job, went offline, lost its
 // pilots or has flown long enough, then forms new ones.
 function maintainBotFleets() {
@@ -2109,7 +2116,8 @@ function getOverview(options = {}) {
 
 module.exports = {
   // Shared with playerBotFightBackRuntime: the same guns, launchers and reach.
-  _combatKit: { fireWeapons, weaponModules, weaponReach },
+  _combatKit: { fireWeapons, weaponModules, weaponReach, useFighters },
+  disbandAllBotFleets,
   FLEET_TYPES,
   advanceFleetDuty,
   commanderShouldWait,
