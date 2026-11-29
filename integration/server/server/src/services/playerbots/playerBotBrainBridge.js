@@ -37,7 +37,8 @@ const state = {
   nextID: 1,
   failures: 0,
   disabledUntil: 0,
-  stats: { sent: 0, lines: 0, commands: 0, errors: 0 },
+  stats: { sent: 0, lines: 0, commands: 0, errors: 0, heard: 0 },
+  lastError: null,
   brainOnline: null, // null until the first answer
   preferredWork: new Map(), // characterID -> { kind, until }
   corpPriorities: new Map(), // corporationID -> { priorityIDs, until }
@@ -118,9 +119,14 @@ function onLocalMessage(event) {
   if (!authorID || !systemID) return;
   const bots = require("./playerBotRuntime");
   if (bots.getBotByCharacterID(authorID)) return; // bots do not answer bots here
+  state.stats.heard += 1;
   const space = require("./playerBotSpaceRuntime");
   const roster = typeof bots.getPlanningRoster === "function" ? bots.getPlanningRoster() : bots.listBots();
-  const candidates = roster.filter((bot) => positive((space.getBotPresenceInfo(bot) || {}).solarSystemID) === systemID);
+  // Bots in local: docked or in space, by their presence or their character record.
+  const characters = require("../character/characterState");
+  const inSystem = (bot) => positive((space.getBotPresenceInfo(bot) || {}).solarSystemID) === systemID ||
+    positive((characters.getCharacterRecord(positive(bot.characterID)) || {}).solarSystemID) === systemID;
+  const candidates = roster.filter(inSystem);
   if (!candidates.length) return;
   // A bot named in the message answers, outside the per-system limit.
   const text = String(event.message || "").toLowerCase();
@@ -259,8 +265,9 @@ async function flush() {
       settle(line.eventID, String(line.text || ""));
     }
     applyCommands((result && result.commands) || []);
-  } catch (_) {
+  } catch (error) {
     state.stats.errors += 1;
+    state.lastError = String(error && error.message || error).slice(0, 160);
     state.failures += 1;
     // Back off after repeated failures; the game never waits on the brain.
     if (state.failures >= 3) {
@@ -407,7 +414,8 @@ function applyCommands(commands) {
 }
 
 function status() {
-  return { enabled: enabled(), online: state.brainOnline, url: url() || null, queued: state.queue.length, ...state.stats,
+  return { enabled: enabled(), online: state.brainOnline, paused: paused(), listening: state.listening, lastError: state.lastError,
+    url: url() || null, queued: state.queue.length, ...state.stats,
     preferences: state.preferredWork.size, corpStrategies: state.corpPriorities.size, backingOffUntil: state.disabledUntil || null };
 }
 

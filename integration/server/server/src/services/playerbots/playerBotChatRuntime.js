@@ -92,6 +92,13 @@ function canned(kind, values, seed) {
 
 // Local, a private conversation (options.room), and the corporation
 // channel (options.corp, or options.corpOnly for corp chat alone).
+// The last bot lines and their outcome, for /playerbots test diag.
+const recent = [];
+function remember(entry) {
+  recent.push({ at: Date.now(), ...entry });
+  if (recent.length > 40) recent.shift();
+}
+
 function speak(bot, text, options = {}) {
   const message = String(text || "").replace(/\s+/g, " ").trim().slice(0, 240);
   if (!message) return false;
@@ -133,8 +140,20 @@ async function say(bot, kind, values, options = {}) {
   if (!text) text = canned(kind, values, id + Date.now() / 60_000);
   try {
     speak(bot, text, { corp: kind === "aid" || options.corp === true, corpOnly: options.corpOnly === true, room: options.room });
-  } catch (_) { return null; }
+    remember({ ok: true, kind, name: bot.characterName, text });
+  } catch (error) {
+    remember({ ok: false, kind, name: bot.characterName, error: String(error && error.message || error).slice(0, 120) });
+    return null;
+  }
   return text;
+}
+
+// A line right now, ignoring the per-pilot limit (test command).
+async function sayNow(bot, kind, values) {
+  said.delete(positive(bot.characterID));
+  const text = await say(bot, kind, values);
+  const last = recent[recent.length - 1] || {};
+  return text ? { ok: true, text } : { ok: false, error: last.error || "no session or nothing said" };
 }
 
 function onAttacked(bot, details = {}) {
@@ -207,5 +226,5 @@ module.exports = {
   onPrivateMessage,
   onSighting,
   say,
-  _testing: { canned, fill, said, deps },
+  _testing: { canned, fill, said, deps, recent, sayNow },
 };

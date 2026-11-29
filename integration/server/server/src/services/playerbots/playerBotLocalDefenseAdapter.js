@@ -294,12 +294,16 @@ function responderPool(settings, eventScene, eventTarget) {
     const id = Number(bot.characterID);
     if (!id || id === victimID || !["security", "piracy"].includes(bot.specialty)) continue;
     const presence = space().getBotPresenceInfo(bot);
-    if (!presence || presence.solarSystemID !== eventScene.systemID) continue;
+    const systemID = (presence && presence.solarSystemID) ||
+      Number((require("../character/characterState").getCharacterRecord(id) || {}).solarSystemID) || 0;
+    if (systemID !== eventScene.systemID) continue;
     if (victimID && !related(id, victimID)) continue;
     out.push(id);
   }
   return out;
 }
+
+const undockedToHelp = new Map(); // botID -> ms
 
 function candidates(eventScene, eventTarget, attackerID) {
   const settings = config.get(),
@@ -310,6 +314,15 @@ function candidates(eventScene, eventTarget, attackerID) {
     if (interrupts.isBusy(id) || interrupts.hasPending(id) || hasLease(id))
       continue;
     const presence = space().getBotPresenceInfo(bot);
+    // Docked in the system with nothing to do: undock to help, as a corpmate
+    // would; it joins the response on the next hit.
+    if (presence && presence.connected && !presence.inSpace && !operations().getOperation(id)) {
+      if (Date.now() - Number(undockedToHelp.get(id) || 0) > 60_000) {
+        undockedToHelp.set(id, Date.now());
+        try { space().undock(bot, { allowOverCapacityDeparture: true }); } catch (_) { /* next hit */ }
+      }
+      continue;
+    }
     if (
       !presence.connected ||
       !presence.inSpace ||

@@ -509,6 +509,8 @@ async function bootWorld(options = {}) {
   // Structure reads tick every structure; with pilots living in structures
   // that has to be rate-limited (see the module).
   try { require("./src/services/playerbots/playerBotStructureReadThrottle").install(); } catch (_) { /* stock behaviour */ }
+  // Fight-back scans, kill chat and the brain's chat listener on their own beat.
+  try { require("./src/services/playerbots/playerBotReactionLoop").install(); } catch (_) { /* reacts on director steps only */ }
   const playerBotSpaceRuntime = require("./src/services/playerbots/playerBotSpaceRuntime");
   const unregisterPlayerBotSpaceShutdown = database.registerShutdownHook(
     "playerbot-space-actors",

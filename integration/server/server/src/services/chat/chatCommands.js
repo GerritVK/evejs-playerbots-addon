@@ -1471,6 +1471,14 @@ function executeChatCommand(session, rawMessage, chatHub, options = {}) {
     if (!argumentText || /^(status|info)$/i.test(argumentText)) {
       return handledResult(chatHub, session, options, playerBots.getStatusMessage());
     }
+    // In-game tests (staff): /playerbots test <diag|say|spawn <role>|clear>
+    const testMatch = argumentText.match(/^test(?:\s+(.*))?$/i);
+    if (testMatch) {
+      if (!hasStaffDebugRole(session)) return handledResult(chatHub, session, options, "/playerbots test needs a staff/admin role.");
+      return Promise.resolve(require("../playerbots/playerBotTestCommands").handle(session, testMatch[1] || "", chatHub, options))
+        .then((message) => handledResult(chatHub, session, options, message))
+        .catch((error) => handledResult(chatHub, session, options, `Test command failed: ${error && error.message}`));
+    }
     if (/^orders$/i.test(argumentText)) {
       return handledResult(chatHub, session, options, require("../playerbots/playerBotDirectorRuntime").formatPlayerOrders());
     }

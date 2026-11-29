@@ -122,6 +122,7 @@ test("a player naming a bot in local gets an answer from that bot", () => {
   Module._load = function load(request, parent, isMain) {
     if (request === "./playerBotRuntime") return { getBotByCharacterID: (id) => (id >= 100 ? { characterID: id } : null), getPlanningRoster: () => [{ characterID: 100, characterName: "Zed Arkon" }, { characterID: 101, characterName: "Mira Vos" }] };
     if (request === "./playerBotSpaceRuntime") return { getBotPresenceInfo: () => ({ solarSystemID: 5 }) };
+    if (request === "../character/characterState") return { getCharacterRecord: () => ({ solarSystemID: 5 }) };
     if (request === "./playerBotChatRuntime") return {
       onMentioned: async (bot) => heard.push(["mention", bot.characterID]),
       onPlayerLocal: async (bot) => heard.push(["local", bot.characterID]),
