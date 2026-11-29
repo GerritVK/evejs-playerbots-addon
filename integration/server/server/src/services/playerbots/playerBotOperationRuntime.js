@@ -3252,7 +3252,20 @@ async function advanceUpgrade(operation, bot) {
         try {
           dogmaService.Handle_SetModuleOnline([shipID, Number(module.itemID)], session);
         } catch (error) {
-          return failFit("holding", `Could not online required module ${typeID}: ${getSpace().describeError(error)}.`);
+          // Out of CPU or powergrid: with GM assistance, plug in the fitting
+          // implants and try once more.
+          const implants = require("./playerBotImplantRuntime");
+          const shortage = implants.shortageOf(error);
+          const here = getCharacterRecord(bot.characterID) || {};
+          let retried = false;
+          if (shortage && implants.fitImplants(bot, shortage, Number(here.stationID || here.structureID) || 0) > 0) {
+            try {
+              dogmaService.Handle_SetModuleOnline([shipID, Number(module.itemID)], session);
+              retried = true;
+              record(operation, `GM assistance plugged in ${shortage === "cpu" ? "CPU" : "powergrid"} implants; module ${typeID} is online.`);
+            } catch (_) { retried = false; }
+          }
+          if (!retried) return failFit("holding", `Could not online required module ${typeID}: ${getSpace().describeError(error)}.`);
         }
       }
     }

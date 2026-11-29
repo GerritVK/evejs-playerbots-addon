@@ -5,6 +5,12 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Fitting implants by GM assistance.** When a required module will not go
+  online for lack of CPU or powergrid and GM assistance is on, the pilot gets
+  the fitting implants (CPU Management EE-605 and Weapon Upgrades WU-1005, or
+  Power Grid Management EG-605 and Energy Grid Upgrades EU-705) plugged in and
+  the module is tried again. Occupied implant slots are left alone.
+
 - **Every bot knows every skill at V** (skill profile 20). Fits no longer
   stall on "Could not online required module ...: NotEnoughCpu" or a missing
   prerequisite. Applied to existing bots on the next provisioning pass.
