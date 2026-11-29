@@ -1970,6 +1970,67 @@ function selectBootstrapRung(role, currentIndex, balance, ladder = SHIP_LADDER[r
 }
 
 const catalogRestocks = new Map(); // characterID -> [ms]
+const CORP_ISSUE_EVERY_MS = 24 * 3_600_000;
+const corpIssues = new Map(); // characterID -> ms
+
+function doctrineCost(rung) {
+  try { return Number(require("./playerBotGmOutfitRuntime").costOf(rung)) || 0; } catch (_) { return 0; }
+}
+
+// What the corporation will put toward a security or piracy pilot's ship:
+// up to a tenth of its master wallet, once a day per pilot.
+function corpShipAllowance(bot) {
+  if (Date.now() - Number(corpIssues.get(Number(bot.characterID)) || 0) < CORP_ISSUE_EVERY_MS) return 0;
+  try {
+    const balance = Number(require("../corporation/corpWalletState").getCorporationWalletBalance(Number(bot.corporationID) || 0, 1000)) || 0;
+    return Math.max(0, Math.floor(balance * 0.1));
+  } catch (_) { return 0; }
+}
+
+// Pay the difference between the pilot's wallet and the ship from the corp.
+function issueCorpShipFunds(bot, cost) {
+  const wallet = require("../account/walletState");
+  const balance = Number(wallet.getCharacterWallet(bot.characterID)?.balance) || 0;
+  const short = Math.ceil(cost * 1.05 - balance);
+  if (short <= 0) return 0;
+  const amount = Math.min(short, corpShipAllowance(bot));
+  if (amount <= 0) return 0;
+  const corp = require("../corporation/corpWalletState");
+  const taken = corp.adjustCorporationWalletDivisionBalance(Number(bot.corporationID) || 0, 1000, -amount, { description: `Ship issued to ${bot.characterName}`.slice(0, 100) });
+  if (!taken || taken.success === false) return 0;
+  const paid = wallet.adjustCharacterBalance(bot.characterID, amount, { description: "Corporation ship issue" });
+  if (!paid || paid.success === false) {
+    corp.adjustCorporationWalletDivisionBalance(Number(bot.corporationID) || 0, 1000, amount, { description: "Ship issue refunded" });
+    return 0;
+  }
+  corpIssues.set(Number(bot.characterID), Date.now());
+  return amount;
+}
+
+function inBotFleet(bot) {
+  try { return Boolean(require("../fleets/fleetRuntime").getFleetForCharacter(Number(bot.characterID))); } catch (_) { return false; }
+}
+
+// The next doctrine ship: the highest tier above `fromTier` the pilot can fly
+// and pay for (its wallet plus the corporation's issue). Security pilots in a
+// bot fleet fly logistics one time in six.
+function doctrineStep(bot, role, fromTier, inDoctrine) {
+  let catalog;
+  try { catalog = require("./playerBotFitCatalogRuntime"); } catch (_) { return null; }
+  const balance = Number(require("../account/walletState").getCharacterWallet(bot.characterID)?.balance) || 0;
+  const budget = balance + corpShipAllowance(bot);
+  const logi = role === "security" && inBotFleet(bot) && (Number(bot.characterID) % 6 === 0);
+  const doctrineRole = logi ? "logistics" : role;
+  const top = inDoctrine ? Math.min(5, fromTier + 1) : Math.min(5, Math.max(2, fromTier + 1));
+  for (let tier = top; tier > fromTier && tier >= 1; tier -= 1) {
+    const rung = catalog.doctrineRung(bot, doctrineRole, tier);
+    if (!rung || !canUseRung(bot, rung)) continue;
+    const cost = doctrineCost(rung);
+    if (!(cost > 0) || cost > budget) continue;
+    return { ...rung, minBalance: Math.ceil(cost * 1.05) };
+  }
+  return null;
+}
 
 function nextShipUpgrade(bot, role = "mining", options = {}) {
   const character = getCharacterRecord(bot.characterID) || {};
@@ -1978,8 +2039,14 @@ function nextShipUpgrade(bot, role = "mining", options = {}) {
   // down for a ladder hull.
   let catalogRung = null;
   try { catalogRung = require("./playerBotFitCatalogRuntime").ladderRungFor(bot, role, currentHull); } catch (_) { catalogRung = null; }
+  const combatRole = role === "security" || role === "piracy";
   if (catalogRung) {
-    if (hasRoleShipFit(bot, role, { allowPartialDrones: true })) { catalogRestocks.delete(Number(bot.characterID)); return null; }
+    if (hasRoleShipFit(bot, role, { allowPartialDrones: true })) {
+      catalogRestocks.delete(Number(bot.characterID));
+      // Doctrine pilots climb a tier when the skills and money (with the
+      // corporation's help) allow.
+      return combatRole && catalogRung.doctrine ? doctrineStep(bot, role, Number(catalogRung.tier) || 1, true) : null;
+    }
     // Market restocks that keep failing (a faction part nobody sells) drop
     // the fit; GM outfitting gives the pilot a fresh one out of sight.
     const tries = (catalogRestocks.get(Number(bot.characterID)) || []).filter((at) => Date.now() - at < 6 * 3_600_000);
@@ -1992,6 +2059,12 @@ function nextShipUpgrade(bot, role = "mining", options = {}) {
   }
   const ladder = roleLadder(role, bot);
   let currentIndex = ladder.findIndex((rung) => rung.hullTypeID === currentHull);
+  // Combat pilots move onto the doctrine at a tier above their ladder hull.
+  if (combatRole && options.skipDoctrine !== true) {
+    const flownTier = currentIndex >= 0 ? Number(ladder[currentIndex].maxSiteDifficulty) || 0 : 0;
+    const doctrine = doctrineStep(bot, role, flownTier, false);
+    if (doctrine) return doctrine;
+  }
   // A trader in another race's hauler climbs from that hauler's tier.
   if (role === "trade" && currentIndex < 0) {
     const flown = (SHIP_LADDER.trade || []).map(resolveShipLadderRung).filter(Boolean)
@@ -3197,7 +3270,14 @@ function startShipUpgrade(botQuery, role = "mining", options = {}) {
   if (refusal) return { success: false, message: refusal };
   const rung = nextShipUpgrade(bot, role);
   if (!rung) return { success: false, message: `${bot.characterName} already flies the best ship on the ${role} upgrade ladder.` };
-  if (rung.catalogIndex !== undefined) {
+  if (rung.doctrine && !rung.replenishOnly) {
+    const issued = issueCorpShipFunds(bot, Number(rung.minBalance) || 0);
+    if (issued) require("../../utils/logger").info(`[PlayerBots] ${bot.characterName}'s corporation issued ${issued.toLocaleString("en-US")} ISK toward ${rung.name}.`);
+  }
+  if (rung.doctrine && !rung.replenishOnly) {
+    try { require("./playerBotFitCatalogRuntime").remember(bot, role, rung); } catch (_) { /* recognised after the next GM pass */ }
+  }
+  if (rung.catalogIndex !== undefined && rung.replenishOnly) {
     const id = Number(bot.characterID);
     catalogRestocks.set(id, [...(catalogRestocks.get(id) || []).filter((at) => Date.now() - at < 6 * 3_600_000), Date.now()]);
   }

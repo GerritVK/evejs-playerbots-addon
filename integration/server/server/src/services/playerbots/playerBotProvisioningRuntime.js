@@ -16,7 +16,7 @@ const PROVISIONING_PATH = "/_provisioning";
 // v17 trains trade specialists to fly their race's hauler line up to the Jump
 // Freighter. The v3 random profile roll stays stable and migrations only
 // raise skills.
-const SKILL_PROFILE_VERSION = 17;
+const SKILL_PROFILE_VERSION = 18;
 const SKILL_PROFILE_ROLL_VERSION = 3;
 const DEFAULT_STARTING_CAPITAL = 1_000_000_000;
 const DEFAULT_OPENING_WALLET_BALANCE = 100_000;
@@ -121,6 +121,52 @@ function seeded(characterID, salt) {
   };
 }
 
+// Range, ammo, targeting and drone support every combat pilot trains.
+const SUPPORT_SKILLS = [
+  "Gunnery", "Sharpshooter", "Motion Prediction", "Rapid Firing", "Surgical Strike", "Trajectory Analysis",
+  "Missile Launcher Operation", "Missile Projection", "Missile Bombardment", "Warhead Upgrades", "Rapid Launch",
+  "Drones", "Drone Avionics", "Drone Interfacing", "Drone Sharpshooting", "Drone Navigation",
+  "Long Range Targeting", "Signature Analysis", "Target Management", "Navigation", "Evasive Maneuvering",
+  "Acceleration Control", "Capacitor Management", "Capacitor Systems Operation", "Shield Management",
+  "Mechanics", "Hull Upgrades", "Repair Systems", "Electronic Warfare", "Propulsion Jamming",
+];
+const skillIDCache = new Map();
+function skillTypeIDByName(name) {
+  if (skillIDCache.has(name)) return skillIDCache.get(name);
+  let typeID = 0;
+  try {
+    const found = require("../inventory/itemTypeRegistry").resolveItemByName(name, { exactOnly: true });
+    typeID = found && found.success ? Number(found.match.typeID) || 0 : 0;
+  } catch (_) { typeID = 0; }
+  skillIDCache.set(name, typeID);
+  return typeID;
+}
+
+// The skills (with prerequisites) every doctrine fit of the pilot's family
+// needs, up to a tier.
+function doctrineSkillRequirements(bot, maxTier) {
+  const catalog = require("./playerBotFitCatalogRuntime");
+  const operations = require("./playerBotOperationRuntime");
+  const roles = bot.specialty === "security" ? ["security", "logistics"] : [bot.specialty];
+  const required = new Map();
+  const visit = (typeID, depth) => {
+    if (depth > 6) return;
+    for (const [skillTypeID, level] of operations.requiredSkillsForType(typeID)) {
+      if ((required.get(skillTypeID) || 0) >= level) continue;
+      required.set(skillTypeID, level);
+      visit(skillTypeID, depth + 1);
+    }
+  };
+  for (const role of roles) {
+    for (let tier = 1; tier <= maxTier; tier += 1) {
+      const rung = catalog.doctrineRung(bot, role, tier);
+      if (!rung) continue;
+      for (const typeID of [rung.hullTypeID, ...rung.moduleTypeIDs, ...rung.droneTypeIDs, ...rung.fitCargoPlan.map((entry) => entry.typeID)]) visit(Number(typeID), 0);
+    }
+  }
+  return required;
+}
+
 function buildSkillProfile(bot) {
   const random = seeded(bot.characterID, SKILL_PROFILE_ROLL_VERSION);
   // Some pilots are veterans, most are mid-career, a few are fresh.
@@ -168,6 +214,23 @@ function buildSkillProfile(bot) {
       }
     } catch (_) {
       // The runtime fit audit still blocks a rung when static Dogma is unavailable.
+    }
+    // v18: the doctrine. Every skill the pilot's doctrine family needs up to
+    // the tier its experience allows (fresh 2, mid-career 3-4, veteran 5),
+    // the logistics doctrine for security pilots, and the range, ammo and
+    // drone support skills at levels by experience.
+    try {
+      const maxTier = experience > 0.85 ? 5 : experience < 0.2 ? 2 : 3 + Math.floor(random() * 2);
+      for (const [typeID, level] of doctrineSkillRequirements(bot, maxTier)) {
+        levels.set(typeID, Math.max(level, levels.get(typeID) || 0));
+      }
+      const low = experience > 0.85 ? 4 : experience < 0.2 ? 2 : 3;
+      for (const name of SUPPORT_SKILLS) {
+        const typeID = skillTypeIDByName(name);
+        if (typeID) levels.set(typeID, Math.max(Math.min(5, low + Math.floor(random() * 2)), levels.get(typeID) || 0));
+      }
+    } catch (_) {
+      // Without static data the doctrine audit still blocks unflyable fits.
     }
   }
   if (bot.specialty === "trade") {

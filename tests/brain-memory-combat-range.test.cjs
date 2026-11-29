@@ -194,3 +194,26 @@ test("GM fits come from the community catalog: armed fits only, best classes fir
   assert.deepEqual(catalog._testing.rungFor(0, 4).droneDamageTypeByID, { 2448: "thermal" });
   assert.equal(catalog.pick({ characterID: 5 }, "security", { accept: () => false }), null);
 });
+
+test("the fit decides the role, and the role decides where to sit", () => {
+  const stepper = require(`${root}playerBotCombatStepRuntime`);
+  const names = { 1: "Warp Scrambler II", 2: "Heavy Neutron Blaster II", 3: "Remote Armor Repairer II", 4: "50MN Microwarpdrive II", 5: "425mm AutoCannon II", 6: "Stasis Webifier II" };
+  stepper._testing.deps.registry = () => ({ resolveItemByTypeID: (typeID) => ({ name: names[typeID] || "", groupID: { 900: 832, 901: 831, 902: 26 }[typeID] || 0 }) });
+  const mods = (...ids) => ids.map((typeID, i) => ({ itemID: i + 1, typeID }));
+  const { classify, orbitFor, priority } = stepper._testing;
+  const blaster = { weapons: [{ missile: false, optimal: 2_000, falloff: 5_000 }], weaponOptimal: 2_000, weaponRange: 4_500, orbitRange: 1_900, lockRange: 60_000 };
+  const rail = { weapons: [{ missile: false, optimal: 40_000, falloff: 10_000 }], weaponOptimal: 40_000, weaponRange: 45_000, orbitRange: 38_000, lockRange: 70_000 };
+  const ac = { weapons: [{ missile: false, optimal: 3_000, falloff: 20_000 }], weaponOptimal: 3_000, weaponRange: 13_000, orbitRange: 2_850, lockRange: 60_000 };
+  assert.equal(classify(mods(3, 2), blaster), "logistics");
+  assert.equal(classify(mods(1, 2), blaster), "tackle");
+  assert.equal(classify(mods(2), rail), "sniper");
+  assert.equal(classify(mods(5, 4), ac), "kiter");
+  assert.equal(classify(mods(2), blaster), "brawler");
+  assert.equal(classify(mods(6), { weapons: [] }), "tackle");
+  assert.equal(classify([], { weapons: [] }), "drone");
+  assert.equal(orbitFor("brawler", blaster, []), 1_900);
+  assert.equal(orbitFor("kiter", ac, []), 13_000);
+  assert.equal(orbitFor("tackle", blaster, mods(1)), 7_500);
+  assert.equal(orbitFor("sniper", rail, []), 38_000);
+  assert.ok(priority({ typeID: 900 }) < priority({ typeID: 901 }) && priority({ typeID: 901 }) < priority({ typeID: 902 }));
+});

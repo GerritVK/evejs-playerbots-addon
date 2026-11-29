@@ -1209,7 +1209,8 @@ async function repairAtStation(operation, bot, kit, options = {}) {
 // modes, anomaly sites, escorts and defensive responses always fly live: they
 // involve other pilots or shared site state.
 function isSimulatablePatrol(operation) {
-  return operation.mode === "security" && !operation.siteInstanceID && !operation.miningEscortBeltID &&
+  // Anomaly clears are simulated too (out of sight they are DPS and time).
+  return ["security", "piracy"].includes(operation.mode) && (operation.mode === "security" || operation.siteInstanceID) && !operation.miningEscortBeltID &&
     !operation.miningEscortGroupKey && !operation.defensiveTargetID;
 }
 
@@ -1223,7 +1224,8 @@ function cargoCounts(inventory, bot) {
 
 function patrolKey(operation) {
   const system = worldData.getSolarSystemByID(Number(operation.targetSystemID)) || {};
-  return require("./playerBotFidelityRuntime").combatKey(operation.mode, system.security);
+  const mode = operation.siteInstanceID ? `anomaly-t${Number(operation.siteDifficulty) || 1}` : operation.mode;
+  return require("./playerBotFidelityRuntime").combatKey(mode, system.security);
 }
 
 function startSimulatedPatrol(operation, bot, kit, character) {
@@ -1233,6 +1235,13 @@ function startSimulatedPatrol(operation, bot, kit, character) {
   if (!(Number(character.stationID || character.structureID) > 0) ||
       Number(character.solarSystemID) !== Number(operation.targetSystemID)) return null;
   const plan = fidelity.planCombatTrip(patrolKey(operation));
+  if (operation.siteInstanceID && plan.prior) {
+    // No live clear of this tier recorded yet: scale the patrol prior by tier.
+    const tier = Math.max(1, Number(operation.siteDifficulty) || 1);
+    plan.kills = Math.round(plan.kills * tier);
+    plan.isk = Math.round(plan.isk * tier * tier);
+    plan.durationMs = Math.round(plan.durationMs * Math.max(1, tier / 2));
+  }
   const now = Date.now();
   operation.simTrip = { startedAt: now, endsAt: now + plan.durationMs, kills: plan.kills, isk: plan.isk, loot: plan.loot,
     shipID: Number(character.shipID) || 0 };
@@ -1416,6 +1425,10 @@ async function advanceCombat(operation, bot, kit) {
     }
     if (!require("./playerBotOperationRuntime").hasRoleShipFit(bot, fitRole)) {
       return kit.block(operation, "blocked", `The ${operation.mode} ship needs its complete online combat fit and drone flight before undocking.`);
+    }
+    if (operation.siteInstanceID && !space.getSpaceState(bot).inSpace) {
+      const simulatedClear = startSimulatedPatrol(operation, bot, kit, require("../character/characterState").getCharacterRecord(bot.characterID) || {});
+      if (simulatedClear) return simulatedClear;
     }
     if (operation.siteInstanceID) {
       const alreadyInSpace = space.getSpaceState(bot).inSpace;

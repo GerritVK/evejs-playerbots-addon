@@ -181,6 +181,10 @@ function engage(bot, targetEntityID, options = {}) {
   if (!kit.armed) return { engaged: false, reason: "unarmed" };
   lastEngage.set(key, Date.now());
   const session = attached.session;
+  try {
+    const result = require("./playerBotCombatStepRuntime").step(bot, targetID, { force: true });
+    if (result.handled) return { engaged: true, role: result.role, drones: result.drones || 0, weapons: result.fired || 0, orbitMeters: result.orbit };
+  } catch (_) { /* the routine below is the fallback */ }
   // Ranges from Dogma: skills, hull, modules and loaded charges.
   let ranges = null;
   try { ranges = deps.ranges().profile(bot, attached.entity.itemID, attached.entity); } catch (_) { ranges = null; }
@@ -476,37 +480,10 @@ async function advanceHunt(operation, bot, kit) {
   return { delayMs: 4_000 };
 }
 
-// Guns and launchers alongside any drone engagement (anomalies, patrols,
-// local defense, fleet attacks): lock, load the ammo that reaches, fire, and
-// orbit at the weapons' optimal. A drone-only ship returns at once.
-const lastSupport = new Map();
+// Every fight path calls this: the unified combat step (roles, ammo, guns,
+// drones, tackle, movement). The caller's drone routine is the fallback.
 function gunSupport(bot, targetEntityID) {
-  const targetID = positive(targetEntityID);
-  if (!bot || !targetID) return 0;
-  const key = `${bot.characterID}:${targetID}`;
-  if (Date.now() - Number(lastSupport.get(key) || 0) < 4_000) return 0;
-  lastSupport.set(key, Date.now());
-  if (lastSupport.size > 20_000) lastSupport.clear();
-  let attached;
-  try { attached = deps.space().getActorSpace(bot); } catch (_) { return 0; }
-  if (!attached || !attached.entity || !attached.session) return 0;
-  let ranges = deps.ranges().profile(bot, attached.entity.itemID, attached.entity);
-  const fitting = deps.fitting();
-  const hasGuns = (fitting.getFittedModuleItems(positive(bot.characterID), positive(attached.entity.itemID)) || [])
-    .some((item) => fitting.typeHasEffectName(positive(item.typeID), "turretFitted") || fitting.typeHasEffectName(positive(item.typeID), "launcherFitted"));
-  if (!hasGuns) return 0;
-  let distance = null;
-  try { distance = deps.space().getSpaceState(bot).distanceTo(targetID); } catch (_) { distance = null; }
-  if (!Number.isFinite(distance) || !ranges || distance <= ranges.lockRange) {
-    try { deps.space().lockTarget(bot, targetID); } catch (_) { /* already locked or locking */ }
-  }
-  try { if (deps.ranges().pickAmmo(bot, attached, Number.isFinite(distance) ? distance : 0)) ranges = deps.ranges().profile(bot, attached.entity.itemID, attached.entity) || ranges; } catch (_) { /* keeps the loaded charge */ }
-  let fired = 0;
-  try { fired = deps.fleet()._combatKit.fireWeapons(bot, attached, targetID); } catch (_) { fired = 0; }
-  if (ranges && ranges.orbitRange) {
-    try { deps.spaceRuntime().orbit(attached.session, targetID, Math.max(1_000, ranges.orbitRange)); } catch (_) { /* movement is best effort */ }
-  }
-  return fired;
+  try { return require("./playerBotCombatStepRuntime").step(bot, targetEntityID).handled === true; } catch (_) { return false; }
 }
 
 module.exports = {

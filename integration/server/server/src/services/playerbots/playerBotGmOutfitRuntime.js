@@ -155,7 +155,16 @@ function plan(bot) {
         return { role, rung: current, stationID, catalog: true, restock: true };
       }
       // Killmail fits can carry faction and officer modules: keep the bill sane.
-      fit = deps.catalog().pick(bot, role, { accept: (rung) => costOf(rung) <= CATALOG_CAPS[role] });
+      const accept = (rung) => Boolean(rung) && costOf(rung) <= CATALOG_CAPS[role];
+      if (role === "security" || role === "piracy") {
+        // The doctrine: tier 5 for half, 4 for a third, 3 for the rest.
+        const roll = hash(`${bot.characterID}:rung`) % 100;
+        for (const tier of roll < 50 ? [5, 4, 3] : roll < 85 ? [4, 3] : [3, 2]) {
+          const rung = deps.catalog().doctrineRung(bot, role, tier);
+          if (accept(rung)) { fit = rung; break; }
+        }
+      }
+      if (!fit) fit = deps.catalog().pick(bot, role, { accept });
     } catch (_) { fit = null; }
     if (fit && positive(character.shipTypeID) !== positive(fit.hullTypeID)) return { role, rung: fit, stationID, catalog: true };
   }
@@ -245,6 +254,7 @@ async function outfit(bot, planned) {
 }
 
 module.exports = {
+  costOf,
   enabled,
   gmAssist,
   outfit,

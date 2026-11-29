@@ -1,0 +1,300 @@
+"use strict";
+
+// One combat step for every fight a bot is in (fight back, intruders, hunts,
+// anomalies, patrols, local defense, fleet attacks). The fit decides the role:
+//
+//   logistics  remote repairs: repairs the most hurt friendly on grid
+//   tackle     scrambler/disruptor/web: holds the target, orbits close
+//   sniper     guns that reach 30 km or more: sits at the guns' optimal
+//   kiter      falloff guns or missiles with a microwarpdrive: sits at optimal
+//              plus half falloff (missiles: most of their flight) and stays fast
+//   drone      no guns: sits at about half its drone control range
+//   brawler    everything else: orbits at the guns' optimal
+//
+// Each step: lock, load the ammo that reaches, fire guns and launchers,
+// launch and send drones, run tackle and propulsion modules, move for the
+// role. A fight between two bots no player can see (no player within 3
+// jumps) is decided from damage and tank instead, with a real kill at the end.
+// The older drone-only routines stay as the fallback: they only act when this
+// step could not.
+
+const STEP_EVERY_MS = 4_000;
+const ROLE_CACHE_MS = 60_000;
+const TACKLE_SCRAM_ORBIT = 7_500;
+const TACKLE_POINT_ORBIT = 18_000;
+const lazy = (path) => { let cached; return () => (cached ||= require(path)); };
+const deps = {
+  space: lazy("./playerBotSpaceRuntime"),
+  spaceRuntime: lazy("../../space/runtime"),
+  ranges: lazy("./playerBotCombatRangeRuntime"),
+  fleet: lazy("./playerBotFleetCommandRuntime"),
+  combat: lazy("./playerBotCombatRuntime"),
+  drones: lazy("../drone/droneRuntime"),
+  fitting: lazy("../fitting/liveFittingState"),
+  itemStore: lazy("../inventory/itemStore"),
+  registry: lazy("../inventory/itemTypeRegistry"),
+  bots: lazy("./playerBotRuntime"),
+  fidelity: lazy("./playerBotFidelityRuntime"),
+  fit: lazy("./playerBotCombatFitRuntime"),
+};
+
+const lastStep = new Map(); // `${botID}:${targetID}` -> ms
+const roles = new Map(); // `${botID}:${shipID}` -> { at, signature, role }
+const oosFights = new Map(); // `${low}:${high}` -> { endsAt, winner, loser }
+let dogma = null;
+
+function positive(value) {
+  const number = Math.trunc(Number(value) || 0);
+  return number > 0 ? number : 0;
+}
+
+function typeName(typeID) {
+  return String((deps.registry().resolveItemByTypeID(positive(typeID)) || {}).name || "");
+}
+
+function fittedModules(bot, shipID) {
+  try { return deps.fitting().getFittedModuleItems(positive(bot.characterID), positive(shipID)) || []; } catch (_) { return []; }
+}
+
+function classify(modules, profile) {
+  const names = modules.map((item) => typeName(item.typeID));
+  const has = (pattern) => names.some((name) => pattern.test(name));
+  if (has(/Remote (Armor Repairer|Shield Booster)/)) return "logistics";
+  const weapons = profile ? profile.weapons : [];
+  if (has(/Warp Scrambler|Warp Disruptor|Stasis Webifier/) && (!weapons.length || (profile.weaponOptimal || 0) < 15_000)) return "tackle";
+  if (!weapons.length) return "drone";
+  if ((profile.weaponOptimal || 0) >= 30_000) return "sniper";
+  const falloffGuns = weapons.some((weapon) => !weapon.missile && weapon.falloff > weapon.optimal);
+  if (has(/Microwarpdrive|MicroWarpdrive/) && (profile.hasMissiles || falloffGuns)) return "kiter";
+  return "brawler";
+}
+
+function roleOf(bot, shipID, profile) {
+  const key = `${positive(bot.characterID)}:${positive(shipID)}`;
+  const modules = fittedModules(bot, shipID);
+  const signature = modules.map((item) => item.typeID).sort().join(",");
+  const cached = roles.get(key);
+  if (cached && cached.signature === signature && Date.now() - cached.at < ROLE_CACHE_MS) return cached.role;
+  const role = classify(modules, profile);
+  roles.set(key, { at: Date.now(), signature, role });
+  if (roles.size > 10_000) roles.delete(roles.keys().next().value);
+  return role;
+}
+
+// Where to sit for the role.
+function orbitFor(role, profile, modules) {
+  if (!profile) return 9_000;
+  const lockCap = profile.lockRange ? profile.lockRange * 0.9 : Infinity;
+  if (role === "tackle") {
+    const scram = modules.some((item) => /Warp Scrambler/.test(typeName(item.typeID)));
+    return scram ? TACKLE_SCRAM_ORBIT : Math.min(TACKLE_POINT_ORBIT, lockCap);
+  }
+  if (role === "kiter") return Math.max(1_000, Math.min(lockCap, profile.weaponRange || profile.orbitRange));
+  return Math.max(1_000, profile.orbitRange || 9_000);
+}
+
+function activationEffect(typeID) {
+  try {
+    const record = require("../../space/runtime/moduleActivationEffectRecord").resolveDefaultActivationEffect(positive(typeID));
+    return String(record && record.name || "");
+  } catch (_) { return ""; }
+}
+
+function activate(attached, item, targetID = null) {
+  const active = attached.entity.activeModuleEffects instanceof Map ? attached.entity.activeModuleEffects : new Map();
+  if (active.get(Number(item.itemID))) return true;
+  const effect = activationEffect(item.typeID);
+  if (!effect) return false;
+  try {
+    if (!dogma) dogma = new (require("../dogma/dogmaService"))();
+    dogma.Handle_Activate([Number(item.itemID), effect, targetID, null], attached.session);
+    return true;
+  } catch (_) { return false; }
+}
+
+// Tackle and propulsion: points and webs on the target inside their range,
+// the prop module when the role moves fast or the target is far.
+function runModules(attached, modules, role, targetID, distance, orbit) {
+  const fitting = deps.fitting();
+  for (const item of modules) {
+    const name = typeName(item.typeID);
+    if (/Warp Scrambler|Warp Disruptor|Stasis Webifier/.test(name)) {
+      const reach = Number(fitting.getTypeAttributeValue(positive(item.typeID), "maxRange")) || 0;
+      if (Number.isFinite(distance) && reach > 0 && distance <= reach) activate(attached, item, targetID);
+    } else if (/Afterburner|Microwarpdrive|MicroWarpdrive/.test(name)) {
+      if (role === "kiter" || role === "tackle" || (Number.isFinite(distance) && distance > orbit * 1.4)) activate(attached, item, null);
+    }
+  }
+}
+
+// Logistics: lock and repair the most hurt friendly (same corporation or
+// fleet) on grid, orbiting it inside repair range.
+function repairStep(bot, attached, modules) {
+  const scene = attached.scene;
+  const corporationID = positive(bot.corporationID);
+  let fleetID = 0;
+  try { fleetID = positive((require("../fleets/fleetRuntime").getFleetForCharacter(positive(bot.characterID)) || {}).fleetID); } catch (_) { fleetID = 0; }
+  const reps = modules.filter((item) => /Remote (Armor Repairer|Shield Booster)/.test(typeName(item.typeID)));
+  if (!reps.length || !scene || typeof scene.getShipEntities !== "function" && !scene.dynamicEntities) return 0;
+  const reach = Math.max(1_000, ...reps.map((item) => Number(deps.fitting().getTypeAttributeValue(positive(item.typeID), "maxRange")) || 0));
+  const ships = typeof scene.getShipEntities === "function" ? scene.getShipEntities() : [...scene.dynamicEntities.values()];
+  let best = null;
+  let worst = 1;
+  for (const ship of ships) {
+    if (!ship || String(ship.kind || "").toLowerCase() !== "ship" || positive(ship.itemID) === positive(attached.entity.itemID) || !ship.session) continue;
+    const friendly = positive(ship.session.corporationID || ship.session.corpid) === corporationID ||
+      (fleetID && positive(ship.session.fleetid || ship.session.fleetID) === fleetID);
+    if (!friendly) continue;
+    const state = ship.conditionState || {};
+    const health = Math.min(Number(state.shieldCharge ?? 1), 1 - Number(state.armorDamage || 0));
+    if (health < worst) { worst = health; best = ship; }
+  }
+  if (!best || worst > 0.85) return 0;
+  const targetID = positive(best.itemID);
+  try { deps.space().lockTarget(bot, targetID); } catch (_) { /* locking */ }
+  let repaired = 0;
+  for (const item of reps) if (activate(attached, item, targetID)) repaired += 1;
+  try { deps.spaceRuntime().orbit(attached.session, targetID, Math.max(1_000, reach * 0.7)); } catch (_) { /* best effort */ }
+  return repaired;
+}
+
+// ------------------------------------------------- out of sight: the math
+
+function strength(bot, attached) {
+  const profile = deps.ranges().profile(bot, attached.entity.itemID, attached.entity) || { weapons: [] };
+  const dps = profile.weapons.reduce((sum, weapon) => sum + (Number(weapon.dps) || 0), 0) +
+    deps.combat().getControlledDrones(attached.scene, attached.entity.itemID).length * 25;
+  let ehp = 0;
+  try {
+    const fit = deps.fit().buildCombatFitSnapshot(bot, attached.entity).fit || {};
+    const resist = (values) => {
+      const list = Object.values(values || {});
+      return list.length ? list.reduce((sum, value) => sum + value, 0) / list.length : 0;
+    };
+    ehp = (Number(fit.shieldCapacity) || 0) / Math.max(0.2, 1 - resist(fit.shieldResistances)) +
+      (Number(fit.armorHP) || 0) / Math.max(0.2, 1 - resist(fit.armorResistances)) + (Number(fit.structureHP) || 0);
+  } catch (_) { ehp = 0; }
+  return { dps: Math.max(10, dps), ehp: Math.max(500, ehp) };
+}
+
+// Returns true while an out-of-sight bot fight is being decided.
+function outOfSight(bot, attached, target) {
+  const targetBotID = positive(target.session && target.session._playerBotActor === true && (target.session.characterID || target.session.charid));
+  if (!targetBotID) return false;
+  const systemID = positive(attached.scene && attached.scene.systemID);
+  let simulate = false;
+  try { simulate = deps.fidelity().shouldSimulate(systemID, { characterID: positive(bot.characterID) }); } catch (_) { simulate = false; }
+  if (!simulate) return false;
+  const ids = [positive(bot.characterID), targetBotID].sort((a, b) => a - b);
+  const key = ids.join(":");
+  const now = Date.now();
+  let fight = oosFights.get(key);
+  if (!fight) {
+    const otherBot = deps.bots().getBotByCharacterID(targetBotID);
+    let other;
+    try { other = otherBot && deps.space().getActorSpace(otherBot); } catch (_) { other = null; }
+    if (!other || !other.entity) return false;
+    const mine = strength(bot, attached);
+    const theirs = strength(otherBot, other);
+    const myKill = theirs.ehp / mine.dps; // seconds for me to kill them
+    const theirKill = mine.ehp / theirs.dps;
+    // The faster killer usually wins; luck decides close fights.
+    const edge = myKill / (myKill + theirKill);
+    const iWin = Math.random() > edge;
+    fight = {
+      endsAt: now + Math.round(Math.max(20, Math.min(300, Math.min(myKill, theirKill))) * 1000),
+      winnerID: iWin ? positive(bot.characterID) : targetBotID,
+      loserShipID: iWin ? positive(target.itemID) : positive(attached.entity.itemID),
+      winnerShipID: iWin ? positive(attached.entity.itemID) : positive(target.itemID),
+    };
+    oosFights.set(key, fight);
+  }
+  if (now < fight.endsAt) return true;
+  oosFights.delete(key);
+  const scene = attached.scene;
+  const loser = scene.getEntityByID(fight.loserShipID);
+  const winner = scene.getEntityByID(fight.winnerShipID);
+  if (loser && winner && !loser.destroying) {
+    try {
+      deps.spaceRuntime().destroyCombatEntity(scene, loser, { attackerEntity: winner, destructionReason: "playerbot-out-of-sight-fight" });
+    } catch (_) { /* the live fight takes over */ }
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- the step
+
+// Returns { handled, role } — handled false means the caller's own (drone)
+// routine should act.
+function step(bot, targetEntityID, options = {}) {
+  const targetID = positive(targetEntityID);
+  if (!bot || !targetID) return { handled: false };
+  const key = `${bot.characterID}:${targetID}`;
+  if (!options.force && Date.now() - Number(lastStep.get(key) || 0) < STEP_EVERY_MS) return { handled: true, throttled: true };
+  lastStep.set(key, Date.now());
+  if (lastStep.size > 20_000) lastStep.clear();
+  let attached;
+  try { attached = deps.space().getActorSpace(bot); } catch (_) { return { handled: false }; }
+  if (!attached || !attached.entity || !attached.session || !attached.scene) return { handled: false };
+  const target = attached.scene.getEntityByID(targetID);
+  if (!target) return { handled: false };
+  try {
+    if (outOfSight(bot, attached, target)) return { handled: true, outOfSight: true };
+    let profile = deps.ranges().profile(bot, attached.entity.itemID, attached.entity);
+    const modules = fittedModules(bot, attached.entity.itemID);
+    const role = roleOf(bot, attached.entity.itemID, profile);
+    if (role === "logistics" && repairStep(bot, attached, modules) > 0) return { handled: true, role };
+    let distance = null;
+    try { distance = deps.space().getSpaceState(bot).distanceTo(targetID); } catch (_) { distance = null; }
+    if (!Number.isFinite(distance) || !profile || !profile.lockRange || distance <= profile.lockRange) {
+      try { deps.space().lockTarget(bot, targetID); } catch (_) { /* locking */ }
+    }
+    if (profile && profile.weapons.length) {
+      try {
+        if (deps.ranges().pickAmmo(bot, attached, Number.isFinite(distance) ? distance : 0)) {
+          profile = deps.ranges().profile(bot, attached.entity.itemID, attached.entity) || profile;
+        }
+      } catch (_) { /* keeps the loaded charge */ }
+    }
+    const orbit = orbitFor(role, profile, modules);
+    runModules(attached, modules, role, targetID, distance, orbit);
+    let fired = 0;
+    try { fired = deps.fleet()._combatKit.fireWeapons(bot, attached, targetID); } catch (_) { fired = 0; }
+    let drones = deps.combat().getControlledDrones(attached.scene, attached.entity.itemID);
+    const controlRange = (profile && profile.droneControlRange) || 20_000;
+    if (!drones.length && (!Number.isFinite(distance) || distance <= controlRange)) {
+      try {
+        const launched = deps.combat().launchDrones(bot, attached.session, attached.scene, attached.entity.itemID);
+        if (launched && launched.success) drones = launched.drones || [];
+      } catch (_) { /* bay empty */ }
+    }
+    const idle = drones.filter((drone) => positive(drone.targetID) !== targetID);
+    if (idle.length) {
+      try { deps.drones().commandEngage(attached.session, idle.map((drone) => Number(drone.itemID)), targetID); } catch (_) { /* retried */ }
+    }
+    try { deps.spaceRuntime().orbit(attached.session, targetID, orbit); } catch (_) { /* best effort */ }
+    return { handled: fired > 0 || drones.length > 0 || role === "tackle", role, orbit, fired, drones: drones.length };
+  } catch (_) {
+    return { handled: false };
+  }
+}
+
+// Target order for a group of hostiles: logistics first, then tackle, then
+// the rest, nearest first within each.
+const LOGI_GROUPS = new Set([832, 1527]);
+const TACKLE_GROUPS = new Set([831, 541, 894, 324, 25, 893]);
+function priority(entity) {
+  const groupID = positive((deps.registry().resolveItemByTypeID(positive(entity && entity.typeID)) || {}).groupID);
+  return LOGI_GROUPS.has(groupID) ? 0 : TACKLE_GROUPS.has(groupID) ? 1 : 2;
+}
+
+function prioritize(entities, distanceOf = () => 0) {
+  return [...entities].sort((a, b) => priority(a) - priority(b) || distanceOf(a) - distanceOf(b));
+}
+
+module.exports = {
+  prioritize,
+  roleOf,
+  step,
+  _testing: { classify, orbitFor, priority, deps, oosFights, reset() { lastStep.clear(); roles.clear(); oosFights.clear(); } },
+};

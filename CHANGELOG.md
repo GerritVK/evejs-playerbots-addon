@@ -5,6 +5,27 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Combat doctrine.** Security and piracy pilots fly a short doctrine per
+  tier (1 frigate/destroyer to 5 battleship) and weapon family (blaster,
+  rail, autocannon, artillery, pulse, beam, missile, drone), picked from the
+  FitALL catalog with only Tech I/II modules, each weapon carrying two charge
+  types (close and long range). Pilots keep their family and climb a tier when
+  they have the skills and the money; the corporation issues up to a tenth of
+  its wallet toward a pilot's ship once a day. Security pilots in bot fleets
+  fly the logistics doctrine one time in six.
+- **Doctrine skills.** Combat pilots get every skill their doctrine family
+  needs up to the tier their experience allows (fresh 2, mid-career 3-4,
+  veteran 5) plus range, ammo, targeting and drone support skills.
+- **One combat step, roles from the fit.** Every fight runs the same step:
+  lock, ammo that reaches, guns, drones, tackle and propulsion modules, and
+  movement by role: brawler and sniper orbit at optimal, kiters at optimal
+  plus half falloff with the MWD on, tackle at 7.5 km (scram) or 18 km
+  (point), drone boats at half drone range, logistics repair the most hurt
+  corpmate or fleet mate. Target order: logistics, tackle, then the rest. The
+  old drone routines remain as the fallback.
+- **Out-of-sight combat is math.** Anomaly clears with no player within 3
+  jumps are simulated like patrols; a fight between two bots out of sight is
+  decided from damage and tank and ends in a real kill and killmail.
 - **GM assistance switch (Settings, off by default).** GM outfitting, GM
   restocks of community fits and the 10× bot industry speed all need it.
   Off, bots earn, buy and build like players; pilots already in community

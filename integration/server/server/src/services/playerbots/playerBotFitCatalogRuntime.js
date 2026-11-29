@@ -192,14 +192,25 @@ function load() {
 
 function remember(bot, role, rung) {
   const all = load();
-  all[String(positive(bot.characterID))] = { index: rung.catalogIndex, hullTypeID: positive(rung.hullTypeID), role, tier: rung.maxSiteDifficulty };
+  all[String(positive(bot.characterID))] = { index: rung.catalogIndex, hullTypeID: positive(rung.hullTypeID), role, tier: rung.maxSiteDifficulty,
+    ...(rung.doctrine ? { doctrine: rung.doctrine, family: rung.family } : {}) };
   try { deps.repo().write("playerBots", STORE_ROW, all); } catch (_) { /* kept in memory until the next write */ }
 }
 
 // The catalog rung a bot was given, when it still flies that hull.
+function assignment(bot) {
+  return load()[String(positive(bot && bot.characterID))] || null;
+}
+
 function ladderRungFor(bot, role, shipTypeID) {
   const entry = load()[String(positive(bot && bot.characterID))];
-  if (!entry || entry.role !== role || positive(entry.hullTypeID) !== positive(shipTypeID)) return null;
+  if (!entry || positive(entry.hullTypeID) !== positive(shipTypeID)) return null;
+  // A logistics doctrine ship serves its security pilot's role.
+  if (entry.role !== role && !(entry.doctrine === "logistics" && role === "security")) return null;
+  if (entry.doctrine) {
+    const row = doctrine(entry.doctrine)[Math.max(0, (Number(entry.tier) || 1) - 1)] || {};
+    if (row[entry.family] && positive(row[entry.family].hullTypeID) === positive(shipTypeID)) return row[entry.family];
+  }
   return rungFor(positive(entry.index), Number(entry.tier) || 0, role);
 }
 
@@ -211,11 +222,142 @@ function forget(bot) {
   try { deps.repo().write("playerBots", STORE_ROW, all); } catch (_) { /* in memory */ }
 }
 
+// ---------------------------------------------------------------- doctrine
+// A short doctrine per role: for each tier, the best-scored fit of each weapon
+// family whose modules and drones are plain Tech I or Tech II (names ending
+// " I" or " II", so the market sells them), carrying two charge types per
+// weapon: one close-range, hard-hitting, and one long-range.
+const DOCTRINE_TIERS = {
+  security: [["Destroyer", "Frigate"], ["Cruiser"], ["Combat Battlecruiser", "Attack Battlecruiser"], ["Heavy Assault Cruiser", "Command Ship"], ["Battleship", "Marauder"]],
+  piracy: [["Frigate"], ["Assault Frigate", "Destroyer"], ["Tactical Destroyer", "Cruiser", "Command Destroyer"], ["Heavy Assault Cruiser", "Combat Recon Ship"], ["Attack Battlecruiser", "Combat Battlecruiser"]],
+  logistics: [["Logistics Frigate"], ["Logistics Frigate"], ["Logistics"], ["Logistics"], ["Logistics"]],
+};
+const FAMILIES = ["blaster", "rail", "autocannon", "artillery", "pulse", "beam", "missile", "drone"];
+const doctrineCache = new Map(); // role -> [tier][family] -> rung
+
+function typeName(typeID) {
+  return String((deps.registry().resolveItemByTypeID(typeID) || {}).name || "");
+}
+
+function plainTech(typeID) {
+  return / II?$/.test(typeName(typeID));
+}
+
+function weaponFamily(rung) {
+  const names = rung.moduleTypeIDs.filter(isWeapon).map(typeName).join("|");
+  if (/Blaster/.test(names)) return "blaster";
+  if (/Railgun|Rail Gun/.test(names)) return "rail";
+  if (/AutoCannon|Autocannon/i.test(names)) return "autocannon";
+  if (/Artillery/.test(names)) return "artillery";
+  if (/Pulse Laser/.test(names)) return "pulse";
+  if (/Beam Laser/.test(names)) return "beam";
+  if (rung.weapons > 0) return "missile";
+  return "drone";
+}
+
+function isRemoteRepair(typeID) {
+  return /Remote (Armor Repairer|Shield Booster)|Remote Capacitor Transmitter/.test(typeName(typeID));
+}
+
+function chargeRange(typeID) {
+  const fitting = deps.fitting();
+  const multiplier = Number(fitting.getTypeAttributeValue(typeID, "weaponRangeMultiplier")) || 0;
+  if (multiplier > 0) return multiplier;
+  return (Number(fitting.getTypeAttributeValue(typeID, "maxVelocity")) || 0) * (Number(fitting.getTypeAttributeValue(typeID, "explosionDelay")) || 0);
+}
+
+let chargePool = null; // every charge type any catalog fit carried
+function allCharges() {
+  if (chargePool) return chargePool;
+  chargePool = new Set();
+  for (const record of deps.fitall() || []) {
+    for (const row of record.fitData || []) {
+      if (Number(row[1]) === 5 && Number((deps.registry().resolveItemByTypeID(Number(row[0])) || {}).categoryID) === 8) chargePool.add(Number(row[0]));
+    }
+  }
+  return chargePool;
+}
+
+// Two charge types per weapon (close and long), splitting the fit's ammo.
+function twoAmmo(rung) {
+  const fitting = deps.fitting();
+  const weaponTypes = [...new Set(rung.moduleTypeIDs.filter(isWeapon))];
+  if (!weaponTypes.length) return rung.fitCargoPlan;
+  const others = rung.fitCargoPlan.filter((entry) => !weaponTypes.some((w) => fitting.isChargeCompatibleWithModule(w, entry.typeID)));
+  const out = [...others];
+  for (const weapon of weaponTypes) {
+    const carried = rung.fitCargoPlan.filter((entry) => fitting.isChargeCompatibleWithModule(weapon, entry.typeID));
+    const total = carried.reduce((sum, entry) => sum + Number(entry.quantity || 0), 0) || 1000;
+    let pool = carried.map((entry) => entry.typeID);
+    if (pool.length < 2) pool = [...new Set([...pool, ...[...allCharges()].filter((typeID) => fitting.isChargeCompatibleWithModule(weapon, typeID) && plainCharge(typeID))])];
+    if (!pool.length) continue;
+    const sorted = [...pool].sort((a, b) => chargeRange(a) - chargeRange(b));
+    const close = sorted[0];
+    const long = sorted[sorted.length - 1];
+    if (close === long) out.push({ typeID: close, quantity: total });
+    else out.push({ typeID: close, quantity: Math.ceil(total / 2) }, { typeID: long, quantity: Math.ceil(total / 2) });
+  }
+  // Merge duplicates (two weapon types sharing a charge).
+  const merged = new Map();
+  for (const entry of out) merged.set(entry.typeID, (merged.get(entry.typeID) || 0) + entry.quantity);
+  return [...merged].map(([typeID, quantity]) => ({ typeID, quantity }));
+}
+
+function plainCharge(typeID) {
+  // Faction and officer charges cost a fortune and few markets carry them.
+  return !/Navy|Fleet|Guristas|Serpentis|Sansha|Blood|Domination|Shadow|Dread|True|Dark|Arch Angel|Imperial|Federation|Republic|Caldari/.test(typeName(typeID));
+}
+
+function doctrine(role) {
+  if (doctrineCache.has(role)) return doctrineCache.get(role);
+  const tiers = DOCTRINE_TIERS[role] || [];
+  const catalog = index();
+  const table = tiers.map((groups, tierIndex) => {
+    const byFamily = {};
+    for (const group of groups) {
+      for (const entry of (catalog.get(group) || []).slice(0, 120)) {
+        const rung = rungFor(entry.index, tierIndex + 1, role === "logistics" ? "trade" : role);
+        if (!rung) continue;
+        if (![...rung.moduleTypeIDs, ...rung.droneTypeIDs].every(plainTech)) continue;
+        if (role === "logistics" && !rung.moduleTypeIDs.some(isRemoteRepair)) continue;
+        const family = role === "logistics" ? "logistics" : weaponFamily(rung);
+        if (byFamily[family]) continue;
+        byFamily[family] = Object.freeze({ ...rung, fitCargoPlan: twoAmmo(rung), doctrine: role, family,
+          maxSiteDifficulty: tierIndex + 1, tier: tierIndex + 1, name: `${rung.name.split(" (")[0]} (${role} doctrine T${tierIndex + 1}, ${family})` });
+      }
+    }
+    return byFamily;
+  });
+  doctrineCache.set(role, table);
+  return table;
+}
+
+// A pilot's doctrine family: kept across tiers, drawn by its ID.
+function familyFor(bot, role) {
+  if (role === "logistics") return "logistics";
+  return FAMILIES[hash(`${bot.characterID}:doctrine-family`) % FAMILIES.length];
+}
+
+// The doctrine rung for a tier, in the pilot's family when the tier has one.
+function doctrineRung(bot, role, tier) {
+  const table = doctrine(role);
+  const row = table[Math.max(0, Math.min(table.length - 1, tier - 1))] || {};
+  const family = familyFor(bot, role);
+  if (row[family]) return row[family];
+  const families = Object.keys(row).sort();
+  return families.length ? row[families[hash(`${bot.characterID}:doctrine-alt:${tier}`) % families.length]] : null;
+}
+
 module.exports = {
   CLASSES,
+  DOCTRINE_TIERS,
+  doctrine,
+  doctrineRung,
+  familyFor,
+  assignment,
   forget,
   ladderRungFor,
   pick,
   remember,
-  _testing: { deps, index, rungFor, reset() { byClass = null; assignments = {}; planCache.clear(); } },
+  _testing: { deps, index, rungFor, twoAmmo, weaponFamily, reset() { byClass = null; assignments = {}; planCache.clear(); doctrineCache.clear(); chargePool = null; } },
 };
