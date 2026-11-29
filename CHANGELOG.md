@@ -5,6 +5,10 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Every bot knows every skill at V** (skill profile 20). Fits no longer
+  stall on "Could not online required module ...: NotEnoughCpu" or a missing
+  prerequisite. Applied to existing bots on the next provisioning pass.
+
 - **Crowded-system deadlock fixed.** A system with more resident bots than
   the per-system limit sent its idle pilots to relocate, but relocation was
   only allowed once that many also *worked* there, so they sat docked. Now a

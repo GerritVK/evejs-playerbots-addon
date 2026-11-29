@@ -16,7 +16,9 @@ const PROVISIONING_PATH = "/_provisioning";
 // v17 trains trade specialists to fly their race's hauler line up to the Jump
 // Freighter. The v3 random profile roll stays stable and migrations only
 // raise skills.
-const SKILL_PROFILE_VERSION = 19;
+// 20: every bot knows every published skill at level V, so no fit stalls on
+// CPU, powergrid or a missing prerequisite.
+const SKILL_PROFILE_VERSION = 20;
 const SKILL_PROFILE_ROLL_VERSION = 3;
 const DEFAULT_STARTING_CAPITAL = 1_000_000_000;
 const DEFAULT_OPENING_WALLET_BALANCE = 100_000;
@@ -274,6 +276,10 @@ function buildSkillProfile(bot) {
 
 function applySkillProfile(bot) {
   const skills = require("../skills/skillState");
+  if (typeof skills.ensureCharacterPublishedSkills === "function") {
+    const granted = skills.ensureCharacterPublishedSkills(bot.characterID);
+    return Array.isArray(granted) ? granted.length : 0;
+  }
   const current = skills.getCharacterSkillMap(bot.characterID);
   const grants = [];
   for (const [typeID, level] of buildSkillProfile(bot)) {
