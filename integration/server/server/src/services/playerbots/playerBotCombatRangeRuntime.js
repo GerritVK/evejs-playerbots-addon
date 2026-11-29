@@ -27,6 +27,37 @@ const deps = {
 };
 
 const profiles = new Map(); // `${characterID}:${shipID}` -> { at, signature, profile }
+// Loads are checked afterwards: a refused load often only logs a warning.
+const LOAD_CHECK_MS = 12_000;
+const BAD_CHARGE_MS = 5 * 60_000;
+const loads = new Map(); // moduleID -> { chargeTypeID, at, characterID, shipID, flagID }
+const badCharges = new Map(); // `${moduleID}:${chargeTypeID}` -> until ms
+
+function requestLoad(bot, session, shipID, module, option) {
+  if (!dogma) dogma = new (require("../dogma/dogmaService"))();
+  dogma.Handle_LoadAmmo([shipID, [positive(module.itemID)], [option.chargeItemID], shipID], session);
+  loads.set(positive(module.itemID), { chargeTypeID: option.chargeTypeID, at: Date.now(), characterID: positive(bot.characterID), shipID, flagID: module.flagID });
+}
+
+// Loads that did not land within the check window mark that charge as bad
+// for that weapon for a while; returns the modules still waiting on a load.
+function checkLoads(bot) {
+  const waiting = new Set();
+  for (const [moduleID, load] of loads) {
+    if (load.characterID !== positive(bot.characterID)) continue;
+    const charge = loadedCharge(bot, load.shipID, { flagID: load.flagID });
+    if (charge && positive(charge.typeID) === load.chargeTypeID) { loads.delete(moduleID); continue; }
+    if (Date.now() - load.at < LOAD_CHECK_MS) { waiting.add(moduleID); continue; }
+    badCharges.set(`${moduleID}:${load.chargeTypeID}`, Date.now() + BAD_CHARGE_MS);
+    loads.delete(moduleID);
+  }
+  if (badCharges.size > 5_000) badCharges.clear();
+  return waiting;
+}
+
+function isBadCharge(moduleID, chargeTypeID) {
+  return Number(badCharges.get(`${positive(moduleID)}:${positive(chargeTypeID)}`) || 0) > Date.now();
+}
 const lastSwap = new Map(); // characterID -> ms
 let dogma = null;
 
@@ -165,6 +196,7 @@ function ammoOptions(bot, shipID, module, ship = null) {
     try { compatible = fitting.isChargeCompatibleWithModule(positive(module.typeID), typeID); } catch (_) { compatible = false; }
     if (!compatible) continue;
     seen.add(typeID);
+    if (isBadCharge(module.itemID, typeID)) continue;
     const stats = weaponStats(bot, snapshot, module, charge);
     if (stats && stats.reach > 0) options.push({ chargeItemID: positive(charge.itemID), chargeTypeID: typeID, range: stats.reach, dps: stats.dps });
   }
@@ -209,9 +241,9 @@ function pickAmmo(bot, attached, distance) {
     const loadedReaches = weapon.reach >= want;
     if (loadedReaches && best.dps < weapon.dps * 1.15) continue;
     if (!loadedReaches && best.range <= weapon.reach) continue;
+    if (checkLoads(bot).has(weapon.moduleID)) continue; // a swap is already on its way
     try {
-      if (!dogma) dogma = new (require("../dogma/dogmaService"))();
-      dogma.Handle_LoadAmmo([shipID, [weapon.moduleID], [best.chargeItemID], shipID], attached.session);
+      requestLoad(bot, attached.session, shipID, module, best);
       swapped += 1;
     } catch (_) { /* the next pass retries */ }
   }
@@ -232,16 +264,16 @@ function loadEmptyWeapons(bot, session, shipID, distance = 15_000) {
   const modules = (deps.fitting().getFittedModuleItems(characterID, positive(shipID)) || [])
     .filter((module) => isWeapon(positive(module.typeID)));
   let loaded = 0;
+  const waiting = checkLoads(bot);
   const groups = new Map(); // one stack per charge type for each weapon kind
   for (const module of modules) {
-    if (loadedCharge(bot, positive(shipID), module)) continue;
+    if (waiting.has(positive(module.itemID)) || loadedCharge(bot, positive(shipID), module)) continue;
     const key = positive(module.typeID);
     if (!groups.has(key)) groups.set(key, chooseCharge(ammoOptions(bot, positive(shipID), module, ship), distance));
     const best = groups.get(key);
     if (!best) continue;
     try {
-      if (!dogma) dogma = new (require("../dogma/dogmaService"))();
-      dogma.Handle_LoadAmmo([positive(shipID), [positive(module.itemID)], [best.chargeItemID], positive(shipID)], session);
+      requestLoad(bot, session, positive(shipID), module, best);
       loaded += 1;
     } catch (_) { /* tried again next time */ }
   }
@@ -255,5 +287,5 @@ module.exports = {
   chooseCharge,
   pickAmmo,
   profile,
-  _testing: { deps, profiles, lastSwap, weaponStats, reset() { profiles.clear(); lastSwap.clear(); } },
+  _testing: { deps, profiles, lastSwap, weaponStats, loads, badCharges, checkLoads, reset() { profiles.clear(); lastSwap.clear(); loads.clear(); badCharges.clear(); } },
 };

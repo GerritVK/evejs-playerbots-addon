@@ -563,20 +563,20 @@
     "server/src/services/playerbots/playerBotCombatRangeRuntime.js": {
       "baseSha256": null,
       "subsystem": "playerbots-core",
-      "sourceSha256": "abc7313b41418ed0bbfd2ee84e0ac55a4fd892810ca494a7b329ed30863f74de",
-      "overlaySha256": "abc7313b41418ed0bbfd2ee84e0ac55a4fd892810ca494a7b329ed30863f74de"
+      "sourceSha256": "6db7a2e456f9d15db4f2e4c71c6dac24517cdc607fa4623cf252c6eeaa9b585a",
+      "overlaySha256": "6db7a2e456f9d15db4f2e4c71c6dac24517cdc607fa4623cf252c6eeaa9b585a"
     },
     "server/src/services/playerbots/playerBotCombatRuntime.js": {
       "baseSha256": null,
-      "sourceSha256": "9bc75c2e0e499b381e9c114f5cc371551e892a6799f64016c386e05307d9e96e",
-      "overlaySha256": "9bc75c2e0e499b381e9c114f5cc371551e892a6799f64016c386e05307d9e96e",
+      "sourceSha256": "b2ee902ee32f950de9b993537f161976d335a9c599f838b392418e17cc763d69",
+      "overlaySha256": "b2ee902ee32f950de9b993537f161976d335a9c599f838b392418e17cc763d69",
       "subsystem": "playerbots-core"
     },
     "server/src/services/playerbots/playerBotCombatStepRuntime.js": {
       "baseSha256": null,
       "subsystem": "playerbots-core",
-      "sourceSha256": "ecd70611bc03a0bc85bbda3615f7f297d4e5ffea3e901148547e826e51a22922",
-      "overlaySha256": "ecd70611bc03a0bc85bbda3615f7f297d4e5ffea3e901148547e826e51a22922"
+      "sourceSha256": "54d77aec583222355c63da56d6637c97dee5722bbf3bcda6c7335db77c261759",
+      "overlaySha256": "54d77aec583222355c63da56d6637c97dee5722bbf3bcda6c7335db77c261759"
     },
     "server/src/services/playerbots/playerBotConfigurationRuntime.js": {
       "baseSha256": null,
@@ -670,8 +670,8 @@
     },
     "server/src/services/playerbots/playerBotEngagementPolicy.js": {
       "baseSha256": null,
-      "sourceSha256": "6bb31ad0f454f5f79dce3334902ce1099d71146a45c00ac381b3ea3805ed74a3",
-      "overlaySha256": "6bb31ad0f454f5f79dce3334902ce1099d71146a45c00ac381b3ea3805ed74a3",
+      "sourceSha256": "e679de9a8ab81445e843bf961d1e908c928fc4efe824c8e5a750d95ad8cbcf04",
+      "overlaySha256": "e679de9a8ab81445e843bf961d1e908c928fc4efe824c8e5a750d95ad8cbcf04",
       "subsystem": "playerbots-core"
     },
     "server/src/services/playerbots/playerBotEngagementProfile.js": {
@@ -695,8 +695,8 @@
     "server/src/services/playerbots/playerBotFightBackRuntime.js": {
       "baseSha256": null,
       "subsystem": "playerbots-core",
-      "sourceSha256": "ef1bfaf70b4379ff23d0f527b9e658c9d91ec5d03b173ea5b2dcc1f48fdfc0f3",
-      "overlaySha256": "ef1bfaf70b4379ff23d0f527b9e658c9d91ec5d03b173ea5b2dcc1f48fdfc0f3"
+      "sourceSha256": "c1ec0c5677bab66337b8ebe5a8f4b7d21e337310a23123b104a0980c6ec6cd1c",
+      "overlaySha256": "c1ec0c5677bab66337b8ebe5a8f4b7d21e337310a23123b104a0980c6ec6cd1c"
     },
     "server/src/services/playerbots/playerBotFitCatalogRuntime.js": {
       "baseSha256": null,
@@ -1055,8 +1055,8 @@
     "server/src/services/playerbots/playerBotTestCommands.js": {
       "baseSha256": null,
       "subsystem": "playerbots-core",
-      "sourceSha256": "085947ce83423fb66abb91ab34cb1a4e7c09974fc779230f8d8703617a2f050c",
-      "overlaySha256": "085947ce83423fb66abb91ab34cb1a4e7c09974fc779230f8d8703617a2f050c"
+      "sourceSha256": "66bac65e8fb82819b90d1c6cc4976cb1529d8f5a8f658ad696e1d66f33bfb6bf",
+      "overlaySha256": "66bac65e8fb82819b90d1c6cc4976cb1529d8f5a8f658ad696e1d66f33bfb6bf"
     },
     "server/src/services/playerbots/playerBotThreatResponseRuntime.js": {
       "baseSha256": null,

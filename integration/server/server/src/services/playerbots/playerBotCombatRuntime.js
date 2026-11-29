@@ -1260,9 +1260,13 @@ async function finishSimulatedPatrol(operation, bot, kit) {
   delete operation.simTrip;
   const span = Math.max(1, Number(sim && sim.endsAt) - Number(sim && sim.startedAt));
   const fraction = sim ? Math.min(1, Math.max(0, (now - Number(sim.startedAt)) / span)) : 0;
-  const kills = Math.floor(Number(sim && sim.kills || 0) * fraction);
-  const isk = Math.floor(Number(sim && sim.isk || 0) * fraction);
-  const loot = sim ? fidelity.portion(sim.loot, fraction) : {};
+  // An anomaly clear that a player cuts short pays nothing here: its rats are
+  // still on site and the live clear pays their real bounties, so the same
+  // site is never paid twice.
+  const forfeit = promoted && operation.siteInstanceID && now < Number(sim && sim.endsAt);
+  const kills = forfeit ? 0 : Math.floor(Number(sim && sim.kills || 0) * fraction);
+  const isk = forfeit ? 0 : Math.floor(Number(sim && sim.isk || 0) * fraction);
+  const loot = sim && !forfeit ? fidelity.portion(sim.loot, fraction) : {};
   const character = require("../character/characterState").getCharacterRecord(bot.characterID) || {};
   const shipID = Number(character.shipID) || 0;
   if ((!kills && !isk && !Object.keys(loot).length) || !shipID || shipID !== Number(sim.shipID)) {

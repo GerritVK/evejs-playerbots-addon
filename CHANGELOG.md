@@ -5,6 +5,21 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Combat step hardening (from contributor feedback).** Movement now really
+  happens: follow beyond 1.5x the orbit, orbit inside 1.2x, keep the current
+  order in between, never resend an order the ship is already flying (the
+  old orbit call silently did nothing). Guns still cycling on an old target
+  stop when the target changes. Ammo loads are checked after the fact and a
+  charge that will not load is skipped for five minutes. A ship with nothing
+  loaded, nothing in the hold and no drones breaks off for supplies. One rule
+  for staying in a fight (the engagement policy) applies whether the bot
+  started it or was shot at, and gun ships no longer withdraw for having no
+  drones. Out-of-sight steps slow down when the server is busy; a fight that
+  goes live drops its pending math result; an anomaly clear a player cuts
+  short pays nothing out of sight, since the live clear pays the real bounties.
+- **In-game tests:** `/playerbots test diag | say | doctrine [role] |
+  spawn <role> | clear` (staff). A reaction loop runs fight-back scans, kill
+  chat and the brain listener every 4 seconds.
 - **Combat doctrine.** Security and piracy pilots fly a short doctrine per
   tier (1 frigate/destroyer to 5 battleship) and weapon family (blaster,
   rail, autocannon, artillery, pulse, beam, missile, drone), picked from the

@@ -213,7 +213,9 @@ function engage(bot, targetEntityID, options = {}) {
   const range = ranges
     ? Math.max(2_500, Math.min(60_000, ranges.orbitRange))
     : Math.max(2_500, Math.min(60_000, reach ? reach * 0.8 : DEFAULT_ORBIT_METERS));
-  try { deps.spaceRuntime().orbit(session, targetID, range); } catch (_) { /* movement is best effort */ }
+  try {
+    require("./playerBotCombatStepRuntime").maneuver(bot, attached, targetID, range, deps.space().getSpaceState(bot).distanceTo(targetID));
+  } catch (_) { /* movement is best effort */ }
   return { engaged: true, drones: drones.length, weapons, orbitMeters: Math.round(range) };
 }
 

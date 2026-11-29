@@ -218,3 +218,37 @@ test("the fit decides the role, and the role decides where to sit", () => {
   assert.equal(orbitFor("sniper", rail, []), 38_000);
   assert.ok(priority({ typeID: 900 }) < priority({ typeID: 901 }) && priority({ typeID: 901 }) < priority({ typeID: 902 }));
 });
+
+test("movement: follow when clearly far, orbit when clearly inside, no resend of the order already flown", () => {
+  const stepper = require(`${root}playerBotCombatStepRuntime`);
+  const calls = [];
+  stepper._testing.deps.space = () => ({ approach: (bot, id, meters) => { calls.push(["follow", id, meters]); return { success: true }; } });
+  const Module = require("node:module");
+  const original = Module._load;
+  Module._load = function load(request, parent, isMain) {
+    if (String(request).endsWith("ship/beyonceService")) return class { Handle_CmdOrbit(args) { calls.push(["orbit", ...args]); } };
+    return original.call(this, request, parent, isMain);
+  };
+  try {
+    const entity = { mode: "STOP" };
+    const attached = { scene: {}, entity, session: {} };
+    assert.equal(stepper.maneuver({}, attached, 7, 10_000, 20_000), "FOLLOW");
+    assert.equal(stepper.maneuver({}, attached, 7, 10_000, 13_000), null, "between 1.2x and 1.5x: keep the current order");
+    assert.equal(stepper.maneuver({}, attached, 7, 10_000, 9_000), "ORBIT");
+    Object.assign(entity, { mode: "ORBIT", targetEntityID: 7, orbitDistance: 10_000 });
+    assert.equal(stepper.maneuver({}, attached, 7, 10_000, 9_000), null, "already orbiting: no resend");
+    assert.deepEqual(calls.map((call) => call[0]), ["follow", "orbit"]);
+  } finally {
+    Module._load = original;
+  }
+});
+
+test("a load that never lands marks that charge bad for the weapon", () => {
+  const ranges = require(`${root}playerBotCombatRangeRuntime`);
+  ranges._testing.reset();
+  fakeShip();
+  ranges._testing.loads.set(501, { chargeTypeID: 11, at: Date.now() - 60_000, characterID: 1, shipID: 99, flagID: 27 });
+  ranges._testing.checkLoads({ characterID: 1 });
+  assert.equal(ranges._testing.badCharges.size, 1);
+  assert.equal(ranges._testing.loads.size, 0);
+});

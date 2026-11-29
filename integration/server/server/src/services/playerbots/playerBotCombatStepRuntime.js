@@ -35,10 +35,101 @@ const deps = {
   registry: lazy("../inventory/itemTypeRegistry"),
   bots: lazy("./playerBotRuntime"),
   fidelity: lazy("./playerBotFidelityRuntime"),
+  operations: lazy("./playerBotOperationRuntime"),
   fit: lazy("./playerBotCombatFitRuntime"),
 };
 
 const lastStep = new Map(); // `${botID}:${targetID}` -> ms
+const stayMemory = new Map(); // botID -> policy memory
+const LOADED_STEP_MS = 15_000; // a bot nobody watches steps slower when the server is busy
+let shipService = null;
+
+// Movement, as the engagement runtime does it: follow while the target is
+// clearly beyond the orbit (1.5x), orbit once clearly inside (1.2x), keep the
+// current order in between, and never resend an order the ship already flies
+// (a resend right after the call is throttled; the ship's mode updates a
+// moment later). Distances are hull to hull (state.distanceTo).
+function maneuver(bot, attached, targetID, meters, distance) {
+  const { scene, entity, session } = attached;
+  if (!Number.isFinite(distance) || scene.hasQueuedMovementChange?.(entity)) return null;
+  const orbit = Math.max(1_000, Math.trunc(meters));
+  const mode = distance > orbit * 1.5 ? "FOLLOW" : distance <= orbit * 1.2 ? "ORBIT" : null;
+  if (!mode) return null;
+  const current = mode === "FOLLOW" ? entity.followRange : entity.orbitDistance;
+  if (entity.mode === mode && Number(entity.targetEntityID) === targetID && Math.abs(Number(current) - orbit) <= 1) return null;
+  try {
+    if (mode === "FOLLOW") {
+      deps.space().approach(bot, targetID, orbit);
+    } else {
+      if (!shipService) shipService = new (require("../ship/beyonceService"))();
+      shipService.Handle_CmdOrbit([targetID, orbit], session);
+    }
+  } catch (error) {
+    if (![error && error.message, error && error.code, error && error.msg].includes("ThrottleGeneric")) return null;
+  }
+  return mode;
+}
+
+// Weapons cycling on an old target are told to stop; the next step fires
+// them at the new one.
+function retargetWeapons(bot, attached, modules, targetID) {
+  const active = attached.entity.activeModuleEffects instanceof Map ? attached.entity.activeModuleEffects : new Map();
+  const fitting = deps.fitting();
+  let stopped = 0;
+  for (const item of modules) {
+    const effect = active.get(Number(item.itemID));
+    if (!effect || !Number(effect.targetID) || Number(effect.targetID) === targetID) continue;
+    if (!(fitting.typeHasEffectName(positive(item.typeID), "turretFitted") || fitting.typeHasEffectName(positive(item.typeID), "launcherFitted"))) continue;
+    try {
+      if (!dogma) dogma = new (require("../dogma/dogmaService"))();
+      dogma.Handle_Deactivate([Number(item.itemID), effect.effectName || activationEffect(item.typeID)], attached.session);
+      stopped += 1;
+    } catch (_) { /* stops at the end of its cycle anyway */ }
+  }
+  return stopped;
+}
+
+// Out of ammunition: nothing loaded, nothing in the hold for the guns, no
+// drones. Reloading (a charge in the hold) is only a pause.
+function isDry(bot, attached, profile, modules) {
+  if (!profile || !profile.weapons.length && !modules.length) return false;
+  const weapons = modules.filter((item) => deps.fitting().typeHasEffectName(positive(item.typeID), "turretFitted") ||
+    deps.fitting().typeHasEffectName(positive(item.typeID), "launcherFitted"));
+  if (!weapons.length) return false;
+  const loaded = weapons.some((item) => {
+    try { return Boolean(deps.fitting().getLoadedChargeByFlag(positive(bot.characterID), positive(attached.entity.itemID), item.flagID)); } catch (_) { return true; }
+  });
+  if (loaded) return false;
+  const inHold = weapons.some((item) => deps.ranges().ammoOptions(bot, positive(attached.entity.itemID), item).length > 0);
+  if (inHold) return false;
+  return deps.combat().getControlledDrones(attached.scene, attached.entity.itemID).length === 0;
+}
+
+// One rule for staying, whether the bot started the fight or was shot at:
+// the engagement policy (tank under 35% for 3 s or under 20%, hull damage,
+// capacitor) with guns counting as weapons.
+function stayVerdict(bot, attached) {
+  try {
+    const state = deps.space().getSpaceState(bot);
+    const fit = deps.fit().buildCombatFitSnapshot(bot, attached.entity).fit || {};
+    const tankLayer = Number(fit.armorHP) > Number(fit.shieldCapacity) * 1.2 ? "armor" : "shield";
+    const drones = deps.combat().getControlledDrones(attached.scene, attached.entity.itemID);
+    const id = positive(bot.characterID);
+    const verdict = require("./playerBotEngagementPolicy").decide({ state, fit, tankLayer, engaged: true, deployed: drones.length },
+      stayMemory.get(id), Date.now());
+    stayMemory.set(id, verdict.memory);
+    if (stayMemory.size > 10_000) stayMemory.delete(stayMemory.keys().next().value);
+    return verdict;
+  } catch (_) { return { action: "continue" }; }
+}
+
+function busyServer(scene) {
+  try {
+    const human = require("./playerBotUnobservedScenePolicy").sceneHasHumanPilot(scene);
+    if (human) return false;
+    return require("./playerBotLoadController").getPlayerBotLoadController().shouldPauseLowPriorityWork() === true;
+  } catch (_) { return false; }
+}
 const roles = new Map(); // `${botID}:${shipID}` -> { at, signature, role }
 const oosFights = new Map(); // `${low}:${high}` -> { endsAt, winner, loser }
 let dogma = null;
@@ -154,7 +245,9 @@ function repairStep(bot, attached, modules) {
   try { deps.space().lockTarget(bot, targetID); } catch (_) { /* locking */ }
   let repaired = 0;
   for (const item of reps) if (activate(attached, item, targetID)) repaired += 1;
-  try { deps.spaceRuntime().orbit(attached.session, targetID, Math.max(1_000, reach * 0.7)); } catch (_) { /* best effort */ }
+  let distance = null;
+  try { distance = deps.space().getSpaceState(bot).distanceTo(targetID); } catch (_) { distance = null; }
+  maneuver(bot, attached, targetID, Math.max(1_000, reach * 0.7), distance);
   return repaired;
 }
 
@@ -184,9 +277,11 @@ function outOfSight(bot, attached, target) {
   const systemID = positive(attached.scene && attached.scene.systemID);
   let simulate = false;
   try { simulate = deps.fidelity().shouldSimulate(systemID, { characterID: positive(bot.characterID) }); } catch (_) { simulate = false; }
-  if (!simulate) return false;
   const ids = [positive(bot.characterID), targetBotID].sort((a, b) => a - b);
   const key = ids.join(":");
+  // A player came near: the live fight takes over and the math result is
+  // dropped, so one fight never ends twice.
+  if (!simulate) { oosFights.delete(key); return false; }
   const now = Date.now();
   let fight = oosFights.get(key);
   if (!fight) {
@@ -230,12 +325,13 @@ function step(bot, targetEntityID, options = {}) {
   const targetID = positive(targetEntityID);
   if (!bot || !targetID) return { handled: false };
   const key = `${bot.characterID}:${targetID}`;
-  if (!options.force && Date.now() - Number(lastStep.get(key) || 0) < STEP_EVERY_MS) return { handled: true, throttled: true };
-  lastStep.set(key, Date.now());
-  if (lastStep.size > 20_000) lastStep.clear();
   let attached;
   try { attached = deps.space().getActorSpace(bot); } catch (_) { return { handled: false }; }
   if (!attached || !attached.entity || !attached.session || !attached.scene) return { handled: false };
+  const every = busyServer(attached.scene) ? LOADED_STEP_MS : STEP_EVERY_MS;
+  if (!options.force && Date.now() - Number(lastStep.get(key) || 0) < every) return { handled: true, throttled: true };
+  lastStep.set(key, Date.now());
+  if (lastStep.size > 20_000) lastStep.clear();
   const target = attached.scene.getEntityByID(targetID);
   if (!target) return { handled: false };
   try {
@@ -243,6 +339,16 @@ function step(bot, targetEntityID, options = {}) {
     let profile = deps.ranges().profile(bot, attached.entity.itemID, attached.entity);
     const modules = fittedModules(bot, attached.entity.itemID);
     const role = roleOf(bot, attached.entity.itemID, profile);
+    const verdict = stayVerdict(bot, attached);
+    if (verdict.action !== "continue") {
+      try { deps.operations().requestThreatRetreat(positive(bot.characterID), targetID, `combat: ${verdict.reason}`); } catch (_) { /* no job to retreat */ }
+      return { handled: true, role, withdraw: verdict.reason };
+    }
+    if (isDry(bot, attached, profile, modules)) {
+      try { deps.operations().requestThreatRetreat(positive(bot.characterID), targetID, "combat: out of ammunition"); } catch (_) { /* no job */ }
+      return { handled: true, role, withdraw: "out-of-ammunition" };
+    }
+    retargetWeapons(bot, attached, modules, targetID);
     if (role === "logistics" && repairStep(bot, attached, modules) > 0) return { handled: true, role };
     let distance = null;
     try { distance = deps.space().getSpaceState(bot).distanceTo(targetID); } catch (_) { distance = null; }
@@ -272,8 +378,8 @@ function step(bot, targetEntityID, options = {}) {
     if (idle.length) {
       try { deps.drones().commandEngage(attached.session, idle.map((drone) => Number(drone.itemID)), targetID); } catch (_) { /* retried */ }
     }
-    try { deps.spaceRuntime().orbit(attached.session, targetID, orbit); } catch (_) { /* best effort */ }
-    return { handled: fired > 0 || drones.length > 0 || role === "tackle", role, orbit, fired, drones: drones.length };
+    const movement = maneuver(bot, attached, targetID, orbit, distance);
+    return { handled: fired > 0 || drones.length > 0 || role === "tackle", role, orbit, movement, fired, drones: drones.length };
   } catch (_) {
     return { handled: false };
   }
@@ -296,5 +402,6 @@ module.exports = {
   prioritize,
   roleOf,
   step,
-  _testing: { classify, orbitFor, priority, deps, oosFights, reset() { lastStep.clear(); roles.clear(); oosFights.clear(); } },
+  maneuver,
+  _testing: { classify, orbitFor, priority, deps, oosFights, isDry, maneuver, reset() { lastStep.clear(); roles.clear(); oosFights.clear(); stayMemory.clear(); } },
 };

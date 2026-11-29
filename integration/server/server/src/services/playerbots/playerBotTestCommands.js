@@ -9,6 +9,7 @@
 //                   brought to you and attacks you. Roles: brawler, sniper,
 //                   kiter, tackle, drone, logi (a logistics pilot and a
 //                   corpmate to repair), miner (a miner at your position)
+//   doctrine [role] what the doctrine list produced (security, piracy, logistics)
 //   clear           stop the test bots' fights and send them home
 
 const lazy = (path) => { let cached; return () => (cached ||= require(path)); };
@@ -235,13 +236,30 @@ function clear() {
   return `Stopped ${count} test bot(s); they go back to work.`;
 }
 
+// What the doctrine list actually produced from the catalog, per tier and family.
+function doctrine(role) {
+  if (!["security", "piracy", "logistics"].includes(role)) return "Doctrine roles: security, piracy, logistics.";
+  const table = deps.catalog().doctrine(role);
+  const lines = [`${role} doctrine:`];
+  table.forEach((row, index) => {
+    const entries = Object.values(row);
+    lines.push(`T${index + 1}: ${entries.length ? entries.map((rung) => {
+      const cost = (() => { try { return Math.round(deps.gm().costOf(rung) / 1e6); } catch (_) { return "?"; } })();
+      const ammo = rung.fitCargoPlan.map((entry) => typeName(entry.typeID)).filter(Boolean).slice(0, 3).join("/");
+      return `${rung.family} ${rung.name.split(" (")[0]} ~${cost}M${ammo ? ` [${ammo}]` : ""}`;
+    }).join("; ") : "NONE (hole: bots use another family or stay)"}`);
+  });
+  return lines.join("\n");
+}
+
 async function handle(session, argumentText, chatHub, options) {
   const [sub, ...rest] = String(argumentText || "").trim().split(/\s+/);
   if (sub === "diag") return diag(session);
   if (sub === "say") return say(session);
   if (sub === "spawn") return spawn(session, String(rest[0] || "").toLowerCase(), chatHub, options);
   if (sub === "clear") return clear();
-  return "Usage: /playerbots test <diag | say | spawn <brawler|sniper|kiter|tackle|drone|logi|miner> | clear>";
+  if (sub === "doctrine") return doctrine(String(rest[0] || "security").toLowerCase());
+  return "Usage: /playerbots test <diag | say | doctrine [security|piracy|logistics] | spawn <brawler|sniper|kiter|tackle|drone|logi|miner> | clear>";
 }
 
 module.exports = { handle, _testing: { fitForRole, pending, deps } };
