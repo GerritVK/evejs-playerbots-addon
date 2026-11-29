@@ -576,6 +576,8 @@ function buildConnectionPlan(bots = playerBots.listBots(), options = {}) {
   } catch (_) { /* fleet duty unavailable */ }
   const priorityGroups = [
     capacity.getHumanControlledBotIDs(bots),
+    // Bots spawned by /playerbots test must stay online to reach the tester.
+    (() => { try { return require("./playerBotTestCommands").pendingIDs(); } catch (_) { return []; } })(),
     // Bots working for a human fleet commander stay online with that FC.
     fleetDutyBots,
     humanCorpBots,

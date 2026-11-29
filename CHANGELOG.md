@@ -5,6 +5,22 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Test round 1 fixes.** Doctrine fits now allow meta (compact, enduring)
+  modules and skip only faction, storyline, officer, deadspace and abyssal
+  items and hulls, so every tier has ships again. Bots only climb to a
+  doctrine hull some high-security market stocks, and a purchase trip that
+  makes no progress for an hour gives up; the hull is skipped for 12 hours
+  (for everyone once three bots miss it). Bots docked in a structure (after a
+  recall to an Upwell HQ) can be picked for tests and GM outfitting. Docked
+  ships with empty guns read their range from cargo ammo and count as gun
+  ships, not drone boats. Gangs recruit online pilots first. Test bots stay
+  online until they reach you. Local chat works out the system from the room
+  name when a docked session reports none.
+- **New test commands:** `/playerbots test stuck` (the jobs most bots here
+  are stuck in, with a sample reason) and `/playerbots test bot <name>` (job,
+  last steps, location, connection and movement). `diag` shows raw chat
+  event counts.
+
 - **Recall all bots** (Settings, two confirmations; `/playerbots recall`):
   stops every job, forgets cooldowns, breaks up bot fleets and gangs, and
   teleports every bot docked to its corporation headquarters (or home

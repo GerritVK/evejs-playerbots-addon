@@ -212,6 +212,9 @@ test("the fit decides the role, and the role decides where to sit", () => {
   assert.equal(classify(mods(2), blaster), "brawler");
   assert.equal(classify(mods(6), { weapons: [] }), "tackle");
   assert.equal(classify([], { weapons: [] }), "drone");
+  // Docked, uncharged guns still read as guns, not as a drone boat.
+  assert.equal(classify(mods(2), { weapons: [] }), "brawler");
+  assert.equal(classify(mods(5, 4), { weapons: [] }), "kiter");
   assert.equal(orbitFor("brawler", blaster, []), 1_900);
   assert.equal(orbitFor("kiter", ac, []), 13_000);
   assert.equal(orbitFor("tackle", blaster, mods(1)), 7_500);
@@ -344,4 +347,14 @@ test("dreadnoughts siege only when safe; force auxiliaries triage to save the fl
     Module._load = original;
     Object.assign(deps, saved);
   }
+});
+
+test("doctrine misses: one bot skips the hull, three bots skip it for everyone", () => {
+  const { noteDoctrineMiss, doctrineMissed } = require(`${root}playerBotDoctrineMissRuntime`);
+  noteDoctrineMiss(1, 900);
+  assert.equal(doctrineMissed(1, 900), true);
+  assert.equal(doctrineMissed(2, 900), false);
+  noteDoctrineMiss(3, 900);
+  noteDoctrineMiss(4, 900);
+  assert.equal(doctrineMissed(2, 900), true);
 });

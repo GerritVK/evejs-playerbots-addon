@@ -153,7 +153,11 @@ function classify(modules, profile) {
   if (has(/Remote (Armor Repairer|Shield Booster)/)) return "logistics";
   const weapons = profile ? profile.weapons : [];
   if (has(/Warp Scrambler|Warp Disruptor|Stasis Webifier/) && (!weapons.length || (profile.weaponOptimal || 0) < 15_000)) return "tackle";
-  if (!weapons.length) return "drone";
+  if (!weapons.length) {
+    // No range could be read (no charges anywhere): judge by the module names.
+    if (!has(/Launcher|Blaster|Railgun|Rail Gun|AutoCannon|Autocannon|Artillery|Pulse Laser|Beam Laser|Disintegrator|Entropic/)) return "drone";
+    return has(/Microwarpdrive|MicroWarpdrive/) ? "kiter" : "brawler";
+  }
   if ((profile.weaponOptimal || 0) >= 30_000) return "sniper";
   const falloffGuns = weapons.some((weapon) => !weapon.missile && weapon.falloff > weapon.optimal);
   if (has(/Microwarpdrive|MicroWarpdrive/) && (profile.hasMissiles || falloffGuns)) return "kiter";

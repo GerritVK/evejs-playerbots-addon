@@ -2016,6 +2016,30 @@ function inBotFleet(bot) {
 // The next doctrine ship: the highest tier above `fromTier` the pilot can fly
 // and pay for (its wallet plus the corporation's issue). Security pilots in a
 // bot fleet fly logistics one time in six.
+const noteDoctrineMiss = (...args) => require("./playerBotDoctrineMissRuntime").noteDoctrineMiss(...args);
+const doctrineMissed = (...args) => require("./playerBotDoctrineMissRuntime").doctrineMissed(...args);
+const UPGRADE_STALL_MS = 60 * 60_000;
+
+// Whether some high-security market stocks the doctrine hull (the parts can
+// be gathered from several stations). Cached for 30 minutes per hull.
+const doctrineStock = new Map(); // hull -> { at, ok }
+function doctrineStocked(rung) {
+  const hull = Number(rung && rung.hullTypeID) || 0;
+  const cached = doctrineStock.get(hull);
+  if (cached && Date.now() - cached.at < 30 * 60_000) return cached.ok;
+  let ok = true;
+  try {
+    const candidates = require("./playerBotEconomyRuntime").findSellStationsForPackage([{ typeID: hull, quantity: 1 }]);
+    ok = candidates.some((candidate) => {
+      const station = worldData.getStationByID(Number(candidate.stationID));
+      const system = station && worldData.getSolarSystemByID(Number(station.solarSystemID));
+      return candidate.complete && system && Number(system.security) >= 0.45;
+    });
+  } catch (_) { ok = true; }
+  doctrineStock.set(hull, { at: Date.now(), ok });
+  return ok;
+}
+
 function doctrineStep(bot, role, fromTier, inDoctrine) {
   let catalog;
   try { catalog = require("./playerBotFitCatalogRuntime"); } catch (_) { return null; }
@@ -2027,6 +2051,7 @@ function doctrineStep(bot, role, fromTier, inDoctrine) {
   for (let tier = top; tier > fromTier && tier >= 1; tier -= 1) {
     const rung = catalog.doctrineRung(bot, doctrineRole, tier);
     if (!rung || !canUseRung(bot, rung)) continue;
+    if (doctrineMissed(bot.characterID, rung.hullTypeID) || !doctrineStocked(rung)) continue;
     const cost = doctrineCost(rung);
     if (!(cost > 0) || cost > budget) continue;
     return { ...rung, minBalance: Math.ceil(cost * 1.05) };
@@ -2696,6 +2721,19 @@ async function advanceUpgrade(operation, bot) {
   if (operation.kind === "upgrade") {
     const slotError = upgradeSlotError(operation);
     if (slotError) return block(operation, "blocked", slotError);
+    // A purchase trip that makes no progress (same stage, same system) for an
+    // hour gives up; the hull is skipped for a while so the bot works instead.
+    const here = getCharacterRecord(bot.characterID) || {};
+    const mark = `${operation.stage}|${Number(here.solarSystemID) || 0}|${Number(here.stationID || here.structureID) || 0}`;
+    if (operation.progressMark !== mark || !Number(operation.progressAtMs)) {
+      operation.progressMark = mark;
+      operation.progressAtMs = Date.now();
+      saveOperation(operation);
+    } else if (["to-market", "buy", "collect-hull"].includes(operation.stage) &&
+        Date.now() - Number(operation.progressAtMs) > UPGRADE_STALL_MS) {
+      noteDoctrineMiss(bot.characterID, operation.hullTypeID);
+      return block(operation, "blocked", `No progress in the ${operation.stage} stage for an hour; giving up on ${operation.name} for now.`);
+    }
   }
   // A capsule-recovery or security upgrade can already be active when the
   // corporation receives its first-war grant. Extend its existing spend cap

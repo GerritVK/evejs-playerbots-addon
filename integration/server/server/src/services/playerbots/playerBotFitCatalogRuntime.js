@@ -38,6 +38,7 @@ const deps = {
   planner: lazy("./playerBotFitPlanner"),
   fitting: lazy("../fitting/liveFittingState"),
   registry: lazy("../inventory/itemTypeRegistry"),
+  fittingRuntime: lazy("../../_secondary/fitting/fittingRuntime"),
   repo: () => require("../../gameStore/tableRepository").createTableRepository("service:playerbots", { strict: true }),
 };
 
@@ -239,8 +240,22 @@ function typeName(typeID) {
   return String((deps.registry().resolveItemByTypeID(typeID) || {}).name || "");
 }
 
+// Doctrine fits may use tech 1, tech 2 and meta (compact, enduring...) items.
+// Faction, storyline, officer, deadspace and abyssal items stay out: markets
+// rarely stock them and their price breaks the corp's replacement budget.
+const PLAIN_META_GROUPS = new Set([0, 1, 2, 14]);
+const SPECIAL_NAME = /^(Imperial Navy|Federation Navy|Republic Fleet|Caldari Navy|Ammatar Navy|Khanid Navy|Syndicate|Thukker|Sisters|Guristas|Serpentis|Sansha|True Sansha|Blood|Dark Blood|Angel|Domination|Shadow|Dread Guristas|Mordu|CONCORD|Corpii|Centii|Pithi|Gisti|Coreli)\b|\b[A-Z]-Type\b|Abyssal|Mutated/;
+function metaGroupOf(typeID) {
+  try {
+    const value = Number(deps.fittingRuntime().getTypeAttributeValue(positive(typeID), "metaGroupID"));
+    if (Number.isFinite(value) && value > 0) return value;
+  } catch (_) { /* no dogma */ }
+  return Number((deps.registry().resolveItemByTypeID(typeID) || {}).metaGroupID) || 0;
+}
 function plainTech(typeID) {
-  return / II?$/.test(typeName(typeID));
+  const name = typeName(typeID);
+  if (!name || SPECIAL_NAME.test(name)) return false;
+  return PLAIN_META_GROUPS.has(metaGroupOf(typeID));
 }
 
 function weaponFamily(rung) {
@@ -330,7 +345,7 @@ function doctrine(role) {
       for (const entry of (catalog.get(group) || []).slice(0, 120)) {
         const rung = rungFor(entry.index, tierIndex + 1, role === "logistics" ? "trade" : role);
         if (!rung) continue;
-        if (![...rung.moduleTypeIDs, ...rung.droneTypeIDs].every(plainTech)) continue;
+        if (![rung.hullTypeID, ...rung.moduleTypeIDs, ...rung.droneTypeIDs].every(plainTech)) continue;
         if (role === "logistics" && !rung.moduleTypeIDs.some(isRemoteRepair)) continue;
         const family = role === "logistics" ? "logistics" : weaponFamily(rung);
         if (byFamily[family]) continue;
@@ -371,5 +386,5 @@ module.exports = {
   ladderRungFor,
   pick,
   remember,
-  _testing: { deps, index, rungFor, twoAmmo, weaponFamily, reset() { byClass = null; assignments = {}; planCache.clear(); doctrineCache.clear(); chargePool = null; } },
+  _testing: { deps, index, rungFor, plainTech, twoAmmo, weaponFamily, reset() { byClass = null; assignments = {}; planCache.clear(); doctrineCache.clear(); chargePool = null; } },
 };

@@ -117,6 +117,10 @@ function available(bot) {
   try { return deps.operations().hasRoleShipFit(bot, bot.specialty === "piracy" ? "piracy" : "security", { allowPartialDrones: true }); } catch (_) { return false; }
 }
 
+function online(bot, roster) {
+  try { return require("./playerBotSpaceRuntime").isBotConnectedForWork(positive(bot.characterID), roster); } catch (_) { return false; }
+}
+
 // ------------------------------------------------------------- forming
 
 function form(corporationID, purpose, systemID, extra = {}) {
@@ -130,7 +134,9 @@ function form(corporationID, purpose, systemID, extra = {}) {
   const pool = roster.filter((bot) => positive(bot.corporationID) === corporationID && available(bot))
     .map((bot) => ({ bot, role: roleOfDocked(bot), away: jumps(systemOf(bot.characterID), positive(systemID), RECRUIT_JUMPS) }))
     .filter((entry) => entry.away <= RECRUIT_JUMPS)
-    .sort((a, b) => a.away - b.away);
+    .map((entry) => ({ ...entry, online: online(entry.bot, roster) }))
+    // Online pilots first: they act at once, the rest wait to be connected.
+    .sort((a, b) => Number(b.online) - Number(a.online) || a.away - b.away);
   const tackle = pool.filter((entry) => entry.role === "tackle");
   const logi = pool.filter((entry) => entry.role === "logistics");
   const damage = pool.filter((entry) => !["tackle", "logistics"].includes(entry.role));

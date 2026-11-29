@@ -37,7 +37,7 @@ const state = {
   nextID: 1,
   failures: 0,
   disabledUntil: 0,
-  stats: { sent: 0, lines: 0, commands: 0, errors: 0, heard: 0 },
+  stats: { sent: 0, lines: 0, commands: 0, errors: 0, heard: 0, rawLocal: 0, rawChannel: 0, pms: 0, lastLocal: "" },
   lastError: null,
   brainOnline: null, // null until the first answer
   preferredWork: new Map(), // characterID -> { kind, until }
@@ -116,8 +116,16 @@ function listen() {
 }
 
 function onLocalMessage(event) {
-  const authorID = positive(event && event.authorCharacterID);
-  const systemID = positive(event && event.solarSystemID);
+  state.stats.rawLocal += 1;
+  const authorID = positive(event && event.authorCharacterID || event && event.entry && event.entry.characterID);
+  // Docked sessions can report no system: the room name (local_<id>) or the
+  // author's character record still say where they are.
+  const roomSystem = positive((/_(\d+)$/.exec(String(event && event.roomName || "")) || [])[1]);
+  let systemID = positive(event && event.solarSystemID) || roomSystem;
+  if (!systemID && authorID) {
+    try { systemID = positive((require("../character/characterState").getCharacterRecord(authorID) || {}).solarSystemID); } catch (_) { systemID = 0; }
+  }
+  state.stats.lastLocal = `${String(event && event.roomName || "?")} sys ${systemID} author ${authorID}`;
   if (!authorID || !systemID) return;
   const bots = require("./playerBotRuntime");
   if (bots.getBotByCharacterID(authorID)) return; // bots do not answer bots here
@@ -150,18 +158,21 @@ function onLocalMessage(event) {
 
 // A player wrote to a bot in a private conversation.
 function onChannelMessage(event) {
+  state.stats.rawChannel += 1;
   const roomName = String(event && event.roomName || "");
   const match = /^private_(\d+)_(\d+)$/i.exec(roomName);
   if (!match) return;
-  const authorID = positive(event.entry && event.entry.characterID);
+  const entry = event.entry || event.record || {};
+  const authorID = positive(entry.characterID || entry.authorCharacterID || entry.senderID);
   const bots = require("./playerBotRuntime");
   if (!authorID || bots.getBotByCharacterID(authorID)) return;
+  state.stats.pms += 1;
   const otherID = positive(match[1]) === authorID ? positive(match[2]) : positive(match[1]);
   const bot = bots.getBotByCharacterID(otherID);
   if (!bot) return;
   if (Date.now() - Number(state.lastPmByRoom.get(roomName) || 0) < PM_EVERY_MS) return;
   state.lastPmByRoom.set(roomName, Date.now());
-  require("./playerBotChatRuntime").onPrivateMessage(bot, { authorCharacterID: authorID, message: event.entry.message, roomName }).catch(() => {});
+  require("./playerBotChatRuntime").onPrivateMessage(bot, { authorCharacterID: authorID, message: entry.message, roomName }).catch(() => {});
 }
 
 // New killmails since the last look: bots gloat over kills, salt over losses,

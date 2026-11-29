@@ -155,8 +155,21 @@ function profile(bot, shipID, entity = null) {
   const droneControlRange = attr(attributes, "droneControlDistance", 458) || 20_000;
   const stats = [];
   if (ship) {
+    let cargo = null;
     for (const module of weapons) {
-      const result = weaponStats(bot, ship, module, loadedCharge(bot, id, module));
+      // Docked or freshly fitted weapons may be empty: read the range with a
+      // compatible charge from the cargo, as the bot loads one before a fight.
+      let charge = loadedCharge(bot, id, module);
+      if (!charge) {
+        try {
+          const store = deps.itemStore();
+          cargo ||= store.listCharacterItems(positive(bot.characterID), { locationID: id, flagID: store.ITEM_FLAGS.CARGO_HOLD }) || [];
+        } catch (_) { cargo = []; }
+        charge = cargo.find((item) => {
+          try { return fitting.isChargeCompatibleWithModule(positive(module.typeID), positive(item.typeID)) && !isBadCharge(module.itemID, positive(item.typeID)); } catch (_) { return false; }
+        }) || null;
+      }
+      const result = weaponStats(bot, ship, module, charge);
       if (result && result.range > 0) stats.push({ moduleID: positive(module.itemID), typeID: positive(module.typeID), flagID: module.flagID, ...result });
     }
   }

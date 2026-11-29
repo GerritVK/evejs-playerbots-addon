@@ -91,7 +91,7 @@ function diag(session) {
   } catch (error) { lines.push(`- reaction loop: missing (${error.message})`); }
   try {
     const status = deps.bridge().status();
-    lines.push(`- brain: configured ${status.enabled}, online ${status.online}, paused ${status.paused}, listening ${status.listening}, heard ${status.heard || 0} local line(s), sent ${status.sent || 0} event(s), last error ${status.lastError || "none"}`);
+    lines.push(`- brain: configured ${status.enabled}, online ${status.online}, paused ${status.paused}, listening ${status.listening}, heard ${status.heard || 0} local line(s) (raw local ${status.rawLocal || 0}, channel ${status.rawChannel || 0}, PMs ${status.pms || 0}; last ${status.lastLocal || "-"}), sent ${status.sent || 0} event(s), last error ${status.lastError || "none"}`);
   } catch (error) { lines.push(`- brain bridge: error ${error.message}`); }
   try {
     const recent = deps.chat()._testing.recent.slice(-4);
@@ -146,17 +146,22 @@ function fitForRole(role) {
       const rung = catalog._testing.rungFor(entry.index, 3, asRole);
       if (!rung) continue;
       const names = rung.moduleTypeIDs.map(typeName).join("|");
-      if (roleFits[role](names, rung) && [...rung.moduleTypeIDs, ...rung.droneTypeIDs].every((id) => / II?$/.test(typeName(id)))) return rung;
+      if (roleFits[role](names, rung) && [rung.hullTypeID, ...rung.moduleTypeIDs, ...rung.droneTypeIDs].every(catalog._testing.plainTech)) return rung;
     }
   }
   return null;
+}
+
+// Bots recalled to a corp HQ may sit in an Upwell structure, not a station.
+function dockedAt(record) {
+  return positive(record && (record.stationID || record.structureID));
 }
 
 function pickBot(session, specialties, corporationID = 0) {
   const playerCorp = positive(session.corporationID || session.corpid);
   const candidates = roster().filter((bot) => specialties.includes(bot.specialty) &&
     positive(bot.corporationID) !== playerCorp && (!corporationID || positive(bot.corporationID) === corporationID) &&
-    !pending.has(positive(bot.characterID)) && positive((deps.characters().getCharacterRecord(positive(bot.characterID)) || {}).stationID));
+    !pending.has(positive(bot.characterID)) && dockedAt(deps.characters().getCharacterRecord(positive(bot.characterID))));
   return candidates[Math.floor(Math.random() * Math.min(candidates.length, 50))] || null;
 }
 
@@ -164,7 +169,7 @@ async function outfitForTest(bot, role, rung) {
   const record = deps.characters().getCharacterRecord(positive(bot.characterID)) || {};
   try { deps.operations().stopOperation(bot.characterName); } catch (_) { /* idle */ }
   const fitRole = role === "miner" ? "mining" : "security";
-  const result = await deps.gm().outfit(bot, { role: fitRole, rung, stationID: positive(record.stationID), catalog: false });
+  const result = await deps.gm().outfit(bot, { role: fitRole, rung, stationID: dockedAt(record), catalog: false });
   return result;
 }
 
@@ -388,6 +393,55 @@ function warStatus() {
   return lines.join("\n");
 }
 
+// One bot in detail: work, last steps, where it is and how it moves.
+function botInfo(query) {
+  let bot = null;
+  try { bot = deps.bots().resolveBot(query); } catch (_) { bot = null; }
+  if (!bot) return `No bot matches "${query}".`;
+  const id = positive(bot.characterID);
+  const record = deps.characters().getCharacterRecord(id) || {};
+  let presence = {};
+  try { presence = deps.space().getBotPresenceInfo(bot) || {}; } catch (_) { presence = {}; }
+  let online = false;
+  try { online = deps.space().isBotConnectedForWork(id); } catch (_) { online = false; }
+  const lines = [`${bot.characterName} (${id}), ${bot.specialty}, corp ${positive(bot.corporationID)}:`,
+    `- system ${positive(record.solarSystemID)}, docked at ${positive(record.stationID || record.structureID) || "-"}, ship type ${positive(record.shipTypeID)}, connected ${Boolean(presence.connected)}, scheduled online ${online}, in space ${Boolean(presence.inSpace)}`];
+  try {
+    const attached = deps.space().getActorSpace(bot);
+    const entity = attached && attached.entity;
+    if (entity) {
+      const speed = Math.round(Math.hypot(Number(entity.velocity?.x) || 0, Number(entity.velocity?.y) || 0, Number(entity.velocity?.z) || 0));
+      lines.push(`- movement ${entity.mode || "?"} target ${positive(entity.targetEntityID || entity.followTargetID) || "-"} range ${Math.round(Number(entity.mode === "ORBIT" ? entity.orbitDistance : entity.followRange) || 0)} m, speed ${speed} m/s`);
+    }
+  } catch (_) { /* docked */ }
+  const job = deps.operations().getOperation(id);
+  if (!job) lines.push("- no job");
+  else {
+    lines.push(`- job ${job.kind}/${job.stage || "?"} status ${job.status}${job.name ? ` (${job.name})` : ""}${job.lastError ? `, error: ${job.lastError}` : ""}`);
+    if (job.progressAtMs) lines.push(`- same stage for ${Math.round((Date.now() - Number(job.progressAtMs)) / 60_000)} min`);
+    for (const entry of (job.history || []).slice(-4)) lines.push(`  ${String(entry.at || "").slice(11, 19)} [${entry.stage}] ${entry.message}`);
+  }
+  return lines.join("\n");
+}
+
+// The jobs most bots in your system are stuck in, with a sample of each.
+function stuck(session) {
+  const systemID = playerSystem(session);
+  const groups = new Map();
+  for (const bot of roster()) {
+    const record = deps.characters().getCharacterRecord(positive(bot.characterID)) || {};
+    if (systemID && positive(record.solarSystemID) !== systemID) continue;
+    const job = deps.operations().getOperation(bot.characterID);
+    if (!job || !["active", "holding"].includes(job.status)) continue;
+    const key = `${job.kind}/${job.stage || "?"}/${job.status}`;
+    if (!groups.has(key)) groups.set(key, { count: 0, sample: bot, job });
+    groups.get(key).count += 1;
+  }
+  if (!groups.size) return "No active jobs here.";
+  return [...groups].sort((a, b) => b[1].count - a[1].count).slice(0, 5).map(([key, group]) =>
+    `${key} x${group.count}, e.g. ${group.sample.characterName}: ${group.job.lastError || group.job.lastAction || "-"}`).join("\n");
+}
+
 async function handle(session, argumentText, chatHub, options) {
   const [sub, ...rest] = String(argumentText || "").trim().split(/\s+/);
   if (sub === "diag") return diag(session);
@@ -399,7 +453,9 @@ async function handle(session, argumentText, chatHub, options) {
   if (sub === "capital") return capitalTest(session, String(rest[0] || "").toLowerCase(), chatHub, options);
   if (sub === "load") return loadTest(session, rest[0], chatHub, options);
   if (sub === "war") return warStatus(session);
-  return "Usage: /playerbots test <diag | say | doctrine [role] | spawn <role> | gang | capital <carrier|fax|dread|titan> | load [pairs|status] | war | clear>";
+  if (sub === "bot") return rest.length ? botInfo(rest.join(" ")) : "Usage: /playerbots test bot <name>";
+  if (sub === "stuck") return stuck(session);
+  return "Usage: /playerbots test <diag | stuck | bot <name> | say | doctrine [role] | spawn <role> | gang | capital <carrier|fax|dread|titan> | load [pairs|status] | war | clear>";
 }
 
-module.exports = { handle, _testing: { fitForRole, pending, deps } };
+module.exports = { handle, pendingIDs: () => [...pending.keys()], _testing: { fitForRole, pending, deps } };

@@ -137,7 +137,7 @@ function plan(bot) {
   const id = positive(bot.characterID);
   if (Date.now() - Number(tried.get(id) || 0) < RETRY_MS) return null;
   const character = deps.characters().getCharacterRecord(id) || {};
-  const stationID = positive(character.stationID);
+  const stationID = positive(character.stationID || character.structureID);
   if (!stationID) return null;
   // Near players pilots are "real": no GM help.
   if (!deps.fidelity().shouldSimulate(positive(character.solarSystemID), { characterID: id })) return null;
