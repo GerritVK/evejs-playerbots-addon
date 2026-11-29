@@ -131,7 +131,7 @@ test("Compose settings given at install are reused by playerbots.py", () => {
   const status = t.python(path.join(t.evejs, "addons/playerbots/playerbots.py"), ["status", t.evejs]);
   assert.equal(status.status, 0, status.stderr);
   assert.match(t.calls()[0],
-    /^compose --project-name evejs-test -f compose\.yaml -f launcher\.yaml -f addons\/playerbots\/compose\.override\.yaml ps --all market server playerbots-addon$/);
+    /^compose --project-name evejs-test -f compose\.yaml -f launcher\.yaml -f addons\/playerbots\/compose\.override\.yaml ps --all market server playerbots-addon playerbots-brain$/);
 });
 
 test("the installed folder carries playerbots.py but not the package-only tools or old guides", () => {
