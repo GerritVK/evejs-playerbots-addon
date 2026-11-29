@@ -91,7 +91,7 @@ const deps = {
 };
 
 let repo = null;
-const memory = { plans: null, prices: new Map(), profitCursor: 0, demand: new Map(), noPlan: new Map() };
+const memory = { plans: null, prices: new Map(), profitCursor: 0, demand: new Map(), noPlan: new Map(), builders: new Map() };
 
 function positive(value) {
   const number = Math.trunc(Number(value) || 0);
@@ -750,6 +750,7 @@ async function advance(operation, bot, kit) {
   if (!plan) return kit.finish(operation, "The corporation has no industry plan (no headquarters office).");
   operation.hubStationID = plan.hubStationID;
   operation.runningJobs = Array.isArray(operation.runningJobs) ? operation.runningJobs : [];
+  noteBuilder(plan.corporationID, bot.characterID);
 
   if (operation.stage === "procure") return procure(operation, bot, kit, plan);
 
@@ -1122,10 +1123,34 @@ async function sellFinished(operation, bot, kit, plan) {
 
 // ---------------------------------------------------------------- director hooks
 
-function shouldAssign(bot) {
-  if (!enabled() || !bot || bot.specialty !== "industry") return false;
+// Industry pilots build whenever their corp has work; other pilots help when
+// there is more queued work than builders (about one per three open jobs).
+function shouldAssign(bot, options = {}) {
+  if (!enabled() || !bot) return false;
+  if (bot.specialty !== "industry" && options.anySpecialty !== true) return false;
   const corporationID = positive(bot.corporationID);
-  return corporationID > 0 && isBotRun(corporationID) && hasWork(corporationID);
+  if (!(corporationID > 0 && isBotRun(corporationID) && hasWork(corporationID))) return false;
+  if (bot.specialty === "industry") return true;
+  const plan = getPlan(corporationID);
+  const queued = (plan && plan.jobs || []).filter((job) => job.status === "queued").length;
+  return activeBuilders(corporationID) < Math.ceil(queued / 3);
+}
+
+function noteBuilder(corporationID, characterID) {
+  const corp = positive(corporationID);
+  if (!memory.builders.has(corp)) memory.builders.set(corp, new Map());
+  memory.builders.get(corp).set(positive(characterID), Date.now());
+}
+
+function activeBuilders(corporationID) {
+  const builders = memory.builders.get(positive(corporationID));
+  if (!builders) return 0;
+  let count = 0;
+  for (const [characterID, seenAt] of builders) {
+    if (Date.now() - seenAt < 10 * 60_000) count += 1;
+    else builders.delete(characterID);
+  }
+  return count;
 }
 
 function describe(corporationID) {

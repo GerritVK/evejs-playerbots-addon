@@ -33,8 +33,14 @@ const DEFAULT_MAX_CONCURRENT_WORK = 5_000;
 // A light director pass may run every few seconds for a large connected
 // roster. Resume and start work in bounded waves so filling the work queue
 // cannot turn one pass into hundreds of synchronous authority mutations.
-const MAX_CAPACITY_RESUMES_PER_PASS = 20;
-const MAX_DIRECTOR_ASSIGNMENT_ATTEMPTS_PER_PASS = 20;
+const MAX_CAPACITY_RESUMES_PER_PASS = 40;
+// Assignments started per director pass. Passes run every 15 s or so; at 20 a
+// pass a 5,000-pilot roster could not keep up with finished work, so the
+// default is 60 and EVEJS_PLAYER_BOTS_DIRECTOR_ASSIGNMENTS_PER_PASS tunes it.
+const MAX_DIRECTOR_ASSIGNMENT_ATTEMPTS_PER_PASS = (() => {
+  const value = Math.trunc(Number(process.env.EVEJS_PLAYER_BOTS_DIRECTOR_ASSIGNMENTS_PER_PASS));
+  return Number.isFinite(value) && value >= 1 ? Math.min(500, value) : 60;
+})();
 // A pass stops yielding after this much time parked, so a saturated event
 // loop cannot stretch one pass across minutes.
 // 0: a director pass keeps yielding however long it has been parked. A limit
@@ -44,7 +50,10 @@ const MAX_DIRECTOR_ASSIGNMENT_ATTEMPTS_PER_PASS = 20;
 const MAX_DIRECTOR_PASS_PARKED_MS = 0;
 // Refit a small capsule cohort per pass so recovery buys never create a market
 // burst. Deferred/existing recoveries do not consume this start budget.
-const MAX_CAPSULE_RECOVERIES_PER_PASS = 20;
+const MAX_CAPSULE_RECOVERIES_PER_PASS = 40;
+// A pilot with no work in any priority is looked at again after this long,
+// instead of on every pass (each look is a full assignment search).
+const NO_WORK_RECHECK_MS = 90_000;
 // Initial rosters and recovery can place many pilots in one station system.
 // Relocation itself is durable, paced navigation; cap it at the fleet size so
 // over-limit pilots do not have to wait through repeated small waves.
@@ -1507,6 +1516,21 @@ function chooseAssignment(bot, options = {}) {
   if (expiredCorporateOutput && !marketCapacityRetryCoolingDown) {
     return { kind: "sell", corporateListing: true, originStationID: Number(expiredCorporateOutput.stationID) };
   }
+  // Work priorities (playerBotWorkPriorityRuntime): the specialty is the first
+  // priority, not the only one. Pilots in the secondary share lead with
+  // another priority; everyone falls through the list when one has no work.
+  const workPriority = require("./playerBotWorkPriorityRuntime");
+  const workOrder = workPriority.workOrder(bot);
+  const primaryKind = workPriority.primaryKind(bot);
+  const workContext = { operations, balance, lastCycle, structureRuntime };
+  if (workOrder[0] !== primaryKind) {
+    const lead = tryWorkKind(workOrder[0], bot, options, workContext);
+    if (lead) return lead;
+  }
+  if (primaryKind === "planetary") {
+    const planetary = tryWorkKind("planetary", bot, options, workContext);
+    if (planetary) return planetary;
+  }
   // Raw materials mining and PI do not cover (gas, moon materials, relics,
   // datacores) for a corporation's industry plan (playerBotGatheringRuntime).
   // Both are optional layers: a failure there never blocks ordinary work.
@@ -1531,7 +1555,8 @@ function chooseAssignment(bot, options = {}) {
   // own a hauler they work like everyone else.
   if (bot.specialty === "trade") {
     const tradeAssignment = chooseTradeAssignment(bot, options, balance, operations);
-    if (tradeAssignment !== undefined) return tradeAssignment;
+    if (tradeAssignment) return tradeAssignment;
+    if (tradeAssignment === null) return chooseByWorkOrder(workOrder, ["trade"], bot, options, workContext);
   }
   // Complete a mining assignment after fitting its ship before reconsidering a combat hull.
   if (options.prioritizeProductiveWork === true ||
@@ -1594,9 +1619,72 @@ function chooseAssignment(bot, options = {}) {
     const objective = require("./playerBotSovereigntyRuntime").findSovereigntyObjective(bot);
     if (objective && operationRuntime.hasRoleShipFit(bot, role)) return { kind: "sovereignty", objective };
   }
-  // A negative cash flow, including unsold stock, delays reinvestment to
-  // prevent repeatedly tying up capital before the market clears.
-  return chooseMiningAssignment(bot, options);
+  // Nothing in the specialty right now: the corporation's other priorities.
+  return chooseByWorkOrder(workOrder, [primaryKind, workOrder[0]], bot, options, workContext);
+}
+
+// The first kind of work in the pilot's order that has a job for it.
+function chooseByWorkOrder(workOrder, tried, bot, options, context) {
+  for (const kind of workOrder) {
+    if (tried.includes(kind)) continue;
+    const assignment = tryWorkKind(kind, bot, options, context);
+    if (assignment) return assignment;
+  }
+  return tried.includes("mining") ? null : chooseMiningAssignment(bot, options);
+}
+
+function hasOtherRoleFit(bot, operations) {
+  if (typeof operations.hasRoleShipFit !== "function") return false;
+  return ["trade", "security", "piracy", "sovereignty"].some((role) => {
+    try { return operations.hasRoleShipFit(bot, role); } catch (_) { return false; }
+  });
+}
+
+// One kind of work, without changing the pilot's ship for a role it does
+// not fly (only mining, the general ladder, may buy a first hull).
+function tryWorkKind(kind, bot, options, context) {
+  const operations = context.operations;
+  try {
+    switch (kind) {
+      case "mining":
+        if (operations.hasRoleShipFit(bot, "mining") || !hasOtherRoleFit(bot, operations)) return chooseMiningAssignment(bot, options);
+        return null;
+      case "industry": {
+        if (require("./playerBotIndustryChainRuntime").shouldAssign(bot, { anySpecialty: true })) return { kind: "industry-chain" };
+        const lastCycle = context.lastCycle;
+        if (bot.specialty === "industry" && context.balance >= INDUSTRY_MIN_BALANCE &&
+            !industryCycleNeedsManualReview(lastCycle) && !industryCoolingDown(lastCycle)) {
+          const facility = typeof context.structureRuntime.findAccessibleManufacturingFacility === "function"
+            ? context.structureRuntime.findAccessibleManufacturingFacility(bot)
+            : null;
+          return { kind: "industry", runs: INDUSTRY_MAX_RUNS, maxSpend: Math.min(INDUSTRY_MAX_SPEND, Math.floor(context.balance * INDUSTRY_SPEND_SHARE)),
+            ...(facility ? { facilityID: facility.facilityID } : {}) };
+        }
+        return null;
+      }
+      case "trade": {
+        if (bot.specialty === "trade") return chooseTradeAssignment(bot, options, context.balance, operations) || null;
+        if (!operations.hasRoleShipFit(bot, "trade")) return null;
+        const plan = require("./playerBotTradeRunRuntime").planTradeRun(bot);
+        return plan ? { kind: "trade-run", plan } : null;
+      }
+      case "planetary": {
+        if (options.prioritizeHeadquarters) return null;
+        if (typeof operations.nextPlanetaryLaunch === "function" && operations.nextPlanetaryLaunch(bot)) return { kind: "pi-collect" };
+        if (!options.skipColony && needsColonySetup(bot)) return { kind: "colony" };
+        return null;
+      }
+      case "combat": {
+        if (["security", "piracy"].includes(bot.specialty)) return null;
+        if (!operations.hasRoleShipFit(bot, "security") || combatCoolingDown(operations.getOperation(bot.characterID))) return null;
+        return { kind: "combat", mode: "security" };
+      }
+      default:
+        return null;
+    }
+  } catch (_) {
+    return null;
+  }
 }
 
 function onlineHumanCorporationIDs() {
@@ -2042,7 +2130,7 @@ async function runDirectorInternal(bots = [], options = {}) {
         assignment.lastMessage = "Released a stale cooldown so the director can assign another runnable job.";
         saveBotDirectorAssignment(bot.characterID, assignment);
       }
-      return Number(assignment.cooldownUntil || 0) <= now;
+      return Number(assignment.cooldownUntil || 0) <= now && !(Number(assignment.noWorkUntil || 0) > now);
     });
   const candidates = sortDirectorCandidates(eligibleCandidates, {
     getCorporationID: (bot) =>
@@ -2353,6 +2441,11 @@ async function runDirectorInternal(bots = [], options = {}) {
           colonyMarketCapacityBlocked ? "jita-market-capacity" : "colony-setup-limit",
           now,
         );
+      } else if (!assignment) {
+        const entry = { ...getBotDirectorAssignment(bot.characterID) };
+        entry.noWorkUntil = now + NO_WORK_RECHECK_MS;
+        entry.lastMessage = "No work in any of its corporation's priorities right now; looking again shortly.";
+        saveBotDirectorAssignment(bot.characterID, entry);
       }
       continue;
     }

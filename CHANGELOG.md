@@ -5,6 +5,21 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Work by priority, not only by specialty.** A pilot's specialty is now its
+  corporation's first priority rather than its only work. Each pilot has an
+  ordered list: its specialty, then the corporation's dashboard priorities,
+  then mining, industry, trade and planetary work. About 40% of each
+  corporation leads with a secondary priority
+  (`EVEJS_PLAYER_BOTS_SECONDARY_WORK_SHARE`), and anyone whose specialty has
+  nothing for it right now falls through to the next kind instead of waiting.
+  Pilots never swap a role ship for a fallback (only the mining ladder may
+  buy a first hull). Non-industry pilots help with corporation industry
+  chains when the queue outgrows the builders.
+- **Director throughput.** The director starts up to 60 jobs per pass (was
+  20; `EVEJS_PLAYER_BOTS_DIRECTOR_ASSIGNMENTS_PER_PASS`), recovers up to 40
+  capsules and capacity-queued pilots per pass, and a pilot with no work in
+  any priority is looked at again after 90 seconds instead of on every pass,
+  so passes stop spending their time on pilots they cannot place.
 - **Industry chains: bot corporations build the whole tree.** A bot-run
   corporation with a headquarters office now plans production from its own
   needs (the hulls, modules and drones its pilots fly, kept stocked for
