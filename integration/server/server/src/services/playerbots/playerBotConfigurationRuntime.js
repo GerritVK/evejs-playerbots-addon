@@ -65,6 +65,9 @@ function defaults() {
     autoworkEnabled: process.env.EVEJS_PLAYER_BOTS_AUTOWORK !== "0",
     // Bot corporations form their own mining and combat fleets.
     botFleetsEnabled: process.env.EVEJS_PLAYER_BOTS_BOT_FLEETS !== "0",
+    // Off: no feature that needs GM powers (free skills and ships for GM
+    // outfitting and restocks, faster bot industry jobs).
+    gmAssistEnabled: process.env.EVEJS_PLAYER_BOTS_GM_ASSIST === "1",
     maxBotFleets: envInteger("EVEJS_PLAYER_BOTS_MAX_BOT_FLEETS", 20, 0, 1_000),
     botFleetSize: envInteger("EVEJS_PLAYER_BOTS_BOT_FLEET_SIZE", 5, 2, 10),
     // Bots work within this many jumps of their corporation's headquarters; 0 lets them roam.
@@ -121,6 +124,7 @@ function getSettings() {
   if (typeof stored.rosterSeedEnabled === "boolean") settings.rosterSeedEnabled = stored.rosterSeedEnabled;
   if (typeof stored.directorWhileSeeding === "boolean") settings.directorWhileSeeding = stored.directorWhileSeeding;
   if (typeof stored.botFleetsEnabled === "boolean") settings.botFleetsEnabled = stored.botFleetsEnabled;
+  if (typeof stored.gmAssistEnabled === "boolean") settings.gmAssistEnabled = stored.gmAssistEnabled;
   const locked = launcherOverrides();
   Object.assign(settings, locked);
   settings.launcherManagedFields = Object.keys(locked);
@@ -153,7 +157,7 @@ function updateSettings(patch = {}) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
     return { success: false, message: "Settings must be sent as a JSON object." };
   }
-  const booleanSettings = new Set(["autoworkEnabled", "rosterSeedEnabled", "directorWhileSeeding", "botFleetsEnabled"]);
+  const booleanSettings = new Set(["autoworkEnabled", "rosterSeedEnabled", "directorWhileSeeding", "botFleetsEnabled", "gmAssistEnabled"]);
   const unknown = Object.keys(patch).filter((key) => !Object.hasOwn(BOUNDS, key) && !booleanSettings.has(key));
   if (unknown.length) return { success: false, message: `Unknown playerbot settings: ${unknown.join(", ")}.` };
   const next = { ...getSettings() };

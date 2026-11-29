@@ -99,6 +99,10 @@ function positive(value) {
 }
 
 function speed() {
+  // Faster jobs for bots need GM assistance (dashboard switch, off by default).
+  let gm = false;
+  try { gm = require("./playerBotConfigurationRuntime").getSettings().gmAssistEnabled === true; } catch (_) { gm = false; }
+  if (!gm) return 1;
   const value = Number(process.env.EVEJS_PLAYER_BOTS_INDUSTRY_SPEED);
   return Number.isFinite(value) && value >= 1 ? Math.min(1000, value) : 10;
 }

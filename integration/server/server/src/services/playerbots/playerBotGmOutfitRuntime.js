@@ -39,8 +39,13 @@ const deps = {
 
 const CATALOG_CAPS = { security: 1_500_000_000, piracy: 600_000_000, mining: 600_000_000, "mining-command": 2_000_000_000, trade: 400_000_000 };
 
+// The dashboard's "GM assistance" switch (off by default).
+function gmAssist() {
+  try { return require("./playerBotConfigurationRuntime").getSettings().gmAssistEnabled === true; } catch (_) { return false; }
+}
+
 function enabled() {
-  return String(process.env.EVEJS_PLAYER_BOTS_GM_OUTFIT || "1").trim() !== "0";
+  return gmAssist() && String(process.env.EVEJS_PLAYER_BOTS_GM_OUTFIT || "1").trim() !== "0";
 }
 
 function positive(value) {
@@ -241,6 +246,7 @@ async function outfit(bot, planned) {
 
 module.exports = {
   enabled,
+  gmAssist,
   outfit,
   plan,
   _testing: { costOf, roleFor, skillsFor, targetRung, tried, deps },

@@ -113,6 +113,7 @@ function pageHtml(effectiveAutowork, roster) {
     <div class="panel"><div class="panel-head"><div><h2>${icon("briefcase")}Work capacity</h2><p>How much work runs at the same time</p></div></div><div class="panel-body"><div class="form-grid">${group("work")}</div></div></div>
     <div class="panel"><div class="panel-head"><div><h2>${icon("home")}Headquarters</h2><p>Bots live and work around their corporation's headquarters: the HQ set with <code>/bots corp hq set</code>, or the Upwell structure the corporation built as its HQ. Miners work from it (or the nearest belt station), ratters look for sites around it, and pilots fly home between jobs. Traders still follow the markets; corporations without an HQ roam as before.</p></div></div><div class="panel-body"><div class="form-grid">${group("home")}</div></div></div>
     <div class="panel"><div class="panel-head"><div><h2>${icon("fleet")}Bot fleets</h2><p>Bot corporations fly together like players: a miner or ratter leads, and corpmates working the same station or system join its fleet. You can watch these fleets on the Fleets page but not change them.</p></div></div><div class="panel-body"><div class="form-grid">${checkHtml("botFleetsEnabled", "Bot fleets", "Bots form their own mining and combat fleets.")}${group("fleets")}</div></div></div>
+    ${Object.hasOwn(saved, "gmAssistEnabled") ? `<div class="panel"><div class="panel-head"><div><h2>${icon("alert")}GM assistance</h2><p>Features that need GM powers. Off: bots earn, buy and train everything like players.</p></div></div><div class="panel-body"><div class="form-grid">${checkHtml("gmAssistEnabled", "GM assistance", "When on, pilots no player can see get the skills and ship their job needs for free (charged at Jita value), lost parts of those fits are restocked into the hangar, and bot industry jobs run 10× faster.")}</div></div></div>` : ""}
     <div class="panel"><div class="panel-body" style="padding-top:14px"><details class="advanced"><summary>${icon("chevron-right", { size: 16 })}Advanced: director, add-on cycle and seeding safety</summary>
       <h3 class="section-label">Director and add-on cycle</h3><div class="form-grid">${group("advanced")}</div>
       <h3 class="section-label">Seeding safety</h3><div class="form-grid">${group("seeding")}</div></details></div></div>
@@ -145,7 +146,7 @@ function bodyFromForm(form) {
     if (convert) body[convert[0]] = Math.round(value * convert[1]);
     else body[name] = value;
   }
-  for (const key of ["autoworkEnabled", "rosterSeedEnabled", "directorWhileSeeding", "botFleetsEnabled"]) {
+  for (const key of ["autoworkEnabled", "rosterSeedEnabled", "directorWhileSeeding", "botFleetsEnabled", "gmAssistEnabled"]) {
     if (!isLocked(key) && Object.hasOwn(saved, key)) body[key] = form.elements.namedItem(key).checked;
   }
   return body;

@@ -5,6 +5,10 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **GM assistance switch (Settings, off by default).** GM outfitting, GM
+  restocks of community fits and the 10× bot industry speed all need it.
+  Off, bots earn, buy and build like players; pilots already in community
+  fits keep them and restock from the market.
 - **Combat ranges from Dogma.** Lock range, drone control range and weapon
   reach now come from the server's own Dogma (skills, hull bonuses, modules,
   loaded charges) instead of fixed numbers. Drone boats engage from their
@@ -68,7 +72,7 @@ the Windows launcher package adds a fourth number for its own releases.
   top of its ladder (new Ishtar rung); miners on barges and exhumers
   (Retriever, Covetor, Skiff, Mackinaw, Hulk), and about one in twelve in an
   Orca or Rorqual leading the mining fleets. Near players none of this
-  happens. `EVEJS_PLAYER_BOTS_GM_OUTFIT=0` turns it off.
+  happens. Needs the GM assistance switch (off by default).
 - **Live range 3 jumps; simulated pilots carry on in space.** A simulated
   mining trip or patrol cut short by a player continues live from the belt
   with its haul so far, instead of starting over docked.
