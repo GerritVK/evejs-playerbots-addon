@@ -23,7 +23,12 @@ const CLASSES = {
     ["Tactical Destroyer", 3], ["Command Destroyer", 3], ["Assault Frigate", 2],
     ["Interceptor", 2], ["Attack Battlecruiser", 3], ["Destroyer", 2], ["Frigate", 1],
   ],
+  // Work ships: the tier is unused.
+  mining: [["Exhumer", 0], ["Mining Barge", 0]],
+  "mining-command": [["Industrial Command Ship", 0], ["Capital Industrial Ship", 0]],
+  trade: [["Deep Space Transport", 0], ["Blockade Runner", 0], ["Hauler", 0]],
 };
+const WORK_ROLES = new Set(["mining", "mining-command", "trade"]);
 const MIN_WEAPONS = 2;
 const MIN_COMBAT_DRONES = 4;
 
@@ -101,8 +106,13 @@ function droneDamageTypes(droneTypeIDs) {
 }
 
 // A catalog fit as an upgrade rung, or null when it is not a usable combat fit.
-function rungFor(position, tier) {
-  if (planCache.has(position)) return planCache.get(position);
+function isMiner(typeID) {
+  return /Miner|Mining Laser|Ice Harvester|Gas Cloud/.test(String((deps.registry().resolveItemByTypeID(typeID) || {}).name || ""));
+}
+
+function rungFor(position, tier, role = "security") {
+  const cacheKey = `${position}:${role}`;
+  if (planCache.has(cacheKey)) return planCache.get(cacheKey);
   let rung = null;
   try {
     const record = deps.fitall()[position];
@@ -112,7 +122,10 @@ function rungFor(position, tier) {
       const weapons = plan.moduleTypeIDs.filter(isWeapon).length;
       const drones = plan.droneTypeIDs.filter(isCombatDrone).length;
       const charged = plan.cargoPlan.length > 0;
-      if ((weapons >= MIN_WEAPONS && charged) || drones >= MIN_COMBAT_DRONES) {
+      const usable = role === "mining" ? plan.moduleTypeIDs.some(isMiner)
+        : WORK_ROLES.has(role) ? true
+          : (weapons >= MIN_WEAPONS && charged) || drones >= MIN_COMBAT_DRONES;
+      if (usable) {
         rung = Object.freeze({
           name: `${plan.shipName} (${String(record.name || "").replace(/^FitALL \| /, "")}, community fit)`,
           hullTypeID: plan.shipTypeID,
@@ -129,12 +142,13 @@ function rungFor(position, tier) {
           maxWaveThreatScore: tier * 12,
           maxSiteWaves: 4 + tier * 2,
           catalogIndex: position,
-          weapons,
+          tier: 2,
+          weapons: WORK_ROLES.has(role) ? 0 : weapons,
         });
       }
     }
   } catch (_) { rung = null; }
-  planCache.set(position, rung);
+  planCache.set(cacheKey, rung);
   if (planCache.size > 4_000) planCache.delete(planCache.keys().next().value);
   return rung;
 }
@@ -157,7 +171,7 @@ function pick(bot, role, options = {}) {
     const first = hash(`${bot.characterID}:catalog-fit:${group}`) % entries.length;
     for (let tries = 0; tries < Math.min(entries.length, 12); tries += 1) {
       const entry = entries[(first + tries) % entries.length];
-      const rung = rungFor(entry.index, tier);
+      const rung = rungFor(entry.index, tier, role);
       if (rung && accept(rung)) return rung;
     }
   }
@@ -186,11 +200,20 @@ function remember(bot, role, rung) {
 function ladderRungFor(bot, role, shipTypeID) {
   const entry = load()[String(positive(bot && bot.characterID))];
   if (!entry || entry.role !== role || positive(entry.hullTypeID) !== positive(shipTypeID)) return null;
-  return rungFor(positive(entry.index), Number(entry.tier) || 3);
+  return rungFor(positive(entry.index), Number(entry.tier) || 0, role);
+}
+
+// Drop a pilot's catalog fit (it could not be restocked); the next GM pass
+// picks a fresh one.
+function forget(bot) {
+  const all = load();
+  delete all[String(positive(bot && bot.characterID))];
+  try { deps.repo().write("playerBots", STORE_ROW, all); } catch (_) { /* in memory */ }
 }
 
 module.exports = {
   CLASSES,
+  forget,
   ladderRungFor,
   pick,
   remember,

@@ -471,6 +471,7 @@ async function advanceFleetAttack(operation, bot, dependencies = {}) {
     kit.record(operation, `Launched ${currentDrones.length} fitted combat drone(s) for locked target ${operation.targetID}.`);
     kit.save(operation);
   }
+  try { require("./playerBotFightBackRuntime").gunSupport(bot, target.itemID); } catch (_) { /* drones still fight */ }
   if (!currentDrones.some((drone) => Number(drone.targetID) === Number(target.itemID))) {
     const response = kit.droneRuntime.commandEngage(session,
       currentDrones.map((drone) => Number(drone.itemID)), Number(target.itemID));

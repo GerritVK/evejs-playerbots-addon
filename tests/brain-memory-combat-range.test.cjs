@@ -87,7 +87,8 @@ test("ranges come from Dogma: skills set lock and drone range, charges set weapo
   // Turret 3 km + half of 4 km falloff = 5 km; missiles 36 km; the shorter wins.
   assert.equal(profile.weaponRange, 5_000);
   assert.ok(profile.hasTurrets && profile.hasMissiles);
-  assert.ok(profile.orbitRange < profile.weaponRange);
+  // Orbit at the turret optimal (3 km), not the missiles' 36 km.
+  assert.equal(profile.orbitRange, 2_850);
 });
 
 test("a kiting bot swaps to long-range charges, and only for a real gain", () => {

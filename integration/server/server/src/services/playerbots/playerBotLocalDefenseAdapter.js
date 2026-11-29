@@ -747,6 +747,7 @@ async function advance(characterID, options = {}) {
       space().approach(bot, target.itemID, Math.max(1000, range * 0.6));
       return { delayMs: 1000 };
     }
+    try { require("./playerBotFightBackRuntime").gunSupport(bot, event.attackerID); } catch (_) { /* drones still fight */ }
     if (!active.some((d) => Number(d.targetID) === event.attackerID))
       drones().commandEngage(
         session,

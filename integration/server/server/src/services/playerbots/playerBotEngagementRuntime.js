@@ -48,7 +48,8 @@ function rangesFor(fit, entity, rangePolicy, lock) {
   // Guns and launchers must reach too (Dogma ranges with the loaded charges).
   if (Number(fit.weaponRange) > 0) {
     engageRange = Math.min(engageRange, Number(fit.weaponRange));
-    approachTo = Math.min(approachTo, engageRange * 0.8);
+    // Sit at the guns' optimal.
+    approachTo = Number(fit.orbitRange) > 0 ? Math.min(Number(fit.orbitRange), engageRange * 0.95) : Math.min(approachTo, engageRange * 0.8);
   }
   let lockCap = Infinity;
   if (lock) {
@@ -206,6 +207,7 @@ function engageWithDrones(input, deps, step) {
     catch (error) { step.noteHook(error); }
   }
   step.command = "engage";
+  try { require("./playerBotFightBackRuntime").gunSupport(bot, targetID); } catch (_) { /* drones still fight */ }
   const response = (input.drone || deps.drone).commandEngage(session, droneIDs, targetID);
   const confirmed = confirmedEngagement(input, readDrones(input, deps));
   if (confirmed) return confirmed;

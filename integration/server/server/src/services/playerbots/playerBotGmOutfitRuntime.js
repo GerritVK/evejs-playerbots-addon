@@ -37,6 +37,8 @@ const deps = {
   catalog: lazy("./playerBotFitCatalogRuntime"),
 };
 
+const CATALOG_CAPS = { security: 1_500_000_000, piracy: 600_000_000, mining: 600_000_000, "mining-command": 2_000_000_000, trade: 400_000_000 };
+
 function enabled() {
   return String(process.env.EVEJS_PLAYER_BOTS_GM_OUTFIT || "1").trim() !== "0";
 }
@@ -137,13 +139,18 @@ function plan(bot) {
   const role = roleFor(bot);
   // Fighters fly real fits from the community catalog (guns, missiles or
   // drones, with their charges); the ladder is the fallback.
-  if (role === "security" || role === "piracy") {
+  if (CATALOG_CAPS[role]) {
     let fit = null;
     try {
-      if (deps.catalog().ladderRungFor(bot, role, character.shipTypeID)) return null; // already in one
+      const current = deps.catalog().ladderRungFor(bot, role, character.shipTypeID);
+      if (current) {
+        // Already in one: restock what is missing straight into the hangar
+        // (faction and officer parts are often not on the market).
+        if (deps.operations().hasRoleShipFit(bot, role, { allowPartialDrones: true })) return null;
+        return { role, rung: current, stationID, catalog: true, restock: true };
+      }
       // Killmail fits can carry faction and officer modules: keep the bill sane.
-      const cap = role === "security" ? 1_500_000_000 : 600_000_000;
-      fit = deps.catalog().pick(bot, role, { accept: (rung) => costOf(rung) <= cap });
+      fit = deps.catalog().pick(bot, role, { accept: (rung) => costOf(rung) <= CATALOG_CAPS[role] });
     } catch (_) { fit = null; }
     if (fit && positive(character.shipTypeID) !== positive(fit.hullTypeID)) return { role, rung: fit, stationID, catalog: true };
   }
@@ -183,6 +190,27 @@ async function charge(bot, amount, reason) {
   return Math.round(paid * 100) / 100;
 }
 
+// What a catalog fit lacks across the ship, its bays, cargo and the hangar.
+function missingParts(bot, rung, stationID) {
+  const store = deps.itemStore();
+  const character = deps.characters().getCharacterRecord(positive(bot.characterID)) || {};
+  const have = new Map();
+  const count = (items) => {
+    for (const item of items || []) {
+      const units = Math.max(1, Number(item.stacksize ?? item.quantity) || 1);
+      have.set(Number(item.typeID), (have.get(Number(item.typeID)) || 0) + units);
+    }
+  };
+  try { count(store.listCharacterItems(positive(bot.characterID), { locationID: positive(character.shipID) })); } catch (_) { /* none */ }
+  try { count(store.listCharacterItems(positive(bot.characterID), { locationID: positive(stationID), flagID: store.ITEM_FLAGS.HANGAR })); } catch (_) { /* none */ }
+  const missing = new Map();
+  for (const [typeID, needed] of partCounts(rung)) {
+    const short = needed - (have.get(typeID) || 0);
+    if (short > 0) missing.set(typeID, short);
+  }
+  return missing;
+}
+
 // Grant skills and the fitted kit, charge for it and start the boarding.
 async function outfit(bot, planned) {
   const { role, rung, stationID } = planned;
@@ -191,15 +219,18 @@ async function outfit(bot, planned) {
   const skills = skillsFor(rung);
   if (skills.length) deps.skills().grantCharacterSkillLevels(id, skills);
   const itemStore = deps.itemStore();
-  const grants = [{ itemType: Number(rung.hullTypeID), quantity: 1, options: { singleton: 1 } },
-    ...[...partCounts(rung)].map(([typeID, quantity]) => ({ itemType: typeID, quantity }))];
+  const parts = planned.restock ? missingParts(bot, rung, stationID) : partCounts(rung);
+  const grants = [...(planned.restock ? [] : [{ itemType: Number(rung.hullTypeID), quantity: 1, options: { singleton: 1 } }]),
+    ...[...parts].map(([typeID, quantity]) => ({ itemType: typeID, quantity }))];
+  if (!grants.length) return { success: false, message: "Nothing to restock." };
   const result = itemStore.grantItemsToCharacterLocation(id, stationID, itemStore.ITEM_FLAGS.HANGAR, grants);
   if (!result || result.success === false) {
     return { success: false, message: `GM outfitting could not place a ${rung.name} (${result && result.errorMsg || "grant refused"}).` };
   }
-  const cost = costOf(rung);
+  const cost = planned.restock ? [...parts].reduce((total, [typeID, quantity]) => total + priceOf(typeID) * quantity, 0) : costOf(rung);
   const paid = await charge(bot, cost, `GM outfitting: ${rung.name}`);
-  const started = deps.operations().startSeededShipUpgrade(bot.characterName, role === "mining-command" ? "mining-command" : role, rung, stationID);
+  const started = deps.operations().startSeededShipUpgrade(bot.characterName, role === "mining-command" ? "mining-command" : role, rung, stationID,
+    { replenishOnly: planned.restock === true });
   if (!started || !started.success) return started || { success: false, message: "The upgrade could not start." };
   if (planned.catalog) {
     try { deps.catalog().remember(bot, role, rung); } catch (_) { /* next plan retries */ }

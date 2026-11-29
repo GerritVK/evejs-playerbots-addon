@@ -2159,7 +2159,9 @@ async function advanceCombat(operation, bot, kit) {
       Number(fit.lockRange) > 0 ? Number(fit.lockRange) * 0.9 : Infinity,
     ));
     if (targetDistance > effectiveDroneRange * 0.8) {
-      const moved = space.approach(bot, activeTarget.itemID, Math.min(APPROACH_RANGE_METERS, effectiveDroneRange * 0.7));
+      const moved = space.approach(bot, activeTarget.itemID, Number(fit.weaponRange) > 0 && Number(fit.orbitRange) > 0
+        ? Math.min(Number(fit.orbitRange), effectiveDroneRange * 0.95)
+        : Math.min(APPROACH_RANGE_METERS, effectiveDroneRange * 0.7));
       if (!moved.success) return kit.block(operation, "holding", moved.message);
       return { delayMs: 15_000 };
     }
@@ -2168,6 +2170,7 @@ async function advanceCombat(operation, bot, kit) {
     if (operation.mode === "piracy" && require("./playerBotWildfireRuntime").isRevengePilot(bot)) {
       require("./playerBotWildfireRuntime").sayBurn(session, bot.characterID);
     }
+    try { require("./playerBotFightBackRuntime").gunSupport(bot, activeTarget.itemID); } catch (_) { /* drones still fight */ }
     operation.pendingCombatAction = { kind: "engage", targetID: Number(activeTarget.itemID), startedAt: new Date().toISOString() };
     kit.save(operation);
     const response = require("../drone/droneRuntime").commandEngage(

@@ -1969,6 +1969,8 @@ function selectBootstrapRung(role, currentIndex, balance, ladder = SHIP_LADDER[r
   return { ...starter, minEarnedProfit: 0 };
 }
 
+const catalogRestocks = new Map(); // characterID -> [ms]
+
 function nextShipUpgrade(bot, role = "mining", options = {}) {
   const character = getCharacterRecord(bot.characterID) || {};
   const currentHull = Number(character.shipTypeID) || 0;
@@ -1977,7 +1979,15 @@ function nextShipUpgrade(bot, role = "mining", options = {}) {
   let catalogRung = null;
   try { catalogRung = require("./playerBotFitCatalogRuntime").ladderRungFor(bot, role, currentHull); } catch (_) { catalogRung = null; }
   if (catalogRung) {
-    if (hasRoleShipFit(bot, role, { allowPartialDrones: true })) return null;
+    if (hasRoleShipFit(bot, role, { allowPartialDrones: true })) { catalogRestocks.delete(Number(bot.characterID)); return null; }
+    // Market restocks that keep failing (a faction part nobody sells) drop
+    // the fit; GM outfitting gives the pilot a fresh one out of sight.
+    const tries = (catalogRestocks.get(Number(bot.characterID)) || []).filter((at) => Date.now() - at < 6 * 3_600_000);
+    if (tries.length >= 3) {
+      try { require("./playerBotFitCatalogRuntime").forget(bot); } catch (_) { /* retried */ }
+      catalogRestocks.delete(Number(bot.characterID));
+      return null;
+    }
     return canUseRung(bot, catalogRung) ? { ...catalogRung, replenishOnly: true } : null;
   }
   const ladder = roleLadder(role, bot);
@@ -3150,7 +3160,7 @@ function planSeededShipUpgrade(botQuery, role) {
 }
 
 // Starts that upgrade at the boarding step: board the hull, fit the modules.
-function startSeededShipUpgrade(botQuery, role, rung, stationID) {
+function startSeededShipUpgrade(botQuery, role, rung, stationID, options = {}) {
   const bot = getPlayerBots().resolveBot(botQuery);
   const refusal = assertCanStart(bot);
   if (refusal) return { success: false, message: refusal };
@@ -3165,7 +3175,7 @@ function startSeededShipUpgrade(botQuery, role, rung, stationID) {
     ...(Array.isArray(rung.fitSlotPlan) ? { fitSlotPlan: rung.fitSlotPlan.map((entry) => ({ ...entry })) } : {}),
     ...(Array.isArray(rung.fitCargoPlan) ? { fitCargoPlan: rung.fitCargoPlan.map((entry) => ({ ...entry })) } : {}),
     ...(Array.isArray(rung.fighterTypeIDs) && rung.fighterTypeIDs.length ? { fighterTypeIDs: [...rung.fighterTypeIDs] } : {}),
-    replenishOnly: false,
+    replenishOnly: options.replenishOnly === true,
     marketStationID: normalizePositiveInteger(stationID),
     maxSpend: 0,
     spent: 0,
@@ -3187,6 +3197,10 @@ function startShipUpgrade(botQuery, role = "mining", options = {}) {
   if (refusal) return { success: false, message: refusal };
   const rung = nextShipUpgrade(bot, role);
   if (!rung) return { success: false, message: `${bot.characterName} already flies the best ship on the ${role} upgrade ladder.` };
+  if (rung.catalogIndex !== undefined) {
+    const id = Number(bot.characterID);
+    catalogRestocks.set(id, [...(catalogRestocks.get(id) || []).filter((at) => Date.now() - at < 6 * 3_600_000), Date.now()]);
+  }
   const balance = Number(require("../account/walletState").getCharacterWallet(bot.characterID)?.balance) || 0;
   const maxSpend = Math.min(balance, Number(options.maxSpend) || rung.minBalance);
   if (balance < rung.minBalance && !options.force) {

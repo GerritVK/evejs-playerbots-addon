@@ -1738,7 +1738,7 @@ function workCombat(context, escort) {
   if (escort) {
     keepNear(bot, attached, commander.shipID, FOLLOW_RANGE.escort);
   } else if (targetDistance > reach) {
-    keepNear(bot, attached, targetID, Math.max(1_000, Math.round(reach * (gunRange ? 0.8 : 0.6))));
+    keepNear(bot, attached, targetID, Math.max(1_000, Math.round(gunRange && ranges && ranges.orbitRange ? ranges.orbitRange : reach * (gunRange ? 0.8 : 0.6))));
   }
   if (targetDistance > lockRange) {
     setStage(operation, "engaging", `Closing on rat ${targetID} (${Math.round(targetDistance / 1000)} km).`, kit);

@@ -76,10 +76,13 @@ function weaponStats(bot, ship, moduleItem, chargeItem) {
     : Math.max(0, Number(stats.optimalRange) || 0) + Math.max(0, Number(stats.falloff) || 0) / 2;
   const raw = stats.rawShotDamage || {};
   const shot = (Number(raw.em) || 0) + (Number(raw.thermal) || 0) + (Number(raw.kinetic) || 0) + (Number(raw.explosive) || 0);
+  const optimal = Number(stats.optimalRange) || 0;
   return {
     family: stats.family,
     missile,
     range,
+    // Where to sit: a turret's optimal, or most of a missile's flight.
+    reach: missile ? range : optimal > 0 ? optimal : range,
     optimal: Number(stats.optimalRange) || 0,
     falloff: Number(stats.falloff) || 0,
     dps: shot > 0 ? shot / (Math.max(1, Number(stats.durationMs) || 1000) / 1000) : 0,
@@ -119,6 +122,7 @@ function profile(bot, shipID, entity = null) {
     }
   }
   const weaponRange = stats.length ? Math.min(...stats.map((entry) => entry.range)) : 0;
+  const weaponOptimal = stats.length ? Math.min(...stats.map((entry) => entry.reach)) : 0;
   const reach = weaponRange || droneControlRange * 0.85;
   const engageRange = Math.max(1_000, lockRange ? Math.min(lockRange * 0.9, reach) : reach);
   const result = Object.freeze({
@@ -127,8 +131,12 @@ function profile(bot, shipID, entity = null) {
     droneControlRange,
     weaponRange,
     engageRange,
-    // Orbit inside the guns' reach; drone boats sit back at half control range.
-    orbitRange: Math.round(weaponRange ? Math.max(1_000, engageRange * 0.75) : Math.min(engageRange * 0.6, 20_000)),
+    weaponOptimal,
+    // Orbit at the guns' optimal (inside lock range); drone boats sit back
+    // at about half their control range.
+    orbitRange: Math.round(weaponOptimal
+      ? Math.max(1_000, Math.min(weaponOptimal * 0.95, lockRange ? lockRange * 0.9 : Infinity))
+      : Math.min(engageRange * 0.6, 20_000)),
     weapons: Object.freeze(stats),
     hasTurrets: stats.some((entry) => !entry.missile),
     hasMissiles: stats.some((entry) => entry.missile),
@@ -158,7 +166,7 @@ function ammoOptions(bot, shipID, module, ship = null) {
     if (!compatible) continue;
     seen.add(typeID);
     const stats = weaponStats(bot, snapshot, module, charge);
-    if (stats && stats.range > 0) options.push({ chargeItemID: positive(charge.itemID), chargeTypeID: typeID, range: stats.range, dps: stats.dps });
+    if (stats && stats.reach > 0) options.push({ chargeItemID: positive(charge.itemID), chargeTypeID: typeID, range: stats.reach, dps: stats.dps });
   }
   return options;
 }
@@ -198,9 +206,9 @@ function pickAmmo(bot, attached, distance) {
     if (!best || best.chargeTypeID === weapon.chargeTypeID) continue;
     // Swap only for a real gain: it reaches when the loaded one does not,
     // or it hits clearly harder at this range.
-    const loadedReaches = weapon.range >= want;
+    const loadedReaches = weapon.reach >= want;
     if (loadedReaches && best.dps < weapon.dps * 1.15) continue;
-    if (!loadedReaches && best.range <= weapon.range) continue;
+    if (!loadedReaches && best.range <= weapon.reach) continue;
     try {
       if (!dogma) dogma = new (require("../dogma/dogmaService"))();
       dogma.Handle_LoadAmmo([shipID, [weapon.moduleID], [best.chargeItemID], shipID], attached.session);

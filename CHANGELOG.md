@@ -24,6 +24,15 @@ the Windows launcher package adds a fourth number for its own releases.
   anomalies: gun and missile ships no longer need the "right" drones, armor
   tanks are judged by their armor, and a weapon needs a full load (or 100
   charges), not 100 charges a heavy launcher cannot hold.
+- **Orbit at optimal; guns on every fight path.** Ships with guns orbit the
+  target at their weapons' optimal (missiles: 90% of flight range), and load
+  the charge that reaches the target first. Anomalies, patrols, local defense
+  and fleet attacks now fire guns and launchers too, not only drones.
+- **Community fits for every job.** Miners get Exhumer and barge fits,
+  fleet boosters Orca/Porpoise/Rorqual fits, traders Deep Space Transports,
+  Blockade Runners and haulers. Out of sight, missing parts of a community fit
+  are restocked straight into the hangar; near players a market restock that
+  fails three times in six hours drops the fit for a fresh one.
 - **Grudges and hunts.** A pilot who destroys a bot's ship is hunted by that
   corporation's security and piracy pilots for 3 days while within 5 jumps of
   its home, in low and null security only (a hunt is called off in highsec).

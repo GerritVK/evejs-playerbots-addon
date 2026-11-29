@@ -161,6 +161,7 @@ function buildCombatFitSnapshot(bot, entity, state = {}) {
     lockRange: 0,
     weaponRange: 0,
     engageRange: 0,
+    orbitRange: 0,
     shieldCapacity,
     shieldPeakRecharge,
     armorHP: attributeValue(attributes, "armorHP", 0),
@@ -188,6 +189,7 @@ function buildCombatFitSnapshot(bot, entity, state = {}) {
       fit.lockRange = ranges.lockRange;
       fit.weaponRange = ranges.weaponRange;
       fit.engageRange = ranges.engageRange;
+      fit.orbitRange = ranges.orbitRange;
     }
   } catch (_) { /* ranges fall back to drone control */ }
   const availableBandwidth = attributeValue(attributes, "droneBandwidth", 0);
