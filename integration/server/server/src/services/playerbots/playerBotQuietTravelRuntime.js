@@ -19,7 +19,7 @@
 
 const worldData = require("../../space/worldData");
 
-const DEFAULTS = Object.freeze({ secondsPerJump: 45, bufferJumps: 1, recheckMs: 30_000 });
+const DEFAULTS = Object.freeze({ secondsPerJump: 45, bufferJumps: 3, recheckMs: 30_000 });
 
 function enabled() {
   return String(process.env.EVEJS_PLAYER_BOTS_QUIET_TRAVEL || "1").trim() !== "0";

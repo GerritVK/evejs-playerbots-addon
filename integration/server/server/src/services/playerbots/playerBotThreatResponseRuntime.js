@@ -82,7 +82,7 @@ async function handleIncomingThreat(payload, dependencies = {}) {
   }
   const pirateNPC = require("./playerBotCombatPolicy").isPirateNpc(attacker);
   const localSettings = require("./playerBotLocalDefenseConfig").get();
-  if (localSettings.enabled && localSettings.systemIDs.includes(Number(payload.scene?.systemID))) {
+  if (localSettings.enabled && localDefenseCovers(localSettings, Number(payload.scene?.systemID))) {
     if (require("./playerBotLocalDefenseAdapter").hasLease(bot.characterID)) {
       wake(bot.characterID);
       return {handled:true,action:"rescue-owner-reassess",attackerEntityID};
@@ -116,7 +116,7 @@ async function handleIncomingThreat(payload, dependencies = {}) {
     // live damage. Reusing an earlier decision would suppress that update.
     // Preserve upstream duplicate reuse outside the configured local policy.
     const adaptiveDefense = localSettings.enabled && localSettings.aggressive === true &&
-      localSettings.systemIDs.includes(Number(payload.scene?.systemID));
+      localDefenseCovers(localSettings, Number(payload.scene?.systemID));
     if (!adaptiveDefense && previous && previous.attackerEntityID === attackerEntityID &&
         assessedAtMs - previous.atMs < NPC_ASSESSMENT_REUSE_MS && assessedAtMs >= previous.atMs) {
       return { handled: true, action: "wake-pve-response", attackerEntityID, reused: true };
@@ -290,7 +290,7 @@ function noteIncomingDamage(scene, attackerEntity, targetEntity, targetSession, 
 module.exports = {
   noteIncomingEwar(scene, attackerEntity, targetEntity, kind) {
     const localSettings = require("./playerBotLocalDefenseConfig").get();
-    if (!localSettings.enabled || !localSettings.systemIDs.includes(Number(scene?.systemID))) return false;
+    if (!localSettings.enabled || !localDefenseCovers(localSettings, Number(scene?.systemID))) return false;
     if (!["scram", "web", "neut"].includes(kind) || targetEntity?.session?._playerBotActor !== true) return false;
     const attacker = resolveAttacker(scene, attackerEntity);
     const characterID = characterIDForEntity(targetEntity), attackerID = positiveID(attacker?.itemID);
@@ -306,3 +306,9 @@ module.exports = {
   noteIncomingDamage,
   _testing: { resolveAttacker, characterIDForEntity },
 };
+
+// Local defense applies in every system unless a list of systems is set.
+function localDefenseCovers(settings, systemID) {
+  const list = (settings && settings.systemIDs) || [];
+  return list.length === 0 || list.includes(Number(systemID));
+}

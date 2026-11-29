@@ -622,8 +622,8 @@
     },
     "server/src/services/playerbots/playerBotDefenseAssessment.js": {
       "baseSha256": null,
-      "sourceSha256": "252a67f02fa36fc654b6f912c20adfe82e8513b37944d47c98808580fd5de630",
-      "overlaySha256": "252a67f02fa36fc654b6f912c20adfe82e8513b37944d47c98808580fd5de630",
+      "sourceSha256": "78549170caff17b0757dcfebe2c1ca3a7a215d6690ded4a5df0735e7d95d3d79",
+      "overlaySha256": "78549170caff17b0757dcfebe2c1ca3a7a215d6690ded4a5df0735e7d95d3d79",
       "subsystem": "playerbots-core"
     },
     "server/src/services/playerbots/playerBotDefensePolicy.js": {
@@ -754,8 +754,8 @@
     },
     "server/src/services/playerbots/playerBotLocalDefenseAdapter.js": {
       "baseSha256": null,
-      "sourceSha256": "45c9926b19b521820e39158cb8e0dcd95945f87b8f3d3fde98fb7761cfb4f049",
-      "overlaySha256": "45c9926b19b521820e39158cb8e0dcd95945f87b8f3d3fde98fb7761cfb4f049",
+      "sourceSha256": "be41fde793baba7965a79ab79d7eedd6903807849662bd250c0b645037ecb4d2",
+      "overlaySha256": "be41fde793baba7965a79ab79d7eedd6903807849662bd250c0b645037ecb4d2",
       "subsystem": "playerbots-core"
     },
     "server/src/services/playerbots/playerBotLocalDefenseCommands.js": {
@@ -766,14 +766,14 @@
     },
     "server/src/services/playerbots/playerBotLocalDefenseConfig.js": {
       "baseSha256": null,
-      "sourceSha256": "9145d735ee2d2f01f21a02bf24ac7c883b80f47c088f7abc7dc1c943137baa5d",
-      "overlaySha256": "9145d735ee2d2f01f21a02bf24ac7c883b80f47c088f7abc7dc1c943137baa5d",
+      "sourceSha256": "17c6c987bf59ff7e3e5488a9eb70039d982871e791fbc2295c3414ad976f543e",
+      "overlaySha256": "17c6c987bf59ff7e3e5488a9eb70039d982871e791fbc2295c3414ad976f543e",
       "subsystem": "playerbots-core"
     },
     "server/src/services/playerbots/playerBotLocalDefenseRuntime.js": {
       "baseSha256": null,
-      "sourceSha256": "0c149a9f7d2d8bfa59c0d052db1b64591d1314d801a80630451160e45050616c",
-      "overlaySha256": "0c149a9f7d2d8bfa59c0d052db1b64591d1314d801a80630451160e45050616c",
+      "sourceSha256": "588c9cd3148f7e18212e15557282d9e4976a2e75f59ee755dcefeafde2b68265",
+      "overlaySha256": "588c9cd3148f7e18212e15557282d9e4976a2e75f59ee755dcefeafde2b68265",
       "subsystem": "playerbots-core"
     },
     "server/src/services/playerbots/playerBotMapApiRuntime.js": {
@@ -802,8 +802,8 @@
     },
     "server/src/services/playerbots/playerBotMiningEscortRuntime.js": {
       "baseSha256": null,
-      "sourceSha256": "0656071829b558517702a9abcf34d11bbb2733f2d91a4bbe49c13d16a2e0886c",
-      "overlaySha256": "0656071829b558517702a9abcf34d11bbb2733f2d91a4bbe49c13d16a2e0886c",
+      "sourceSha256": "ecc0ed6afe34f3e2a28384b540bacc60caec0564d199f4ee3dffe89391d7c1a7",
+      "overlaySha256": "ecc0ed6afe34f3e2a28384b540bacc60caec0564d199f4ee3dffe89391d7c1a7",
       "subsystem": "playerbots-core"
     },
     "server/src/services/playerbots/playerBotNameLibraryRuntime.js": {
@@ -893,8 +893,8 @@
     "server/src/services/playerbots/playerBotQuietTravelRuntime.js": {
       "baseSha256": null,
       "subsystem": "playerbots-core",
-      "sourceSha256": "58620ed97e0a07d4778f9d531b58995bba432c593d5dfd888b94e5b5173eed80",
-      "overlaySha256": "58620ed97e0a07d4778f9d531b58995bba432c593d5dfd888b94e5b5173eed80"
+      "sourceSha256": "866663f3d102fb7c1aa12ff0ff8c4bbc2d91467da510c4bda94752b8c4dc0fbc",
+      "overlaySha256": "866663f3d102fb7c1aa12ff0ff8c4bbc2d91467da510c4bda94752b8c4dc0fbc"
     },
     "server/src/services/playerbots/playerBotRecruitmentRuntime.js": {
       "baseSha256": null,
@@ -1006,8 +1006,8 @@
     },
     "server/src/services/playerbots/playerBotThreatResponseRuntime.js": {
       "baseSha256": null,
-      "sourceSha256": "b1199fbfe196753535960b43f13a1f2d75e89c47a7acc2ef1e057b0891597c7a",
-      "overlaySha256": "b1199fbfe196753535960b43f13a1f2d75e89c47a7acc2ef1e057b0891597c7a",
+      "sourceSha256": "9ff0b3c9652a6145522bcd0f1d0f4536a6a85175a1753152c6d2f1c3f72fcf64",
+      "overlaySha256": "9ff0b3c9652a6145522bcd0f1d0f4536a6a85175a1753152c6d2f1c3f72fcf64",
       "subsystem": "playerbots-core"
     },
     "server/src/services/playerbots/playerBotTickStallWatch.js": {
