@@ -11,9 +11,14 @@ the Windows launcher package adds a fourth number for its own releases.
   Power Grid Management EG-605 and Energy Grid Upgrades EU-705) plugged in and
   the module is tried again. Occupied implant slots are left alone.
 
-- **Every bot knows every skill at V** (skill profile 20). Fits no longer
-  stall on "Could not online required module ...: NotEnoughCpu" or a missing
-  prerequisite. Applied to existing bots on the next provisioning pass.
+- **Skills stay need-based** (skill profile 21). A short-lived profile 20
+  granted every skill at V to the whole roster in one pass (2.5 million
+  grants), stalled the server long enough to lose its save lease and crash.
+  Bots again get what their ships and jobs need. A fit whose modules still
+  will not go online for lack of CPU or powergrid (after the fitting implants
+  when GM assistance is on) is retired for good and the pilot picks another.
+- **Director batches shrink on a busy server**: at most 30 bots a tick, halved
+  when the last batch took over 3 s, 2 when it took over 8 s.
 
 - **Crowded-system deadlock fixed.** A system with more resident bots than
   the per-system limit sent its idle pilots to relocate, but relocation was

@@ -3265,6 +3265,17 @@ async function advanceUpgrade(operation, bot) {
               record(operation, `GM assistance plugged in ${shortage === "cpu" ? "CPU" : "powergrid"} implants; module ${typeID} is online.`);
             } catch (_) { retried = false; }
           }
+          if (!retried && shortage) {
+            // Too much for the hull even with every skill (and implants with
+            // GM assistance): this fit is never used again, and the pilot
+            // picks another.
+            try {
+              const catalog = require("./playerBotFitCatalogRuntime");
+              catalog.rejectFit(operation.hullTypeID, operation.moduleTypeIDs, `${shortage} short on module ${typeID}`);
+              catalog.forget(bot);
+            } catch (_) { /* not a catalog fit */ }
+            return failFit("blocked", `Could not online required module ${typeID} (${shortage} short); this fit is retired and the pilot will pick another.`);
+          }
           if (!retried) return failFit("holding", `Could not online required module ${typeID}: ${getSpace().describeError(error)}.`);
         }
       }

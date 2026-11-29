@@ -15,7 +15,7 @@
 
 const FILL_SECONDS = 15 * 60;
 const MIN_PER_TICK = 5;
-const MAX_PER_TICK = 100;
+const MAX_PER_TICK = 30;
 const BASE_RETRY_MS = 90_000;
 const MAX_RETRY_MS = 30 * 60_000;
 const SKIP_RETRY_MS = 30_000;
@@ -94,7 +94,11 @@ function createPlanner(options = {}) {
     });
     const headroom = Math.max(0, limit - positive(snapshot.working));
     const pace = Math.ceil(ready.length / (FILL_SECONDS / tickSeconds));
-    const perTick = Math.min(headroom, ready.length, MAX_PER_TICK, Math.max(MIN_PER_TICK, pace));
+    let perTick = Math.min(headroom, ready.length, MAX_PER_TICK, Math.max(MIN_PER_TICK, pace));
+    // A slow last batch (busy server) halves the next one, down to 2.
+    const lastMs = Number(snapshot.lastBatchMs) || 0;
+    if (lastMs > 3_000) perTick = Math.min(perTick, Math.max(2, Math.floor(perTick / 2)));
+    if (lastMs > 8_000) perTick = Math.min(perTick, 2);
     lastPlan = { at: now, size: 0, perTick, headroom, ready: ready.length };
     if (perTick <= 0) return [];
 

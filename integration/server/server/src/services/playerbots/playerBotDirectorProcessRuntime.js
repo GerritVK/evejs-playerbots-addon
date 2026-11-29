@@ -132,6 +132,7 @@ function buildSnapshot(now = Date.now()) {
     maxOnline: positive(config.maxOnline) || 300,
     load: { eventLoopP95Ms: Number(load.eventLoopP95Ms) || 0, processCpuPercent: Number(load.processCpuPercent) || 0, pauseLowPriorityWork: load.pauseLowPriorityWork === true },
     working: working.size,
+    lastBatchMs: state.lastBatch ? Number(state.lastBatch.ms) || 0 : 0,
     idle: autowork ? idle : [],
     rosterBySpecialty,
     workingBySpecialty,

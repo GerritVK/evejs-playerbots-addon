@@ -111,9 +111,37 @@ function isMiner(typeID) {
   return /Miner|Mining Laser|Ice Harvester|Gas Cloud/.test(String((deps.registry().resolveItemByTypeID(typeID) || {}).name || ""));
 }
 
+// Fits whose modules would not go online even with every skill and the
+// fitting implants (CPU or powergrid short). Kept, and never picked again.
+const REJECT_ROW = "_playerBotFitRejects";
+let rejects = null;
+function fitSignature(hullTypeID, moduleTypeIDs) {
+  return `${positive(hullTypeID)}:${[...(moduleTypeIDs || [])].map(positive).sort((a, b) => a - b).join(",")}`;
+}
+function loadRejects() {
+  if (rejects) return rejects;
+  rejects = {};
+  try {
+    const repo = deps.repo();
+    repo.ensureTable("playerBots");
+    const result = repo.read("playerBots", REJECT_ROW);
+    if (result.success && result.data && typeof result.data === "object") rejects = result.data;
+  } catch (_) { rejects = {}; }
+  return rejects;
+}
+function isRejected(rung) {
+  return Boolean(rung && loadRejects()[fitSignature(rung.hullTypeID, rung.moduleTypeIDs)]);
+}
+function rejectFit(hullTypeID, moduleTypeIDs, reason = "") {
+  const all = loadRejects();
+  all[fitSignature(hullTypeID, moduleTypeIDs)] = { at: new Date().toISOString(), reason: String(reason).slice(0, 160) };
+  try { deps.repo().write("playerBots", REJECT_ROW, all); } catch (_) { /* in memory */ }
+  doctrineCache.clear();
+}
+
 function rungFor(position, tier, role = "security") {
   const cacheKey = `${position}:${role}`;
-  if (planCache.has(cacheKey)) return planCache.get(cacheKey);
+  if (planCache.has(cacheKey)) { const cached = planCache.get(cacheKey); return isRejected(cached) ? null : cached; }
   let rung = null;
   try {
     const record = deps.fitall()[position];
@@ -151,7 +179,7 @@ function rungFor(position, tier, role = "security") {
   } catch (_) { rung = null; }
   planCache.set(cacheKey, rung);
   if (planCache.size > 4_000) planCache.delete(planCache.keys().next().value);
-  return rung;
+  return isRejected(rung) ? null : rung;
 }
 
 // A fit for a bot's role: the class is drawn by the bot's ID (best classes
@@ -376,6 +404,8 @@ function doctrineRung(bot, role, tier) {
 }
 
 module.exports = {
+  rejectFit,
+  isRejected,
   CLASSES,
   DOCTRINE_TIERS,
   doctrine,
