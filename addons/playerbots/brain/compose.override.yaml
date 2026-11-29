@@ -1,0 +1,16 @@
+# Optional: run Ollama on this machine for the playerbots brain instead of on
+# another one. Add this file after addons/playerbots/compose.override.yaml and
+# set BRAIN_OLLAMA_URL=http://playerbots-ollama:11434 in .env.
+services:
+  playerbots-ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - playerbots-ollama:/root/.ollama
+    environment:
+      OLLAMA_KEEP_ALIVE: ${BRAIN_KEEP_ALIVE:-10m}
+      OLLAMA_NUM_PARALLEL: ${BRAIN_CONCURRENCY:-2}
+    restart: unless-stopped
+    mem_limit: ${BRAIN_OLLAMA_MEM_LIMIT:-12g}
+
+volumes:
+  playerbots-ollama:

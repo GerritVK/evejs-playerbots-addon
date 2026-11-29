@@ -69,6 +69,32 @@ services:
       EVEJS_PLAYER_BOTS_TELEMETRY_FILE: ${EVEJS_PLAYER_BOTS_TELEMETRY_FILE:-0}
       EVEJS_PLAYER_BOTS_TELEMETRY_QUEUE_SCAN: ${EVEJS_PLAYER_BOTS_TELEMETRY_QUEUE_SCAN:-0}
       EVEJS_SCHEDULER_MAX_CONCURRENT_DISPATCH: ${EVEJS_SCHEDULER_MAX_CONCURRENT_DISPATCH:-24}
+      # Playerbots brain (addons/playerbots/brain): empty URL turns it off.
+      EVEJS_PLAYER_BOTS_BRAIN_URL: ${EVEJS_PLAYER_BOTS_BRAIN_URL:-}
+      EVEJS_PLAYER_BOTS_BRAIN_CHAT_WAIT_MS: ${EVEJS_PLAYER_BOTS_BRAIN_CHAT_WAIT_MS:-3000}
+
+  # The bots' brain: talks to an Ollama model (local or on another machine,
+  # e.g. Open WebUI's /ollama proxy) so chat and decisions run off-server.
+  playerbots-brain:
+    image: evejs-local
+    pull_policy: never
+    entrypoint: ["node", "/app/addons/playerbots/brain/index.js"]
+    command: []
+    environment:
+      BRAIN_OLLAMA_URL: ${BRAIN_OLLAMA_URL:-}
+      BRAIN_OLLAMA_API_KEY: ${BRAIN_OLLAMA_API_KEY:-}
+      BRAIN_MODEL: ${BRAIN_MODEL:-qwen2.5:14b}
+      BRAIN_KEEP_ALIVE: ${BRAIN_KEEP_ALIVE:-10m}
+      BRAIN_PAUSE_WHEN_LOADED: ${BRAIN_PAUSE_WHEN_LOADED:-gemma4}
+      BRAIN_LINE_TIMEOUT_MS: ${BRAIN_LINE_TIMEOUT_MS:-2500}
+      BRAIN_CONCURRENCY: ${BRAIN_CONCURRENCY:-2}
+      BRAIN_PULL_MODEL: ${BRAIN_PULL_MODEL:-1}
+      NODE_OPTIONS: --max-old-space-size=128
+    networks:
+      - default
+    restart: "no"
+    stop_grace_period: 5s
+    mem_limit: 256m
 
   playerbots-addon:
     image: evejs-local

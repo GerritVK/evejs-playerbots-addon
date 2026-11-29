@@ -57,21 +57,33 @@ function primaryKind(bot) {
   return SPECIALTY_KIND[String(bot && bot.specialty || "").toLowerCase()] || "mining";
 }
 
-function corporationKinds(corporationID, readPriorities) {
+// Dashboard priorities win; without them, the brain's corp strategy.
+function corporationKinds(corporationID, readPriorities, brain) {
   try {
     const priorities = readPriorities(corporationID);
-    return (priorities && priorities.priorityIDs || []).flatMap((id) => PRIORITY_KINDS[id] || []);
+    let ids = (priorities && priorities.priorityIDs) || [];
+    if (!ids.length && brain) ids = brain.corporationPriorities(corporationID) || [];
+    return ids.flatMap((id) => PRIORITY_KINDS[id] || []);
   } catch (_) {
     return [];
   }
+}
+
+function brainBridge() {
+  try { return require("./playerBotBrainBridge"); } catch (_) { return null; }
 }
 
 // The ordered kinds of work for this pilot.
 function workOrder(bot, options = {}) {
   const readPriorities = options.readPriorities ||
     ((id) => require("./playerBotCorporationPriorities").getCorporationPriorities(id));
+  const brain = options.brain === undefined ? brainBridge() : options.brain;
   const primary = primaryKind(bot);
-  const ordered = [...new Set([primary, ...corporationKinds(bot && bot.corporationID, readPriorities), ...DEFAULT_ORDER])];
+  const ordered = [...new Set([primary, ...corporationKinds(bot && bot.corporationID, readPriorities, brain), ...DEFAULT_ORDER])];
+  // The brain's pick for a bot near players leads, then the usual order.
+  let suggested = null;
+  try { suggested = brain && brain.preferredWork(bot && bot.characterID); } catch (_) { suggested = null; }
+  if (suggested && ordered.includes(suggested)) return [suggested, ...ordered.filter((kind) => kind !== suggested)];
   const others = ordered.filter((kind) => kind !== primary);
   if (!others.length) return ordered;
   const roll = hash(`${bot && bot.characterID}:share`) % 1000;

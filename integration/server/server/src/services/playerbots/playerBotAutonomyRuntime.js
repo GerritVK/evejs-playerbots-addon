@@ -190,6 +190,11 @@ async function runIdleRosterDirectorBatch(roster, options = {}) {
   if (!connectedBots.length) return null;
 
   const director = options.director || require("./playerBotDirectorRuntime");
+  // Intruders and hostile pilots near armed bots (playerBotFightBackRuntime).
+  if (!options.director) {
+    try { require("./playerBotFightBackRuntime").scanIntruders(nowMs); } catch (_) { /* never blocks the director */ }
+    try { require("./playerBotBrainBridge").start(); } catch (_) { /* the brain is optional */ }
+  }
   directorAssignmentBatchStartedAtMs = nowMs;
   const batch = Promise.resolve().then(() => director.runDirector(connectedBots, {
     allBots: knownBots,

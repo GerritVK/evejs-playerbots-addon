@@ -1272,7 +1272,8 @@ async function finishSimulatedPatrol(operation, bot, kit) {
   }
   operation.kills = Number(operation.kills || 0) + kills;
   operation.simulatedTrip = true;
-  operation.stage = "return";
+  // Cut short by a player: carry on the patrol live from here.
+  operation.stage = promoted && now < Number(sim.endsAt) ? "undock" : "return";
   record(operation, kit, `Simulated patrol: ${kills} kill(s), ${isk.toLocaleString("en-US")} ISK bounty, loot ${JSON.stringify(loot)}${promoted ? " (cut short: a player came nearby)" : ""}.`);
   return { delayMs: 5_000 };
 }

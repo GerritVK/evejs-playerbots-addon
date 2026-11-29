@@ -13,7 +13,7 @@ const TABLE = "playerBots";
 const STORE_PATH = "/_grievances";
 const INCIDENT_GAP_MS = 2 * 60 * 1000; // one incident per attacker and victim every two minutes
 const WINDOW_MS = 24 * 60 * 60 * 1000;
-const HOSTILE_AFTER = 2; // incidents in a day that mark the aggressor hostile
+const HOSTILE_AFTER = 1; // one attack marks the aggressor hostile, as a player corp would
 const WAR_AFTER = 3; // incidents in a day that bring a war declaration
 const HOSTILE_FOR_MS = 7 * 24 * 60 * 60 * 1000;
 const WAR_ATTEMPT_MS = 30 * 60 * 1000;
@@ -265,6 +265,11 @@ function getOverview() {
       manual: record.manual || "",
       atWar: Boolean(war),
       warID: positive(war && war.warID) || positive(record.warID),
+      // Who declared on whom, so the page never leaves it ambiguous.
+      war: war ? {
+        declaredBy: { corporationID: positive(war.declaredByID), ...corporationName(positive(war.declaredByID)) },
+        against: { corporationID: positive(war.againstID), ...corporationName(positive(war.againstID)) },
+      } : null,
       lastAt: record.lastAtMs ? new Date(record.lastAtMs).toISOString() : "",
     };
   }).sort((left, right) => (Date.parse(right.lastAt) || 0) - (Date.parse(left.lastAt) || 0));
@@ -277,9 +282,36 @@ function getOverview() {
     }
   } catch { /* no roster yet */ }
   security.sort((left, right) => left.securityStatus - right.securityStatus);
+  // Every open war a bot corporation is part of, declarer first.
+  const botCorporations = new Map();
+  try {
+    for (const bot of deps.playerBots().listBots()) {
+      const id = positive((deps.characters().getCharacterRecord(positive(bot.characterID)) || {}).corporationID || bot.corporationID);
+      if (id && !botCorporations.has(id)) botCorporations.set(id, { corporationID: id, ...corporationName(id) });
+    }
+  } catch { /* no roster yet */ }
+  const wars = [];
+  try {
+    const nowFiletime = BigInt(now) * 10_000n + 116_444_736_000_000_000n;
+    for (const war of deps.wars().listAllWars()) {
+      let open = !war.timeFinished;
+      if (!open) { try { open = BigInt(String(war.timeFinished)) > nowFiletime; } catch { open = true; } }
+      const by = positive(war.declaredByID);
+      const against = positive(war.againstID);
+      if (!open || (!botCorporations.has(by) && !botCorporations.has(against))) continue;
+      wars.push({
+        warID: positive(war.warID),
+        declaredBy: { corporationID: by, ...corporationName(by), bot: botCorporations.has(by) },
+        against: { corporationID: against, ...corporationName(against), bot: botCorporations.has(against) },
+        mutual: war.mutual === true,
+      });
+    }
+  } catch { /* wars unavailable */ }
   return {
     rules: { hostileAfter: HOSTILE_AFTER, warAfter: WAR_AFTER, windowHours: WINDOW_MS / 3_600_000, hostileDays: HOSTILE_FOR_MS / 86_400_000 },
     grievances: rows,
+    wars,
+    botCorporations: [...botCorporations.values()].sort((left, right) => String(left.name).localeCompare(String(right.name))).slice(0, 500),
     outlaws: security.filter((entry) => entry.securityStatus < 0).slice(0, 50),
     paragons: security.filter((entry) => entry.securityStatus > 0).reverse().slice(0, 20),
   };

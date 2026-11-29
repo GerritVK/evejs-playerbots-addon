@@ -19,7 +19,8 @@ const INDUSTRY_MAX_RUNS = 5;
 // 0 lets the cycle's planner pick the most profitable product at the station.
 const AUTO_PRODUCT = 0;
 const MINING_TRIPS_PER_ASSIGNMENT = 2;
-const FAILURE_COOLDOWN_MS = 60 * 60 * 1000;
+// A failed start waits ten minutes (was an hour) before the pilot is tried again.
+const FAILURE_COOLDOWN_MS = 10 * 60 * 1000;
 const LOSS_COOLDOWN_MS = 2 * 60 * 60 * 1000;
 const NO_OPPORTUNITY_COOLDOWN_MS = 30 * 60 * 1000;
 const MARKET_ORDER_CAPACITY_RETRY_COOLDOWN_MS = 5 * 60 * 1000;
@@ -1519,6 +1520,10 @@ function chooseAssignment(bot, options = {}) {
   // Work priorities (playerBotWorkPriorityRuntime): the specialty is the first
   // priority, not the only one. Pilots in the secondary share lead with
   // another priority; everyone falls through the list when one has no work.
+  // Simulated pilots start in the ship their job needs (playerBotGmOutfitRuntime).
+  let gmPlan = null;
+  try { gmPlan = require("./playerBotGmOutfitRuntime").plan(bot); } catch (_) { gmPlan = null; }
+  if (gmPlan) return { kind: "gm-outfit", plan: gmPlan };
   const workPriority = require("./playerBotWorkPriorityRuntime");
   const workOrder = workPriority.workOrder(bot);
   const primaryKind = workPriority.primaryKind(bot);
@@ -1739,7 +1744,7 @@ async function runDirectorInternal(bots = [], options = {}) {
   const summary = { enabled: isEnabled(), active: 0, assigned: 0, mine: 0, industry: 0, upgrade: 0,
     sell: 0, "trade-run": 0, "order-courier": 0, "order-build": 0, "alliance-courier": 0, "structure-procurement": 0, "structure-deployment": 0, "structure-core-install": 0, "structure-service-provision": 0, colony: 0,
     "alliance-founding": 0, combat: 0, "agent-mission": 0, sovereignty: 0, relocate: 0, activeRelocations: 0,
-    "industry-chain": 0, gather: 0,
+    "industry-chain": 0, gather: 0, "gm-outfit": 0,
     recoveredColonyReviews: 0, recoveredLegacyPIExports: 0, capsuleRecoveries: 0, structureConflictWarsDeclared: 0,
     firstWarGrants: 0, warShipBudgetsFunded: 0, warPilotsRecruited: 0, failures: 0 };
   const skipGlobalMaintenance = options.skipGlobalMaintenance === true;
@@ -2038,6 +2043,34 @@ async function runDirectorInternal(bots = [], options = {}) {
     },
   });
   summary.capsuleRecoveryAttempts = capsuleRecoveryBatch.attempts;
+  // Stranded pilots: in space with no job (a failed start or a blocked job
+  // leaves the ship coasting on its undock heading). Dock them at the nearest
+  // station so they can take work again instead of drifting off for an hour.
+  summary.strandedDocked = 0;
+  for (const bot of bots) {
+    if (summary.strandedDocked >= MAX_CAPSULE_RECOVERIES_PER_PASS) break;
+    if (!bot || bot.status === "paused" || bot.autonomyPaused === true || isBusy(bot.characterID)) continue;
+    if (humanControlledBotIDs.has(Number(bot.characterID))) continue;
+    if (operationRuntime.hasActiveOperation(bot.characterID)) continue;
+    const character = readSharedCharacterRecord(bot.characterID) || {};
+    if (Number(character.stationID || character.structureID) > 0 || Number(character.shipTypeID) === 670) continue;
+    const systemID = Number(character.solarSystemID) || 0;
+    if (!systemID) continue;
+    const local = (require("../../space/worldData").getStationsForSystem(systemID) || [])[0];
+    const stationID = Number(local && (local.stationID || local.itemID)) || hubStationFor(bot);
+    if (!stationID) continue;
+    try {
+      const result = operationRuntime.startRelocation(bot.characterName, stationID);
+      if (result && result.success) {
+        summary.strandedDocked += 1;
+        const entry = { ...getBotDirectorAssignment(bot.characterID) };
+        entry.cooldownUntil = 0;
+        entry.lastAssignment = "relocate";
+        entry.lastMessage = `Was idle in space; docking at ${stationID} to take new work.`;
+        saveBotDirectorAssignment(bot.characterID, entry);
+      }
+    } catch (_) { /* next pass */ }
+  }
   budget.switchStage("roster-recovery");
   for (const bot of bots) {
     await budget.checkpoint();
@@ -2533,6 +2566,8 @@ async function runDirectorInternal(bots = [], options = {}) {
       ? operationRuntime.startTradeRun(bot.characterName, assignment.plan)
       : assignment.kind === "industry-chain"
       ? operationRuntime.startIndustryChain(bot.characterName)
+      : assignment.kind === "gm-outfit"
+      ? null
       : assignment.kind === "gather"
       ? operationRuntime.startGathering(bot.characterName, assignment.plan)
       : assignment.kind === "combat"
@@ -2567,6 +2602,12 @@ async function runDirectorInternal(bots = [], options = {}) {
         autonomous: true,
         ...(industryReviewFallback ? { industryReviewFallback: true } : {}),
       });
+    // GM outfitting is asynchronous (it charges the wallet).
+    if (assignment.kind === "gm-outfit") {
+      try { result = await require("./playerBotGmOutfitRuntime").outfit(bot, assignment.plan); } catch (error) {
+        result = { success: false, message: `GM outfitting failed: ${String(error && error.message || error).slice(0, 160)}` };
+      }
+    }
     let combatFallbackFailed = false;
     if (assignment.kind === "combat" && isCombatOpportunityUnavailable(result)) {
       const combatUnavailableMessage = String(result.message || "no patrol site was available");

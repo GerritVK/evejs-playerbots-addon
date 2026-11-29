@@ -73,6 +73,19 @@ async function handleIncomingThreat(payload, dependencies = {}) {
   const attackerEntityID = positiveID(attacker && attacker.itemID);
   if (!attackerEntityID) return { handled: false, reason: "attacker-entity-unavailable" };
   let operation = operationRuntime.getOperation(bot.characterID);
+  // A pilot (not an NPC) shooting a bot: it calls for help, talks back and,
+  // when its ship can, fights with everything it has instead of running
+  // (playerBotFightBackRuntime). Corp security answers through local defense.
+  if (attacker.session && String(attacker.kind || "").toLowerCase() === "ship" &&
+      !(operation && operation.kind === "fleet-duty")) {
+    let fought = false;
+    try { fought = (dependencies.fightBack || require("./playerBotFightBackRuntime")).respond(bot, attacker, payload.scene, operation); } catch (_) { fought = false; }
+    if (fought) {
+      if (operation && operation.kind === "combat") operationRuntime.setDefensiveCombatTarget(bot.characterID, attackerEntityID, "fighting back");
+      wake(bot.characterID);
+      return { handled: true, action: "fight-back", attackerEntityID };
+    }
+  }
   // Fleet duty answers its own attackers: combat and escort pilots shoot back,
   // and every pilot stays with its fleet commander instead of running home.
   if (operation && operation.kind === "fleet-duty" && ["active", "holding"].includes(operation.status)) {

@@ -44,6 +44,7 @@ export const PAGE_TOPICS = {
   reputation: "reputation",
   history: "history",
   world: "world",
+  killmails: "world",
   performance: "performance",
   settings: "settings",
 };
@@ -250,7 +251,7 @@ export const TOPICS = [
         ["Territory", "Fleets, wars, structures and sovereignty involving bots."],
         ["Killboard", "Recent ship losses involving bots."],
       ]),
-      goes(go("#world", "Systems"), go("#world/territory", "Territory"), go("#world/killboard", "Killboard")),
+      goes(go("#world", "Systems"), go("#world/territory", "Territory"), go("#killmails", "Killmails")),
       note(`A starter system over the limit during seeding is expected; see ${see("first-hour", "Your first hour")}.`),
     ].join(""),
   },

@@ -891,6 +891,13 @@ function getMiningModules(bot) {
       miningDogma.isMiningEffectRecord(null, item));
 }
 
+// Fleet command hulls (Orca, Rorqual) carry a fleet hangar and lead fleets.
+function isMiningCommandShip(bot) {
+  const typeID = Number((getCharacterRecord(bot.characterID) || {}).shipTypeID) || 0;
+  if (!typeID) return false;
+  return (Number(require("../fitting/liveFittingState").getTypeAttributeValue(typeID, "fleetHangarCapacity")) || 0) > 0;
+}
+
 function oreInCargo(bot) {
   const counts = {};
   const registry = require("../inventory/itemTypeRegistry");
@@ -972,6 +979,15 @@ function finishSimulatedMiningTrip(operation, bot) {
     return { delayMs: STEP_DELAY_MS };
   }
   operation.simulatedTrip = true;
+  // A player came near mid-trip: the pilot carries on in space from where the
+  // simulation was, hold part-full, instead of starting over docked.
+  if (promoted && now < Number(sim.endsAt)) {
+    operation.tripStartedAt = Number(sim.startedAt) || now;
+    operation.stage = "undock";
+    record(operation, `A player came nearby mid-trip; undocking with ore ${JSON.stringify(ore)} already in the hold to finish the trip live.`);
+    saveOperation(operation);
+    return { delayMs: STEP_DELAY_MS };
+  }
   operation.stage = "unload";
   record(operation, `Simulated trip returned ore ${JSON.stringify(ore)}${promoted ? " (cut short: a player came nearby)" : ""}.`);
   saveOperation(operation);
@@ -1085,7 +1101,8 @@ async function advanceMining(operation, bot) {
   if (operation.stage === "undock") {
     // A bot leading its own fleet waits for its pilots, as a person would.
     if (fleetCommanderShouldWait(bot.characterID, "undock")) return { delayMs: STEP_DELAY_MS };
-    if (Number((getCharacterRecord(bot.characterID) || {}).shipTypeID) === 670 || !getMiningModules(bot).length) {
+    if (Number((getCharacterRecord(bot.characterID) || {}).shipTypeID) === 670 ||
+        (!getMiningModules(bot).length && !isMiningCommandShip(bot))) {
       return block(operation, "blocked", "No mining ship is available (capsule or no fitted miner); the director must assign another ship.");
     }
     const belts = worldData.getAsteroidBeltsForSystem(stationSystemID(operation.homeStationID)) || [];
@@ -1281,6 +1298,8 @@ async function advanceMining(operation, bot) {
       return { delayMs: STEP_DELAY_MS };
     }
     const miningModules = getMiningModules(bot);
+    // An Orca or Rorqual leads and boosts its fleet on the belt for the trip.
+    if (!miningModules.length && isMiningCommandShip(bot)) return { delayMs: MINING_POLL_MS };
     if (!miningModules.length) {
       space.stopMining(bot);
       operation.stage = "return";
@@ -1681,6 +1700,20 @@ const SHIP_LADDER = Object.freeze({
     { name: "Venture", hullTypeID: 32880, moduleTypeIDs: [483, 483], minBalance: 600_000 },
     // Only pilots trained in Mining Barge climb to the Procurer.
     { name: "Procurer", hullTypeID: 17480, moduleTypeIDs: [17482], minBalance: 60_000_000, requiredSkills: [[17940, 1]] },
+    // Barges and exhumers: bought with earnings, or granted to simulated
+    // pilots by GM outfitting (playerBotGmOutfitRuntime). Rungs whose names do
+    // not resolve in the static data are skipped.
+    { name: "Retriever", hullTypeID: "Retriever", moduleTypeIDs: ["Strip Miner I", "Strip Miner I", "Mining Laser Upgrade I"], minBalance: 90_000_000, minEarnedProfit: 60_000_000 },
+    { name: "Covetor", hullTypeID: "Covetor", moduleTypeIDs: ["Strip Miner I", "Strip Miner I", "Mining Laser Upgrade I", "Mining Laser Upgrade I"], minBalance: 120_000_000, minEarnedProfit: 90_000_000 },
+    { name: "Skiff", hullTypeID: "Skiff", moduleTypeIDs: ["Strip Miner I", "Mining Laser Upgrade I", "Damage Control I"], minBalance: 450_000_000, minEarnedProfit: 300_000_000 },
+    { name: "Mackinaw", hullTypeID: "Mackinaw", moduleTypeIDs: ["Strip Miner I", "Strip Miner I", "Mining Laser Upgrade I"], minBalance: 450_000_000, minEarnedProfit: 300_000_000 },
+    { name: "Hulk", hullTypeID: "Hulk", moduleTypeIDs: ["Strip Miner I", "Strip Miner I", "Mining Laser Upgrade I", "Mining Laser Upgrade I"], minBalance: 500_000_000, minEarnedProfit: 350_000_000 },
+  ],
+  // Mining fleet command ships: they lead mining fleets (the biggest hold
+  // commands, playerBotFleetCommandRuntime) and boost; granted by GM outfitting.
+  "mining-command": [
+    { name: "Orca", hullTypeID: "Orca", moduleTypeIDs: ["Mining Foreman Burst I", "Mining Foreman Burst I"], droneTypeIDs: ["Mining Drone I", "Mining Drone I", "Mining Drone I", "Mining Drone I", "Mining Drone I"], minBalance: 1_500_000_000, minEarnedProfit: 1_000_000_000 },
+    { name: "Rorqual", hullTypeID: "Rorqual", moduleTypeIDs: ["Mining Foreman Burst I", "Mining Foreman Burst I"], droneTypeIDs: ["Mining Drone I", "Mining Drone I", "Mining Drone I", "Mining Drone I", "Mining Drone I"], minBalance: 6_000_000_000, minEarnedProfit: 4_000_000_000 },
   ],
   security: [
     {
@@ -1721,6 +1754,16 @@ const SHIP_LADDER = Object.freeze({
       droneDamageByName: { "Infiltrator I": "em", "Hammerhead I": "thermal", "Vespa I": "kinetic", "Valkyrie I": "explosive" },
       maxSiteDifficulty: 5, maxWaveHostiles: 20, maxWaveThreatScore: 60, maxSiteWaves: 12,
       minBalance: 500_000_000, minEarnedProfit: 350_000_000,
+    },
+    {
+      // Home defence: a T2 drone cruiser with a tank, for security pilots
+      // that GM outfitting starts at the top of the ladder.
+      name: "Ishtar combat fit (site tier 5)", hullTypeID: "Ishtar",
+      moduleTypeIDs: ["Damage Control II", "Drone Damage Amplifier II", "Drone Damage Amplifier II", "Shield Power Relay II", "Medium Shield Extender II", "Medium Shield Extender II", "EM Shield Amplifier II", "Thermal Shield Amplifier II"],
+      droneTypeIDs: ["Infiltrator I", "Hammerhead I", "Vespa I", "Valkyrie I", "Hammerhead I"],
+      droneDamageByName: { "Infiltrator I": "em", "Hammerhead I": "thermal", "Vespa I": "kinetic", "Valkyrie I": "explosive" },
+      maxSiteDifficulty: 5, maxWaveHostiles: 20, maxWaveThreatScore: 60, maxSiteWaves: 12,
+      minBalance: 700_000_000, minEarnedProfit: 500_000_000,
     },
   ],
   piracy: [
@@ -2169,6 +2212,8 @@ function queueUpgradeForMarketCapacity(characterID, reason, retryAfterAtMs = Dat
 }
 
 function hasRoleShipFit(bot, role, options = {}) {
+  // A fleet command ship (Orca, Rorqual) is a mining ship for every purpose.
+  if (role === "mining" && hasRoleShipFit(bot, "mining-command", options)) return true;
   const ladder = (SHIP_LADDER[role] || []).map(resolveShipLadderRung).filter(Boolean);
   const character = getCharacterRecord(bot && bot.characterID) || {};
   const rung = ladder.find((entry) => Number(entry.hullTypeID) === Number(character.shipTypeID));
@@ -6794,6 +6839,8 @@ module.exports = {
   startAllianceCourier,
   startAllianceFounding,
   startMining,
+  roleLadder,
+  requiredSkillsForType,
   startIndustryChain,
   startGathering,
   startAgentMission,

@@ -2096,6 +2096,8 @@ function getOverview(options = {}) {
 }
 
 module.exports = {
+  // Shared with playerBotFightBackRuntime: the same guns, launchers and reach.
+  _combatKit: { fireWeapons, weaponModules, weaponReach },
   FLEET_TYPES,
   advanceFleetDuty,
   commanderShouldWait,

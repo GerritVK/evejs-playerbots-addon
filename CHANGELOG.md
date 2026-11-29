@@ -5,6 +5,38 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Bots fight back.** Security and piracy pilots, and armed miners, answer a
+  pilot who shoots them with everything they have: lock, drones, every gun and
+  launcher, and an orbit at weapons range. Others still run. Every victim calls
+  for help in local and corp chat and talks back. One attack now marks the
+  attacker's corporation hostile; armed bots engage hostile pilots on sight in
+  low and null security, and hunt any intruder in their claimed nullsec.
+  Local defense (corp security coming to help) is on by default in every
+  system: up to 4 responders per attack, 8 per system, 60 server-wide.
+- **Bots no longer drift.** A pilot left in space with no job (after a failed
+  start or a blocked job) docks at the nearest station so it can work again,
+  and a failed start waits 10 minutes, not an hour.
+- **GM outfitting.** Pilots no player can see start in the ship their job
+  needs: skills granted, hull and fit placed in their hangar, Jita value
+  charged (own wallet first, then the corporation). Security starts near the
+  top of its ladder (new Ishtar rung); miners on barges and exhumers
+  (Retriever, Covetor, Skiff, Mackinaw, Hulk), and about one in twelve in an
+  Orca or Rorqual leading the mining fleets. Near players none of this
+  happens. `EVEJS_PLAYER_BOTS_GM_OUTFIT=0` turns it off.
+- **Live range 3 jumps; simulated pilots carry on in space.** A simulated
+  mining trip or patrol cut short by a player continues live from the belt
+  with its haul so far, instead of starting over docked.
+- **Brain add-on** (`addons/playerbots/brain`, service `playerbots-brain`):
+  an Ollama model (local, or on another machine through Open WebUI's
+  `/ollama` proxy) writes the bots' chat and picks jobs for bots near players
+  and each bot corporation's priorities every 15 minutes. Bots answer players
+  in local and banter where players can hear. When gemma4 (or any model in
+  `BRAIN_PAUSE_WHEN_LOADED`) is loaded on the GPU the brain goes quiet: bots
+  announce it, use built-in lines, and announce its return.
+- **Dashboard:** Killmails are their own page again (they had been folded into
+  World as a tab). Reputation lists every open war as "X declared war on Y",
+  shows the direction on each grievance, and lets you choose which bot
+  corporation acts when marking, declaring or forgiving.
 - **Work by priority, not only by specialty.** A pilot's specialty is now its
   corporation's first priority rather than its only work. Each pilot has an
   ordered list: its specialty, then the corporation's dashboard priorities,
