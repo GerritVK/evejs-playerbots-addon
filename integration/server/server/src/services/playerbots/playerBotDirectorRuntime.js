@@ -2533,7 +2533,8 @@ async function runDirectorInternal(bots = [], options = {}) {
       continue;
     }
     if (!canAssignAtCapacity({
-      active: summary.active,
+      // The director process keeps its own load-scaled working cap.
+      active: options.plannedByProcess === true ? 0 : summary.active,
       limit: summary.capacityLimit,
       needsMinimumProductiveWork,
       assignmentKind: assignment.kind,
@@ -2964,6 +2965,7 @@ module.exports = {
   enforceConcurrentWorkLimit,
   ensureMinimumProductiveWork,
   getMaxConcurrentWork,
+  isBusy,
   getMaxConcurrentCapacityRelocations,
   getMaxConcurrentColonySetups,
   getBotDirectorAssignment,

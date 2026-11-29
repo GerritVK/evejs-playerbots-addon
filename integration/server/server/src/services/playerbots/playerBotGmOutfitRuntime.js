@@ -152,6 +152,8 @@ function plan(bot) {
         // Already in one: restock what is missing straight into the hangar
         // (faction and officer parts are often not on the market).
         if (deps.operations().hasRoleShipFit(bot, role, { allowPartialDrones: true })) return null;
+        // Nothing in the hangar to add (the gap is elsewhere): other work.
+        if (!missingParts(bot, current, stationID).size) return null;
         return { role, rung: current, stationID, catalog: true, restock: true };
       }
       // Killmail fits can carry faction and officer modules: keep the bill sane.

@@ -178,7 +178,20 @@ function classify(id, startedAt) {
       : { id, outcome: "assigned", kind: entry.lastAssignment || "" };
   }
   if (Number(entry.noWorkUntil) > startedAt + 60_000) return { id, outcome: "nothing", reason: message || "nothing fits" };
-  return { id, outcome: "skipped", reason: "not eligible right now" };
+  return { id, outcome: "skipped", reason: skipReason(id, entry) };
+}
+
+// Why the director passed over a planned bot, for the dashboard.
+function skipReason(id, entry) {
+  const now = Date.now();
+  if (Number(entry.cooldownUntil) > now) return `cooling down: ${String(entry.lastMessage || "").slice(0, 80) || "recent failure"}`;
+  if (Number(entry.noWorkUntil) > now) return "rechecked recently, nothing fit";
+  try { if (deps.director().isBusy(id)) return "busy (interrupt, fleet duty, review or defense)"; } catch (_) { /* unknown */ }
+  let record = {};
+  try { record = require("../character/characterState").getCharacterRecord(id) || {}; } catch (_) { record = {}; }
+  if (Number(record.shipTypeID) === 670) return "in a capsule";
+  if (!Number(record.stationID || record.structureID) && !Number(record.solarSystemID)) return "no known location";
+  return "passed over (system crowding, human corp or headquarters work)";
 }
 
 async function execute(ids) {

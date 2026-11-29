@@ -5,6 +5,11 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Director process fixes.** Bots it plans are no longer held back by the
+  old global work cap (the process keeps its own load-scaled cap); skipped
+  bots show the real reason on the Director page; GM restocks with nothing to
+  add are no longer offered.
+
 - **Director process.** Job assignment moved out of the game server into its
   own process. Every 5 seconds the server sends it a small snapshot (idle
   bots, how many work, tick lag and CPU); it answers with the bots to try,
