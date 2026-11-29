@@ -34,6 +34,12 @@ const CANNED = Object.freeze({
     "Fly safe.",
     "Not now, {attacker}, I'm working.",
   ],
+  pm: ["What do you want, {attacker}?", "Busy. Make it quick.", "o/"],
+  mention: ["Yeah, {attacker}?", "Who's asking?", "What?"],
+  gloat: ["gf {attacker}, not.", "Enjoy the pod ride, {attacker}.", "Should have stayed docked, {attacker}."],
+  salt: ["Enjoy it while it lasts, {attacker}.", "This isn't over, {attacker}.", "Lucky shot. I'll be back."],
+  mourn: ["Lost my ship to {attacker} in {system}. Who's up for revenge?", "{attacker} killed me in {system}. Hunt them."],
+  warn: ["Hostile {attacker} in {system}. Heads up.", "{attacker} spotted in {system}, watch yourselves."],
 });
 const BRAIN_OFF_NOTICE = "Brain offline. Running on autopilot until it is back.";
 const BRAIN_ON_NOTICE = "Brain back online.";
@@ -60,11 +66,16 @@ function context(bot, extra = {}) {
   const attacker = extra.attackerCharacterID || extra.intruderCharacterID
     ? deps.characters().getCharacterRecord(positive(extra.attackerCharacterID || extra.intruderCharacterID)) || {}
     : {};
+  const playerID = positive(extra.attackerCharacterID || extra.intruderCharacterID);
+  const allied = Boolean(playerID && ((positive(attacker.corporationID) && positive(attacker.corporationID) === positive(character.corporationID)) ||
+    (positive(attacker.allianceID) && positive(attacker.allianceID) === positive(character.allianceID))));
   return {
     name: bot.characterName,
     corp: corporation.tickerName || corporation.corporationName || "corp",
     system: system.solarSystemName || system.name || "here",
     attacker: extra.attackerName || attacker.characterName || "pilot",
+    playerID,
+    allied,
     specialty: bot.specialty,
     job: extra.operationKind || null,
   };
@@ -79,21 +90,29 @@ function canned(kind, values, seed) {
   return fill(lines[Math.abs(Math.trunc(seed)) % lines.length], values);
 }
 
-// Local, and for calls for aid the corporation channel too.
+// Local, a private conversation (options.room), and the corporation
+// channel (options.corp, or options.corpOnly for corp chat alone).
 function speak(bot, text, options = {}) {
   const message = String(text || "").replace(/\s+/g, " ").trim().slice(0, 240);
   if (!message) return false;
   const session = deps.space().getActorSession(bot);
-  try { deps.chatHub().joinLocalChannel(session); } catch (_) { /* already a member */ }
-  deps.chatHub().broadcastLocalMessage(session, message);
-  if (options.corp) {
+  const chat = () => require("../../_secondary/chat/chatRuntime");
+  if (options.room) {
+    try { chat().joinChannel(session, options.room); } catch (_) { /* already in it */ }
+    chat().sendChannelMessage(session, options.room, message);
+    return true;
+  }
+  if (!options.corpOnly) {
+    try { deps.chatHub().joinLocalChannel(session); } catch (_) { /* already a member */ }
+    deps.chatHub().broadcastLocalMessage(session, message);
+  }
+  if (options.corp || options.corpOnly) {
     try {
-      const chat = require("../../_secondary/chat/chatRuntime");
       const corporationID = positive(session.corporationID || session.corpid || bot.corporationID);
       if (corporationID) {
-        chat.ensureCorpChannel(corporationID);
-        try { chat.joinChannel(session, `corp_${corporationID}`); } catch (_) { /* already joined */ }
-        chat.sendChannelMessage(session, `corp_${corporationID}`, message);
+        chat().ensureCorpChannel(corporationID);
+        try { chat().joinChannel(session, `corp_${corporationID}`); } catch (_) { /* already joined */ }
+        chat().sendChannelMessage(session, `corp_${corporationID}`, message);
       }
     } catch (_) { /* corp chat is a bonus */ }
   }
@@ -112,7 +131,9 @@ async function say(bot, kind, values, options = {}) {
     try { text = await deps.brain().requestLine(bot, kind, values); } catch (_) { text = null; }
   }
   if (!text) text = canned(kind, values, id + Date.now() / 60_000);
-  try { speak(bot, text, { corp: kind === "aid" || options.corp === true }); } catch (_) { return null; }
+  try {
+    speak(bot, text, { corp: kind === "aid" || options.corp === true, corpOnly: options.corpOnly === true, room: options.room });
+  } catch (_) { return null; }
   return text;
 }
 
@@ -135,6 +156,38 @@ function onPlayerLocal(bot, details = {}) {
   return say(bot, "reply", { ...context(bot, { attackerCharacterID: details.authorCharacterID }), heard: String(details.message || "").slice(0, 200) });
 }
 
+// A private conversation opened by a player.
+function onPrivateMessage(bot, details = {}) {
+  said.delete(positive(bot.characterID));
+  return say(bot, "pm", { ...context(bot, { attackerCharacterID: details.authorCharacterID }), heard: String(details.message || "").slice(0, 200) }, { room: details.roomName });
+}
+
+// A player named this bot in local: it answers even outside the reply limit.
+function onMentioned(bot, details = {}) {
+  said.delete(positive(bot.characterID));
+  return say(bot, "mention", { ...context(bot, { attackerCharacterID: details.authorCharacterID }), heard: String(details.message || "").slice(0, 200) });
+}
+
+// After a fight: gloat in local on a kill; salt in local and mourn in corp on a loss.
+function onKill(bot, details = {}) {
+  said.delete(positive(bot.characterID));
+  return say(bot, "gloat", context(bot, { attackerCharacterID: details.victimCharacterID, systemID: details.systemID }));
+}
+
+function onLoss(bot, details = {}) {
+  said.delete(positive(bot.characterID));
+  const values = context(bot, { attackerCharacterID: details.killerCharacterID, systemID: details.systemID });
+  return say(bot, "salt", values).then(() => {
+    said.delete(positive(bot.characterID));
+    return say(bot, "mourn", values, { corpOnly: true });
+  });
+}
+
+// Corp chat warning about a hostile near corp space.
+function onSighting(bot, details = {}) {
+  return say(bot, "warn", context(bot, { attackerCharacterID: details.playerCharacterID, systemID: details.systemID }), { corpOnly: true });
+}
+
 // The brain went offline or came back: one bot per system with players says so.
 function announceBrainState(online, bots) {
   for (const bot of bots || []) {
@@ -147,7 +200,12 @@ module.exports = {
   announceBrainState,
   onAttacked,
   onIntruder,
+  onKill,
+  onLoss,
+  onMentioned,
   onPlayerLocal,
+  onPrivateMessage,
+  onSighting,
   say,
   _testing: { canned, fill, said, deps },
 };

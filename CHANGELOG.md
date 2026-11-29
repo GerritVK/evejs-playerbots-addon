@@ -5,6 +5,32 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Combat ranges from Dogma.** Lock range, drone control range and weapon
+  reach now come from the server's own Dogma (skills, hull bonuses, modules,
+  loaded charges) instead of fixed numbers. Drone boats engage from their
+  drone control range; before, positioning used the drones' own gun range and
+  bots crawled to about 1 km before fighting. Turret reach is optimal plus half
+  falloff; missiles 90% of flight distance; a ship with guns and no drones now
+  counts as combat ready. Bots swap turret charges for the hardest-hitting one
+  in the cargo that still reaches the target.
+- **Grudges and hunts.** A pilot who destroys a bot's ship is hunted by that
+  corporation's security and piracy pilots for 3 days while within 5 jumps of
+  its home, in low and null security only (a hunt is called off in highsec).
+  Corp chat warns of hostiles within 3 jumps; unarmed miners and haulers in
+  the hostile's system leave.
+- **More chat.** Bots gloat after a kill, salt in local and mourn in corp after
+  a loss, answer players who name them in local (outside the 30 s reply
+  limit), and answer private conversations. These work without the brain,
+  with built-in lines.
+- **Brain memory and models.** The brain keeps grudges, conversations,
+  personalities and corp intel in its own Docker volume
+  (`playerbots-brain-memory`), and sets the tone by relation: friendly to
+  allies, mean to attackers, vengeful to killers. `BRAIN_CHAT_MODEL` writes
+  chat (default: the decision model); `BRAIN_MODEL` makes decisions. A slur
+  filter drops lines that fail it; bots then use their built-in line.
+- **Brain page** on the dashboard: status, lines, decisions, grudges, and a
+  pause switch.
+
 - **Bots fight back.** Security and piracy pilots, and armed miners, answer a
   pilot who shoots them with everything they have: lock, drones, every gun and
   launcher, and an orbit at weapons range. Others still run. Every victim calls

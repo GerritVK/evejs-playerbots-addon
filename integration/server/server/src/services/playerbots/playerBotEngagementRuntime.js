@@ -45,9 +45,14 @@ function rangesFor(fit, entity, rangePolicy, lock) {
     engageRange = (Number(fit.droneControlRange) || 20_000) * 0.8;
     approachTo = Math.max(1_000, Math.min(15_000, engageRange * 0.7));
   }
+  // Guns and launchers must reach too (Dogma ranges with the loaded charges).
+  if (Number(fit.weaponRange) > 0) {
+    engageRange = Math.min(engageRange, Number(fit.weaponRange));
+    approachTo = Math.min(approachTo, engageRange * 0.8);
+  }
   let lockCap = Infinity;
   if (lock) {
-    lockCap = (Number(entity.maxTargetRange) || engageRange) * 0.8;
+    lockCap = (Number(fit.lockRange) || Number(entity.maxTargetRange) || engageRange) * 0.8;
     engageRange = Math.min(engageRange, lockCap);
     approachTo = Math.min(approachTo, engageRange * 0.9);
   }

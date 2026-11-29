@@ -1,0 +1,220 @@
+"use strict";
+
+// Combat ranges and ammunition for a bot's ship, worked out by the server's
+// own Dogma (skills, hull bonuses, fitted modules, loaded charges) instead of
+// fixed numbers, so bots can fly gun and missile fits, not only drone boats:
+//
+//   lockRange          the ship's targeting range (Long Range Targeting etc.)
+//   droneControlRange  how far the pilot can send drones (Drone Avionics etc.)
+//   weaponRange        the shortest reach of the fitted guns and launchers
+//                      with their loaded charges: turret optimal plus half the
+//                      falloff, 90% of a missile's flight distance
+//   engageRange        where the ship should sit to use everything it has
+//
+// Results are cached per ship and fit for 30 seconds. pickAmmo() swaps a
+// weapon's charge for the hardest-hitting one in the cargo that still reaches
+// the target, the way a pilot swaps to long-range ammo when kiting.
+
+const CACHE_MS = 30_000;
+const SWAP_EVERY_MS = 20_000;
+const MISSILE_REACH = 0.9;
+const lazy = (path) => { let cached; return () => (cached ||= require(path)); };
+const deps = {
+  fitting: lazy("../fitting/liveFittingState"),
+  fittingRuntime: lazy("../../_secondary/fitting/fittingRuntime"),
+  itemStore: lazy("../inventory/itemStore"),
+  weaponDogma: lazy("../../space/combat/weaponDogma"),
+};
+
+const profiles = new Map(); // `${characterID}:${shipID}` -> { at, signature, profile }
+const lastSwap = new Map(); // characterID -> ms
+let dogma = null;
+
+function positive(value) {
+  const number = Math.trunc(Number(value) || 0);
+  return number > 0 ? number : 0;
+}
+
+function attr(attributes, name, id) {
+  const resolved = deps.fitting().getAttributeIDByNames(name) || id;
+  const value = Number(attributes && attributes[String(resolved)]);
+  return Number.isFinite(value) ? value : 0;
+}
+
+function isWeapon(typeID) {
+  const fitting = deps.fitting();
+  return fitting.typeHasEffectName(typeID, "turretFitted") || fitting.typeHasEffectName(typeID, "launcherFitted");
+}
+
+function snapshotFor(bot, shipID) {
+  try {
+    return deps.fittingRuntime().getShipFittingSnapshot(positive(bot.characterID), shipID, {
+      assumeActiveShipModules: true,
+      reason: "playerbot.combat-range",
+    });
+  } catch (_) { return null; }
+}
+
+// Reach of one weapon with one charge (or its loaded charge).
+function weaponStats(bot, ship, moduleItem, chargeItem) {
+  let stats = null;
+  try {
+    stats = deps.weaponDogma().buildWeaponModuleSnapshot({
+      characterID: positive(bot.characterID),
+      shipItem: ship.shipItem,
+      moduleItem,
+      chargeItem: chargeItem || null,
+      fittedItems: ship.fittedItems,
+      skillMap: ship.skillMap,
+    });
+  } catch (_) { stats = null; }
+  if (!stats) return null;
+  const weaponDogma = deps.weaponDogma();
+  const missile = weaponDogma.isMissileWeaponFamily(stats.family) || stats.family === "bombLauncher";
+  const range = missile
+    ? Math.max(0, Number(stats.approxRange) || (Number(stats.maxVelocity) || 0) * ((Number(stats.flightTimeMs) || 0) / 1000)) * MISSILE_REACH
+    : Math.max(0, Number(stats.optimalRange) || 0) + Math.max(0, Number(stats.falloff) || 0) / 2;
+  const raw = stats.rawShotDamage || {};
+  const shot = (Number(raw.em) || 0) + (Number(raw.thermal) || 0) + (Number(raw.kinetic) || 0) + (Number(raw.explosive) || 0);
+  return {
+    family: stats.family,
+    missile,
+    range,
+    optimal: Number(stats.optimalRange) || 0,
+    falloff: Number(stats.falloff) || 0,
+    dps: shot > 0 ? shot / (Math.max(1, Number(stats.durationMs) || 1000) / 1000) : 0,
+    chargeTypeID: positive(stats.chargeTypeID),
+  };
+}
+
+function loadedCharge(bot, shipID, module) {
+  try { return deps.fitting().getLoadedChargeByFlag(positive(bot.characterID), shipID, module.flagID) || null; } catch (_) { return null; }
+}
+
+// The ranges for a bot's active ship (entity optional, for live fallbacks).
+function profile(bot, shipID, entity = null) {
+  const id = positive(shipID || (entity && entity.itemID));
+  if (!bot || !id) return null;
+  const key = `${positive(bot.characterID)}:${id}`;
+  const fitting = deps.fitting();
+  let modules = [];
+  try { modules = fitting.getFittedModuleItems(positive(bot.characterID), id) || []; } catch (_) { modules = []; }
+  const weapons = modules.filter((module) => isWeapon(positive(module.typeID)));
+  const signature = weapons.map((module) => {
+    const charge = loadedCharge(bot, id, module);
+    return `${module.itemID}:${module.typeID}:${charge ? charge.typeID : 0}`;
+  }).sort().join(",") + `|${modules.length}`;
+  const cached = profiles.get(key);
+  if (cached && cached.signature === signature && Date.now() - cached.at < CACHE_MS) return cached.profile;
+
+  const ship = snapshotFor(bot, id);
+  const attributes = (ship && ship.shipAttributes) || {};
+  const lockRange = attr(attributes, "maxTargetRange", 76) || Number(entity && entity.maxTargetRange) || 0;
+  const droneControlRange = attr(attributes, "droneControlDistance", 458) || 20_000;
+  const stats = [];
+  if (ship) {
+    for (const module of weapons) {
+      const result = weaponStats(bot, ship, module, loadedCharge(bot, id, module));
+      if (result && result.range > 0) stats.push({ moduleID: positive(module.itemID), typeID: positive(module.typeID), flagID: module.flagID, ...result });
+    }
+  }
+  const weaponRange = stats.length ? Math.min(...stats.map((entry) => entry.range)) : 0;
+  const reach = weaponRange || droneControlRange * 0.85;
+  const engageRange = Math.max(1_000, lockRange ? Math.min(lockRange * 0.9, reach) : reach);
+  const result = Object.freeze({
+    shipID: id,
+    lockRange,
+    droneControlRange,
+    weaponRange,
+    engageRange,
+    // Orbit inside the guns' reach; drone boats sit back at half control range.
+    orbitRange: Math.round(weaponRange ? Math.max(1_000, engageRange * 0.75) : Math.min(engageRange * 0.6, 20_000)),
+    weapons: Object.freeze(stats),
+    hasTurrets: stats.some((entry) => !entry.missile),
+    hasMissiles: stats.some((entry) => entry.missile),
+  });
+  profiles.set(key, { at: Date.now(), signature, profile: result });
+  if (profiles.size > 6_000) profiles.delete(profiles.keys().next().value);
+  return result;
+}
+
+// Charges in the cargo a weapon can load, with their reach and damage.
+function ammoOptions(bot, shipID, module, ship = null) {
+  const store = deps.itemStore();
+  const fitting = deps.fitting();
+  const snapshot = ship || snapshotFor(bot, shipID);
+  if (!snapshot) return [];
+  let cargo = [];
+  try {
+    cargo = store.listCharacterItems(positive(bot.characterID), { locationID: shipID, flagID: store.ITEM_FLAGS.CARGO_HOLD }) || [];
+  } catch (_) { cargo = []; }
+  const seen = new Set();
+  const options = [];
+  for (const charge of cargo) {
+    const typeID = positive(charge && charge.typeID);
+    if (!typeID || seen.has(typeID)) continue;
+    let compatible = false;
+    try { compatible = fitting.isChargeCompatibleWithModule(positive(module.typeID), typeID); } catch (_) { compatible = false; }
+    if (!compatible) continue;
+    seen.add(typeID);
+    const stats = weaponStats(bot, snapshot, module, charge);
+    if (stats && stats.range > 0) options.push({ chargeItemID: positive(charge.itemID), chargeTypeID: typeID, range: stats.range, dps: stats.dps });
+  }
+  return options;
+}
+
+// The best charge for a fight at `distance`: the most damage that still
+// reaches, or the longest reach when nothing does.
+function chooseCharge(options, distance) {
+  if (!options.length) return null;
+  const reaching = options.filter((option) => option.range >= distance);
+  if (reaching.length) return reaching.sort((a, b) => b.dps - a.dps)[0];
+  return [...options].sort((a, b) => b.range - a.range)[0];
+}
+
+// Swap charges so the guns reach `distance`. Returns the number of weapons
+// told to reload. Missiles are left alone (their charge sets damage type,
+// and every missile of a size flies about as far).
+function pickAmmo(bot, attached, distance) {
+  if (!bot || !attached || !attached.entity || !attached.session) return 0;
+  const characterID = positive(bot.characterID);
+  if (Date.now() - Number(lastSwap.get(characterID) || 0) < SWAP_EVERY_MS) return 0;
+  const shipID = positive(attached.entity.itemID);
+  const current = profile(bot, shipID, attached.entity);
+  if (!current || !current.hasTurrets) return 0;
+  const ship = snapshotFor(bot, shipID);
+  if (!ship) return 0;
+  const want = Math.max(0, Number(distance) || 0);
+  const modules = deps.fitting().getFittedModuleItems(characterID, shipID) || [];
+  let swapped = 0;
+  for (const weapon of current.weapons) {
+    if (weapon.missile) continue;
+    const module = modules.find((item) => positive(item.itemID) === weapon.moduleID);
+    if (!module) continue;
+    const best = chooseCharge(ammoOptions(bot, shipID, module, ship), want);
+    if (!best || best.chargeTypeID === weapon.chargeTypeID) continue;
+    // Swap only for a real gain: it reaches when the loaded one does not,
+    // or it hits clearly harder at this range.
+    const loadedReaches = weapon.range >= want;
+    if (loadedReaches && best.dps < weapon.dps * 1.15) continue;
+    if (!loadedReaches && best.range <= weapon.range) continue;
+    try {
+      if (!dogma) dogma = new (require("../dogma/dogmaService"))();
+      dogma.Handle_LoadAmmo([shipID, [weapon.moduleID], [best.chargeItemID], shipID], attached.session);
+      swapped += 1;
+    } catch (_) { /* the next pass retries */ }
+  }
+  if (swapped) {
+    lastSwap.set(characterID, Date.now());
+    profiles.delete(`${characterID}:${shipID}`);
+  }
+  return swapped;
+}
+
+module.exports = {
+  ammoOptions,
+  chooseCharge,
+  pickAmmo,
+  profile,
+  _testing: { deps, profiles, lastSwap, weaponStats, reset() { profiles.clear(); lastSwap.clear(); } },
+};

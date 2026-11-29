@@ -43,7 +43,13 @@ const state = {
   corpPriorities: new Map(), // corporationID -> { priorityIDs, until }
   listening: false,
   lastReplyBySystem: new Map(),
+  lastKillID: null,
+  lastKillPollAt: 0,
+  lastPmByRoom: new Map(),
+  lastLossByBot: new Map(),
 };
+const KILL_POLL_MS = 5_000;
+const PM_EVERY_MS = 8_000;
 const PREFERENCE_MS = 20 * 60_000;
 const CORP_PRIORITY_MS = 30 * 60_000;
 const REPLY_EVERY_MS = 30_000;
@@ -93,11 +99,15 @@ function oneBotPerWatchedSystem() {
 
 // Players talking in local where bots are get an answer now and then.
 function listen() {
-  if (state.listening || !url()) return;
+  if (state.listening) return;
   state.listening = true;
   try {
-    require("../../_secondary/chat/chatRuntime").on("local-message", (event) => {
+    const chat = require("../../_secondary/chat/chatRuntime");
+    chat.on("local-message", (event) => {
       try { onLocalMessage(event); } catch (_) { /* chat never breaks chat */ }
+    });
+    chat.on("channel-message", (event) => {
+      try { onChannelMessage(event); } catch (_) { /* chat never breaks chat */ }
     });
   } catch (_) { state.listening = false; }
 }
@@ -108,15 +118,80 @@ function onLocalMessage(event) {
   if (!authorID || !systemID) return;
   const bots = require("./playerBotRuntime");
   if (bots.getBotByCharacterID(authorID)) return; // bots do not answer bots here
-  if (Date.now() - Number(state.lastReplyBySystem.get(systemID) || 0) < REPLY_EVERY_MS) return;
   const space = require("./playerBotSpaceRuntime");
   const roster = typeof bots.getPlanningRoster === "function" ? bots.getPlanningRoster() : bots.listBots();
   const candidates = roster.filter((bot) => positive((space.getBotPresenceInfo(bot) || {}).solarSystemID) === systemID);
   if (!candidates.length) return;
+  // A bot named in the message answers, outside the per-system limit.
+  const text = String(event.message || "").toLowerCase();
+  const named = text.length >= 3 && candidates.find((bot) => {
+    const name = String(bot.characterName || "").toLowerCase();
+    const first = (name.split(/\s+/)[0] || "").replace(/[^a-z0-9]/g, "");
+    return (name.length >= 3 && text.includes(name)) || (first.length >= 4 && new RegExp(`\\b${first}\\b`).test(text));
+  });
+  if (named) {
+    require("./playerBotChatRuntime").onMentioned(named, { authorCharacterID: authorID, message: event.message }).catch(() => {});
+    return;
+  }
+  if (Date.now() - Number(state.lastReplyBySystem.get(systemID) || 0) < REPLY_EVERY_MS) return;
   state.lastReplyBySystem.set(systemID, Date.now());
   const bot = candidates[Math.floor(Math.random() * candidates.length)];
   require("./playerBotChatRuntime")._testing.said.delete(positive(bot.characterID));
   require("./playerBotChatRuntime").onPlayerLocal(bot, { authorCharacterID: authorID, message: event.message }).catch(() => {});
+}
+
+// A player wrote to a bot in a private conversation.
+function onChannelMessage(event) {
+  const roomName = String(event && event.roomName || "");
+  const match = /^private_(\d+)_(\d+)$/i.exec(roomName);
+  if (!match) return;
+  const authorID = positive(event.entry && event.entry.characterID);
+  const bots = require("./playerBotRuntime");
+  if (!authorID || bots.getBotByCharacterID(authorID)) return;
+  const otherID = positive(match[1]) === authorID ? positive(match[2]) : positive(match[1]);
+  const bot = bots.getBotByCharacterID(otherID);
+  if (!bot) return;
+  if (Date.now() - Number(state.lastPmByRoom.get(roomName) || 0) < PM_EVERY_MS) return;
+  state.lastPmByRoom.set(roomName, Date.now());
+  require("./playerBotChatRuntime").onPrivateMessage(bot, { authorCharacterID: authorID, message: event.entry.message, roomName }).catch(() => {});
+}
+
+// New killmails since the last look: bots gloat over kills, salt over losses,
+// the brain remembers both, and a loss to a pilot starts a grudge hunt.
+function pollKillmails(now = Date.now()) {
+  if (now - state.lastKillPollAt < KILL_POLL_MS) return;
+  state.lastKillPollAt = now;
+  let killmails;
+  try { killmails = require("../killmail/killmailState"); } catch (_) { return; }
+  const highest = positive(killmails.getHighestKillmailID());
+  if (state.lastKillID === null) { state.lastKillID = highest; return; } // no replay of old kills
+  if (highest <= state.lastKillID) return;
+  const from = Math.max(state.lastKillID + 1, highest - 49);
+  state.lastKillID = highest;
+  const bots = require("./playerBotRuntime");
+  const names = (id) => { try { return String((require("../character/characterState").getCharacterRecord(id) || {}).characterName || ""); } catch (_) { return ""; } };
+  for (let killID = from; killID <= highest; killID += 1) {
+    let record;
+    try { record = killmails.getKillmailRecord(killID); } catch (_) { record = null; }
+    if (!record) continue;
+    const victimID = positive(record.victimCharacterID);
+    const killerID = positive(record.finalCharacterID);
+    const systemID = positive(record.solarSystemID);
+    const victimBot = victimID && bots.getBotByCharacterID(victimID);
+    const killerBot = killerID && bots.getBotByCharacterID(killerID);
+    if (victimBot && killerID && !killerBot) {
+      // A pod kill right after the ship loss is one loss, not two.
+      const recent = now - Number(state.lastLossByBot.get(victimID) || 0) < 120_000;
+      state.lastLossByBot.set(victimID, now);
+      try { require("./playerBotFightBackRuntime").noteLoss(victimBot, killerID); } catch (_) { /* hunts are optional */ }
+      noteEvent("loss", { characterID: victimID, killerCharacterID: killerID, killerName: names(killerID), systemID });
+      if (!recent) require("./playerBotChatRuntime").onLoss(victimBot, { killerCharacterID: killerID, systemID }).catch(() => {});
+    }
+    if (killerBot && victimID && !victimBot) {
+      noteEvent("kill", { characterID: killerID, victimCharacterID: victimID, victimName: names(victimID), systemID });
+      require("./playerBotChatRuntime").onKill(killerBot, { victimCharacterID: victimID, systemID }).catch(() => {});
+    }
+  }
 }
 
 // What the brain wants a bot near players to do next, if anything.
@@ -159,6 +234,7 @@ async function post(path, body) {
 }
 
 async function flush() {
+  try { pollKillmails(); } catch (_) { /* never blocks the batch */ }
   // A heartbeat keeps snapshots flowing even when nothing happens.
   if (!state.queue.length && Date.now() - state.lastSnapshotAt >= SNAPSHOT_MS && enabled()) {
     state.queue.push({ id: state.nextID++, type: "heartbeat", at: Date.now() });
@@ -312,6 +388,13 @@ function applyCommands(commands) {
         require("./playerBotChatRuntime").say(bot, "brain", { text: String(command.text) }).catch(() => {});
       } else if (command.type === "assign" && WORK_KINDS.has(String(command.kind))) {
         state.preferredWork.set(positive(bot.characterID), { kind: String(command.kind), until: Date.now() + PREFERENCE_MS });
+      } else if (command.type === "recall") {
+        // Pull a bot out of danger: stop the job and dock at home.
+        const operations = require("./playerBotOperationRuntime");
+        const job = operations.getOperation(bot.characterID);
+        if (job && ["mine", "haul", "sell", "pi-collect", "gather", "trade-run"].includes(job.kind)) {
+          operations.requestThreatRetreat(bot.characterID, 0, String(command.reason || "corp recall").slice(0, 80));
+        }
       } else if (command.type === "go-home") {
         const home = require("./playerBotEconomyRuntime").getHubStationIDForBot(bot);
         if (home) require("./playerBotOperationRuntime").startRelocation(bot.characterName, home);
@@ -330,6 +413,7 @@ function status() {
 
 // Keep the heartbeat going while the brain is configured.
 function start() {
+  listen(); // mentions and private messages get canned answers without a brain
   if (!url() || state.heartbeat) return;
   state.heartbeat = setInterval(() => { if (!state.queue.length) flush().catch(() => {}); }, SNAPSHOT_MS);
   if (state.heartbeat.unref) state.heartbeat.unref();
@@ -341,9 +425,10 @@ module.exports = {
   enabled,
   noteEvent,
   paused,
+  pollKillmails,
   preferredWork,
   requestLine,
   start,
   status,
-  _testing: { state, flush, applyCommands, buildSnapshot },
+  _testing: { state, flush, applyCommands, buildSnapshot, pollKillmails, onChannelMessage, onLocalMessage },
 };

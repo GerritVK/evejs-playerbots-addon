@@ -1,0 +1,157 @@
+"use strict";
+
+// Brain memory, the chat filter, kill/loss/PM/mention hooks, grudge hunts,
+// and Dogma-driven combat ranges and ammunition.
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const os = require("node:os");
+const path = require("node:path");
+
+process.env.BRAIN_MEMORY_FILE = path.join(os.tmpdir(), `brain-memory-${process.pid}.json`);
+const root = "../integration/server/server/src/services/playerbots/";
+const memory = require("../addons/playerbots/brain/memory.js");
+const filter = require("../addons/playerbots/brain/filter.js");
+const prompts = require("../addons/playerbots/brain/prompts.js");
+const ranges = require(`${root}playerBotCombatRangeRuntime`);
+const bridge = require(`${root}playerBotBrainBridge`);
+const fightBack = require(`${root}playerBotFightBackRuntime`);
+
+test("memory turns attacks and losses into a relation the chat tone follows", () => {
+  memory._testing.reset();
+  assert.equal(memory.relation(1, 77).kind, "neutral");
+  memory.attacked(1, 77, "Tuna");
+  assert.equal(memory.relation(1, 77).kind, "attacked");
+  memory.killedBy(1, 77, "Tuna");
+  assert.equal(memory.relation(1, 77).kind, "defeated");
+  assert.equal(memory.relation(1, 77, true).kind, "ally");
+  memory.killed(2, 88, "Cod");
+  assert.equal(memory.relation(2, 88).kind, "victor");
+  memory.said(1, 77, "Tuna", "hi");
+  memory.said(1, 77, "you", "get lost");
+  assert.equal(memory.conversation(1, 77).length, 2);
+  assert.equal(memory.topGrudges(5)[0].playerName, "Tuna");
+  const prompt = prompts.chatPrompt({ kind: "salt", persona: { name: "Zed" }, context: { attacker: "Tuna", corp: "ABC", system: "Rens" } },
+    { relation: memory.relation(1, 77), conversation: memory.conversation(1, 77) });
+  assert.match(prompt, /Tuna/);
+  for (const kind of ["pm", "mention", "gloat", "salt", "mourn", "warn"]) assert.ok(prompts.KIND[kind], kind);
+});
+
+test("the filter passes swearing and words that merely contain a slur stem", () => {
+  assert.equal(filter.allowed("get wrecked, you absolute shitter"), true);
+  assert.equal(filter.allowed("raccoons in my hangar"), true);
+});
+
+test("charges: most damage that reaches, else longest reach", () => {
+  const options = [
+    { chargeTypeID: 1, range: 5_000, dps: 100 },
+    { chargeTypeID: 2, range: 12_000, dps: 70 },
+    { chargeTypeID: 3, range: 30_000, dps: 40 },
+  ];
+  assert.equal(ranges.chooseCharge(options, 4_000).chargeTypeID, 1);
+  assert.equal(ranges.chooseCharge(options, 10_000).chargeTypeID, 2);
+  assert.equal(ranges.chooseCharge(options, 50_000).chargeTypeID, 3);
+  assert.equal(ranges.chooseCharge([], 1), null);
+});
+
+function fakeShip({ loadedChargeTypeID = 10, cargo = [] } = {}) {
+  const loads = [];
+  const deps = ranges._testing.deps;
+  const modules = [{ itemID: 501, typeID: 900, flagID: 27 }, { itemID: 502, typeID: 901, flagID: 28 }];
+  deps.fitting = () => ({
+    getAttributeIDByNames: (name) => ({ maxTargetRange: 76, droneControlDistance: 458 })[name] || 0,
+    typeHasEffectName: (typeID, effect) => (typeID === 900 && effect === "turretFitted") || (typeID === 901 && effect === "launcherFitted"),
+    getFittedModuleItems: () => modules,
+    getLoadedChargeByFlag: (_c, _s, flagID) => (flagID === 27 ? { itemID: 601, typeID: loadedChargeTypeID } : { itemID: 602, typeID: 20 }),
+    isChargeCompatibleWithModule: (moduleTypeID, chargeTypeID) => moduleTypeID === 900 && chargeTypeID < 20,
+  });
+  deps.fittingRuntime = () => ({ getShipFittingSnapshot: () => ({ shipAttributes: { 76: 62_000, 458: 57_500 }, shipItem: {}, fittedItems: [], skillMap: new Map() }) });
+  deps.itemStore = () => ({ ITEM_FLAGS: { CARGO_HOLD: 5 }, listCharacterItems: () => cargo });
+  // Turret: charge 10 short range hard hitting, 11 long range; launcher flies 40 km.
+  deps.weaponDogma = () => ({
+    isMissileWeaponFamily: (family) => family === "missileLauncher",
+    buildWeaponModuleSnapshot: ({ moduleItem, chargeItem }) => moduleItem.typeID === 901
+      ? { family: "missileLauncher", approxRange: 40_000, durationMs: 5_000, rawShotDamage: { kinetic: 100 }, chargeTypeID: 20 }
+      : chargeItem.typeID === 11
+        ? { family: "hybridTurret", optimalRange: 18_000, falloff: 8_000, durationMs: 4_000, rawShotDamage: { thermal: 30 }, chargeTypeID: 11 }
+        : { family: "hybridTurret", optimalRange: 3_000, falloff: 4_000, durationMs: 4_000, rawShotDamage: { thermal: 60 }, chargeTypeID: 10 },
+  });
+  return { loads, modules };
+}
+
+test("ranges come from Dogma: skills set lock and drone range, charges set weapon reach", () => {
+  ranges._testing.reset();
+  fakeShip();
+  const profile = ranges.profile({ characterID: 1 }, 99);
+  assert.equal(profile.lockRange, 62_000);
+  assert.equal(profile.droneControlRange, 57_500);
+  // Turret 3 km + half of 4 km falloff = 5 km; missiles 36 km; the shorter wins.
+  assert.equal(profile.weaponRange, 5_000);
+  assert.ok(profile.hasTurrets && profile.hasMissiles);
+  assert.ok(profile.orbitRange < profile.weaponRange);
+});
+
+test("a kiting bot swaps to long-range charges, and only for a real gain", () => {
+  ranges._testing.reset();
+  fakeShip({ cargo: [{ itemID: 701, typeID: 10 }, { itemID: 702, typeID: 11 }] });
+  const calls = [];
+  const Module = require("node:module");
+  const original = Module._load;
+  Module._load = function load(request, parent, isMain) {
+    if (String(request).endsWith("dogma/dogmaService")) return class { Handle_LoadAmmo(args) { calls.push(args); } };
+    return original.call(this, request, parent, isMain);
+  };
+  try {
+    const attached = { entity: { itemID: 99 }, session: {} };
+    assert.equal(ranges.pickAmmo({ characterID: 1 }, attached, 20_000), 1);
+    assert.deepEqual(calls[0], [99, [501], [702], 99]);
+    // Rate limited right after a swap.
+    assert.equal(ranges.pickAmmo({ characterID: 1 }, attached, 20_000), 0);
+    ranges._testing.lastSwap.clear();
+    // Close in: the loaded short-range charge already reaches and hits hardest.
+    assert.equal(ranges.pickAmmo({ characterID: 1 }, attached, 2_000), 0);
+  } finally {
+    Module._load = original;
+  }
+});
+
+test("a player naming a bot in local gets an answer from that bot", () => {
+  const Module = require("node:module");
+  const original = Module._load;
+  const heard = [];
+  Module._load = function load(request, parent, isMain) {
+    if (request === "./playerBotRuntime") return { getBotByCharacterID: (id) => (id >= 100 ? { characterID: id } : null), getPlanningRoster: () => [{ characterID: 100, characterName: "Zed Arkon" }, { characterID: 101, characterName: "Mira Vos" }] };
+    if (request === "./playerBotSpaceRuntime") return { getBotPresenceInfo: () => ({ solarSystemID: 5 }) };
+    if (request === "./playerBotChatRuntime") return {
+      onMentioned: async (bot) => heard.push(["mention", bot.characterID]),
+      onPlayerLocal: async (bot) => heard.push(["local", bot.characterID]),
+      onPrivateMessage: async (bot, details) => heard.push(["pm", bot.characterID, details.roomName]),
+      _testing: { said: new Map() },
+    };
+    return original.call(this, request, parent, isMain);
+  };
+  try {
+    bridge._testing.onLocalMessage({ authorCharacterID: 7, solarSystemID: 5, message: "mira you're dead" });
+    assert.deepEqual(heard.pop(), ["mention", 101]);
+    bridge._testing.onChannelMessage({ roomName: "private_7_100", entry: { characterID: 7, message: "hey" } });
+    assert.deepEqual(heard.pop(), ["pm", 100, "private_7_100"]);
+    // Bots talking to each other in private do not loop.
+    bridge._testing.onChannelMessage({ roomName: "private_100_101", entry: { characterID: 100, message: "hey" } });
+    assert.equal(heard.length, 0);
+  } finally {
+    Module._load = original;
+  }
+});
+
+test("a lost ship starts a grudge hunt for three days", () => {
+  fightBack._testing.reset();
+  const deps = fightBack._testing.deps;
+  const saved = deps.bots;
+  deps.bots = () => ({ getBotByCharacterID: () => null });
+  try {
+    assert.equal(fightBack.noteLoss({ characterID: 1, corporationID: 9 }, 77), true);
+    assert.deepEqual(fightBack._testing.huntingCorporations(77), [9]);
+    assert.deepEqual(fightBack._testing.huntingCorporations(77, Date.now() + 4 * 24 * 3_600_000), []);
+  } finally {
+    deps.bots = saved;
+  }
+});

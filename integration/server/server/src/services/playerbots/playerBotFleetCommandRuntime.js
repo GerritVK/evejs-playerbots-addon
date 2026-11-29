@@ -1691,9 +1691,14 @@ function chooseTarget(context, escort) {
   return rats[0] || null;
 }
 
-// Drones need a pilot within their control range (20 km before skills).
-function droneControlRange() {
-  return DRONE_CONTROL_RANGE_METERS;
+// Drones need a pilot within their control range: 20 km before skills,
+// more with Drone Avionics (Dogma, playerBotCombatRangeRuntime).
+function rangeProfile(bot, shipID, entity) {
+  try { return require("./playerBotCombatRangeRuntime").profile(bot, shipID, entity); } catch (_) { return null; }
+}
+
+function droneControlRange(ranges = null) {
+  return (ranges && ranges.droneControlRange) || DRONE_CONTROL_RANGE_METERS;
 }
 
 function workCombat(context, escort) {
@@ -1723,12 +1728,13 @@ function workCombat(context, escort) {
   }
   const targetID = positive(target.itemID);
   const targetDistance = distanceBetween(entity, target);
-  const lockRange = Math.max(5_000, Number(entity.maxTargetRange) || 30_000);
+  const ranges = rangeProfile(bot, shipID, entity);
+  const lockRange = Math.max(5_000, (ranges && ranges.lockRange) || Number(entity.maxTargetRange) || 30_000);
   // Guns and launchers set how close to fly; drones alone fight from further out.
   const gunRange = weaponReach(bot, shipID);
   const reach = gunRange
     ? Math.max(1_000, Math.min(lockRange * 0.85, gunRange))
-    : Math.max(5_000, Math.min(lockRange * 0.85, droneControlRange() * 0.85));
+    : Math.max(5_000, Math.min(lockRange * 0.85, droneControlRange(ranges) * 0.85));
   if (escort) {
     keepNear(bot, attached, commander.shipID, FOLLOW_RANGE.escort);
   } else if (targetDistance > reach) {
@@ -1751,7 +1757,7 @@ function workCombat(context, escort) {
   // Drones.
   let drones = combatDrones();
   const bay = droneStacks(bot, shipID, false);
-  if (drones.length < MAX_LAUNCHED_DRONES && bay.length && targetDistance <= droneControlRange()) {
+  if (drones.length < MAX_LAUNCHED_DRONES && bay.length && targetDistance <= droneControlRange(ranges)) {
     launchDrones(session, bay, MAX_LAUNCHED_DRONES - drones.length);
     drones = combatDrones();
   }
@@ -1761,7 +1767,8 @@ function workCombat(context, escort) {
   }
   // Fighters.
   const fighters = useFighters(bot, attached, targetID);
-  // Guns and launchers.
+  // Guns and launchers, with the charge that reaches.
+  try { require("./playerBotCombatRangeRuntime").pickAmmo(bot, attached, targetDistance); } catch (_) { /* keeps the loaded charge */ }
   const weapons = fireWeapons(bot, attached, targetID);
   setStage(operation, "engaging", `Engaging ${String(target.itemName || target.name || "rat").slice(0, 60)} (${targetID}) with ${drones.length} drone(s)${fighters ? `, ${fighters} fighter squadron(s)` : ""}${weapons ? `, ${weapons} weapon(s)` : ""}.`, kit);
   void state;
@@ -1771,6 +1778,11 @@ function workCombat(context, escort) {
 // The shortest useful range of the fitted guns and launchers (optimal plus
 // half the falloff), or 0 when the ship has none.
 function weaponReach(bot, shipID) {
+  // Dogma's numbers (skills, hull bonuses, charges; missiles included).
+  try {
+    const ranges = require("./playerBotCombatRangeRuntime").profile(bot, shipID);
+    if (ranges && ranges.weapons.length) return ranges.weaponRange;
+  } catch (_) { /* fall back to the module's base numbers */ }
   const fitting = deps.fitting();
   const items = deps.itemStore().listCharacterItems(bot.characterID, { locationID: shipID });
   let best = 0;

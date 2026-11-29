@@ -618,6 +618,38 @@ function createDashboardServer(options = {}) {
         logo: typeof body.logo === "string" ? body.logo.slice(0, 600_000) : "",
       });
     }
+    // The optional LLM brain container (addons/playerbots/brain).
+    if (url.pathname === "/api/brain" || url.pathname === "/api/brain-pause") {
+      const brainURL = String(process.env.EVEJS_PLAYER_BOTS_BRAIN_URL || "").replace(/\/+$/, "");
+      if (!brainURL) {
+        send(response, 200, "application/json; charset=utf-8", JSON.stringify({ configured: false }));
+        return;
+      }
+      const isPause = url.pathname === "/api/brain-pause";
+      if (request.method !== (isPause ? "POST" : "GET")) {
+        send(response, 405, "text/plain; charset=utf-8", "Method not allowed.", { allow: isPause ? "POST" : "GET" });
+        return;
+      }
+      if (isPause && !isSameOriginRequest(request)) {
+        send(response, 403, "application/json; charset=utf-8", JSON.stringify({ error: "Cross-origin dashboard commands are blocked." }));
+        return;
+      }
+      const body = isPause ? await readJsonBody(request) : null;
+      try {
+        const upstream = await fetchImpl(`${brainURL}${isPause ? "/v1/pause" : "/v1/overview"}`, {
+          method: isPause ? "POST" : "GET",
+          headers: { accept: "application/json", "content-type": "application/json" },
+          body: isPause ? JSON.stringify({ paused: body && body.paused === true }) : undefined,
+          signal: timeoutSignal(5_000),
+        });
+        const payload = Buffer.from(await upstream.arrayBuffer());
+        if (payload.length > MAX_PROXY_BYTES) throw new Error("too large");
+        send(response, upstream.status, "application/json; charset=utf-8", payload);
+      } catch (error) {
+        send(response, 200, "application/json; charset=utf-8", JSON.stringify({ configured: true, reachable: false, error: String(error && error.message || error).slice(0, 160) }));
+      }
+      return;
+    }
     if (url.pathname === "/api/reputation") {
       if (request.method !== "GET") {
         send(response, 405, "text/plain; charset=utf-8", "Method not allowed.", { allow: "GET" });

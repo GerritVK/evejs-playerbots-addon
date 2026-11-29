@@ -372,8 +372,9 @@ async function advanceFleetAttack(operation, bot, dependencies = {}) {
   if (!Number.isFinite(distance)) return { delayMs: COMBAT_POLL_MS };
   const effectiveDroneRange = Math.max(1_000, Math.min(15_000,
     Number(fit.droneAttackRange) || 15_000,
-    Number(fit.droneControlRange) || 15_000));
-  const maxTargetRange = Math.max(1_000, Number(entity.maxTargetRange) || effectiveDroneRange);
+    Number(fit.droneControlRange) || 15_000,
+    Number(fit.weaponRange) > 0 ? Number(fit.weaponRange) : Infinity));
+  const maxTargetRange = Math.max(1_000, Number(fit.lockRange) || Number(entity.maxTargetRange) || effectiveDroneRange);
   const approachRange = Math.max(1_000, Math.min(effectiveDroneRange * 0.7, maxTargetRange * 0.8));
   if (distance > WARP_RANGE_METERS) {
     const warp = kit.space.warp(bot, Number(target.itemID));

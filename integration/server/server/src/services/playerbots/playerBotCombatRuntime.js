@@ -2153,6 +2153,8 @@ async function advanceCombat(operation, bot, kit) {
       DRONE_ATTACK_RANGE_METERS,
       Number(fit.droneAttackRange) || DRONE_ATTACK_RANGE_METERS,
       Number(fit.droneControlRange) || DRONE_ATTACK_RANGE_METERS,
+      Number(fit.weaponRange) > 0 ? Number(fit.weaponRange) : Infinity,
+      Number(fit.lockRange) > 0 ? Number(fit.lockRange) * 0.9 : Infinity,
     ));
     if (targetDistance > effectiveDroneRange * 0.8) {
       const moved = space.approach(bot, activeTarget.itemID, Math.min(APPROACH_RANGE_METERS, effectiveDroneRange * 0.7));

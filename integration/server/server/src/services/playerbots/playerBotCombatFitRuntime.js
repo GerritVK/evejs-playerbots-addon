@@ -98,7 +98,10 @@ function buildCombatFitSnapshot(bot, entity, state = {}) {
     const type = require("../inventory/itemTypeRegistry").resolveItemByTypeID(Number(item.typeID)) || {};
     return total + Math.max(0, Number(type.volume) || 0) * itemUnits(item);
   }, 0);
-  const droneRanges = availableDrones.map((item) => Math.max(
+  // The drones' own guns reach a kilometre or two; how far the pilot can
+  // send them is the control range. Positioning used the guns' reach and
+  // bots crawled to ~1 km before engaging.
+  const droneWeaponRanges = availableDrones.map((item) => Math.max(
     Number(fitting.getTypeAttributeValue(item.typeID, "entityAttackRange")) || 0,
     Number(fitting.getTypeAttributeValue(item.typeID, "maxRange")) || 0,
   )).filter((value) => value > 0);
@@ -129,7 +132,11 @@ function buildCombatFitSnapshot(bot, entity, state = {}) {
     droneBandwidth,
     droneVolume,
     droneControlRange: attributeValue(attributes, "droneControlDistance", 20_000),
-    droneAttackRange: droneRanges.length ? Math.min(...droneRanges) : 0,
+    droneAttackRange: droneWeaponRanges.length ? attributeValue(attributes, "droneControlDistance", 20_000) : 0,
+    droneWeaponRange: droneWeaponRanges.length ? Math.min(...droneWeaponRanges) : 0,
+    lockRange: 0,
+    weaponRange: 0,
+    engageRange: 0,
     shieldCapacity,
     shieldPeakRecharge,
     armorHP: attributeValue(attributes, "armorHP", 0),
@@ -151,6 +158,14 @@ function buildCombatFitSnapshot(bot, entity, state = {}) {
     warpScrambleStatus: Number(state.warpScrambleStatus) || 0,
   };
 
+  try {
+    const ranges = require("./playerBotCombatRangeRuntime").profile(bot, shipID, entity);
+    if (ranges) {
+      fit.lockRange = ranges.lockRange;
+      fit.weaponRange = ranges.weaponRange;
+      fit.engageRange = ranges.engageRange;
+    }
+  } catch (_) { /* ranges fall back to drone control */ }
   const availableBandwidth = attributeValue(attributes, "droneBandwidth", 0);
   const droneCapacity = attributeValue(attributes, "droneCapacity", 0);
   const maxActiveDrones = attributeValue(attributes, "maxActiveDrones", 0);
@@ -172,13 +187,13 @@ function buildCombatFitSnapshot(bot, entity, state = {}) {
     (!requiredDroneBandwidth || availableBandwidth >= requiredDroneBandwidth) &&
     (!fit.requiredDrones || maxActiveDrones >= fit.requiredDrones);
   fit.ready = fit.droneSetReady && fit.droneCapacityReady && fit.ammunitionReady && fit.capacitorStable &&
-    fit.droneAttackRange > 0 && fit.droneControlRange > 0 && Object.keys(resistances).length === 4;
+    (fit.droneAttackRange > 0 || fit.weaponRange > 0) && fit.droneControlRange > 0 && Object.keys(resistances).length === 4;
   fit.readinessProblems = [];
   if (!fit.droneSetReady) fit.readinessProblems.push("required combat drones are missing from the drone bay");
   if (!fit.droneCapacityReady) fit.readinessProblems.push("drone bandwidth, bay volume or active-drone skill is insufficient");
   if (!fit.ammunitionReady) fit.readinessProblems.push(...cap.problems);
   if (!fit.capacitorStable) fit.readinessProblems.push("active module capacitor demand exceeds the ship's conservative peak recharge");
-  if (!fit.droneAttackRange) fit.readinessProblems.push("Dogma has no attack range for the fitted combat drones");
+  if (!fit.droneAttackRange && !fit.weaponRange) fit.readinessProblems.push("Dogma has no attack range for the fitted combat drones or weapons");
   if (!fit.droneControlRange) fit.readinessProblems.push("Dogma has no drone control range for the active ship");
   if (Object.keys(resistances).length !== 4) fit.readinessProblems.push("the ship's shield resistances are incomplete in Dogma");
   return { success: true, fit };

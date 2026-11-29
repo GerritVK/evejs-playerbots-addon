@@ -25,11 +25,21 @@
 //   BRAIN_CONCURRENCY (2)  BRAIN_PULL_MODEL (1: pull the model on start)
 
 const http = require("node:http");
+const memory = require("./memory");
+const prompts = require("./prompts");
+const filter = require("./filter");
 
 const PORT = Number(process.env.BRAIN_PORT) || 26010;
 const OLLAMA = String(process.env.BRAIN_OLLAMA_URL || process.env.OLLAMA_URL || "http://playerbots-ollama:11434").replace(/\/+$/, "");
+// Decisions (jobs, corp strategy, personas) and chat can use different models.
 const MODEL = process.env.BRAIN_MODEL || "qwen2.5:14b";
-const LINE_TIMEOUT_MS = Number(process.env.BRAIN_LINE_TIMEOUT_MS) || 2_500;
+const CHAT_MODEL = process.env.BRAIN_CHAT_MODEL || MODEL;
+// A 27B chat model may need loading back in after decisions ran on another
+// model, so a line may take several seconds.
+const LINE_TIMEOUT_MS = Number(process.env.BRAIN_LINE_TIMEOUT_MS) || 8_000;
+// Job picks are batched every few minutes so the GPU does not swap models
+// back and forth for every snapshot.
+const JOB_DECISION_MS = Number(process.env.BRAIN_JOB_DECISION_MS) || 180_000;
 const DECISION_TIMEOUT_MS = Number(process.env.BRAIN_DECISION_TIMEOUT_MS) || 30_000;
 // The model leaves the GPU after this long without requests.
 const KEEP_ALIVE = process.env.BRAIN_KEEP_ALIVE || "10m";
@@ -49,8 +59,18 @@ const HEADERS = { "content-type": "application/json", ...(API_KEY ? { authorizat
 const state = {
   modelReady: false, pulling: false, lastSnapshot: null, served: 0, failed: 0,
   paused: false, pausedBy: null, pending: [], thinking: false,
-  lastCorpStrategyAt: 0, lastBanterBySystem: new Map(), decided: 0,
+  lastCorpStrategyAt: 0, lastJobsAt: 0, lastBanterBySystem: new Map(), decided: 0,
+  manualPause: false, recentLines: [], recentDecisions: [], filtered: 0, personasPending: new Set(),
 };
+
+function remember(list, entry, limit = 40) {
+  list.push({ at: new Date().toISOString(), ...entry });
+  if (list.length > limit) list.splice(0, list.length - limit);
+}
+
+function isPaused() {
+  return state.manualPause || state.paused;
+}
 
 const KIND_PROMPTS = {
   aid: "You were just attacked. Call your corporation mates in for help, naming the system.",
@@ -87,15 +107,62 @@ function clean(text) {
   return line.replace(/^["'`]+|["'`]+$/g, "").replace(/\s+/g, " ").slice(0, 160);
 }
 
+// What the bot knows about the player it is talking to.
+function memoryFor(event) {
+  const c = event.context || {};
+  const playerID = Number(c.playerID || event.playerID) || 0;
+  return {
+    persona: memory.persona(event.characterID),
+    relation: playerID ? memory.relation(event.characterID, playerID, c.allied === true) : (c.allied ? { kind: "ally" } : null),
+    conversation: playerID ? memory.conversation(event.characterID, playerID) : [],
+    intel: event.persona && event.persona.corporationID ? memory.corpIntel(event.persona.corporationID, 3) : [],
+  };
+}
+
 async function writeLine(event) {
+  ensurePersona(event);
   const result = await ollama("/api/generate", {
-    model: MODEL,
-    prompt: prompt(event),
+    model: CHAT_MODEL,
+    prompt: prompts.chatPrompt(event, memoryFor(event)),
     stream: false,
-    options: { num_predict: 48, temperature: 0.9, top_p: 0.9 },
+    options: { num_predict: 64, temperature: 0.95, top_p: 0.9 },
     keep_alive: KEEP_ALIVE,
   }, LINE_TIMEOUT_MS);
-  return clean(result && result.response);
+  const text = clean(result && result.response);
+  if (!text) return "";
+  if (!filter.allowed(text)) {
+    state.filtered += 1;
+    return "";
+  }
+  const c = event.context || {};
+  const playerID = Number(c.playerID) || 0;
+  if (playerID) {
+    if (c.heard) memory.said(event.characterID, playerID, c.attacker || "them", c.heard);
+    memory.said(event.characterID, playerID, "you", text);
+  }
+  remember(state.recentLines, { characterID: event.characterID, name: (event.persona || {}).name, kind: event.kind, text });
+  return text;
+}
+
+// A personality for each bot, made once by the decision model and kept.
+function ensurePersona(event) {
+  const id = Number(event.characterID) || 0;
+  if (!id || memory.persona(id) || state.personasPending.has(id)) return;
+  state.personasPending.add(id);
+  askJSON(prompts.personaPrompt(event.persona || {}), 80)
+    .then((answer) => { if (answer && answer.temper) memory.setPersona(id, answer); })
+    .catch(() => {})
+    .finally(() => state.personasPending.delete(id));
+}
+
+// Game events the server reports: they feed memory and the threat rules.
+function learn(events) {
+  for (const event of events) {
+    if (event.type === "attacked" && event.attackerCharacterID) memory.attacked(event.characterID, event.attackerCharacterID, event.attackerName);
+    if (event.type === "loss" && event.killerCharacterID) memory.killedBy(event.characterID, event.killerCharacterID, event.killerName);
+    if (event.type === "kill" && event.victimCharacterID) memory.killed(event.characterID, event.victimCharacterID, event.victimName);
+    if (event.type === "sighting" && event.corporationID) memory.sighting(event.corporationID, event.playerCharacterID, event.playerName, event.systemID);
+  }
 }
 
 // Run at most CONCURRENCY generations at once.
@@ -131,6 +198,7 @@ function decide(events, snapshot) {
 
 // Ask the model for JSON; null when it cannot answer in time or well.
 async function askJSON(promptText, maxTokens) {
+  if (isPaused()) return null;
   const result = await ollama("/api/generate", {
     model: MODEL, prompt: promptText, stream: false, format: "json",
     options: { num_predict: maxTokens, temperature: 0.4 }, keep_alive: KEEP_ALIVE,
@@ -151,7 +219,10 @@ async function chooseJobs(snapshot) {
       'Answer JSON only: {"jobs":[{"id":123,"kind":"mining"}]}',
     ].join("\n"), 400);
     for (const job of (answer && answer.jobs) || []) {
-      if (WORK_KINDS.includes(String(job.kind))) state.pending.push({ type: "assign", characterID: Number(job.id), kind: String(job.kind) });
+      if (WORK_KINDS.includes(String(job.kind))) {
+        state.pending.push({ type: "assign", characterID: Number(job.id), kind: String(job.kind) });
+        remember(state.recentDecisions, { type: "assign", characterID: Number(job.id), kind: String(job.kind) });
+      }
     }
     state.decided += batch.length;
   }
@@ -170,7 +241,10 @@ async function corpStrategy(snapshot) {
     ].join("\n"), 600);
     for (const corp of (answer && answer.corporations) || []) {
       const ids = (corp.priorities || []).map(String).filter((id) => PRIORITY_IDS.includes(id)).slice(0, 4);
-      if (ids.length) state.pending.push({ type: "corp-priorities", corporationID: Number(corp.id), priorityIDs: ids });
+      if (ids.length) {
+        state.pending.push({ type: "corp-priorities", corporationID: Number(corp.id), priorityIDs: ids });
+        remember(state.recentDecisions, { type: "corp-priorities", corporationID: Number(corp.id), priorityIDs: ids });
+      }
     }
   }
 }
@@ -193,16 +267,23 @@ async function banter(snapshot) {
       "Write a two-line exchange, casual player banter, under 100 characters each, no slurs.",
       'Answer JSON only: {"first":"...","second":"..."}',
     ].join("\n"), 120);
-    if (answer && answer.first) state.pending.push({ type: "say", characterID: a.characterID, text: clean(answer.first) });
-    if (answer && answer.second) state.pending.push({ type: "say", characterID: b.characterID, text: clean(answer.second) });
+    for (const [who, text] of [[a, answer && answer.first], [b, answer && answer.second]]) {
+      const line = clean(text);
+      if (!line || !filter.allowed(line)) continue;
+      state.pending.push({ type: "say", characterID: who.characterID, text: line });
+      remember(state.recentLines, { characterID: who.characterID, name: who.name, kind: "banter", text: line });
+    }
   }
 }
 
 async function think(snapshot) {
-  if (state.thinking || state.paused || !state.modelReady || !snapshot) return;
+  if (state.thinking || isPaused() || !state.modelReady || !snapshot) return;
   state.thinking = true;
   try {
-    await chooseJobs(snapshot);
+    if (Date.now() - state.lastJobsAt >= JOB_DECISION_MS) {
+      state.lastJobsAt = Date.now();
+      await chooseJobs(snapshot);
+    }
     if (Date.now() - state.lastCorpStrategyAt >= CORP_STRATEGY_MS) {
       state.lastCorpStrategyAt = Date.now();
       await corpStrategy(snapshot);
@@ -231,11 +312,12 @@ async function checkPause() {
 
 async function handleEvents(body) {
   const events = Array.isArray(body && body.events) ? body.events.slice(0, 64) : [];
+  learn(events);
   if (body && body.snapshot) {
     state.lastSnapshot = body.snapshot;
     think(body.snapshot).catch(() => {});
   }
-  const lines = state.modelReady && !state.paused
+  const lines = state.modelReady && !isPaused()
     ? await mapLimited(events.filter((event) => event.type === "line"), async (event) => {
       const text = await writeLine(event);
       return text ? { eventID: event.id, text } : null;
@@ -243,7 +325,20 @@ async function handleEvents(body) {
     : [];
   state.served += lines.length;
   const commands = [...decide(events, state.lastSnapshot), ...state.pending.splice(0, 400)];
-  return { lines, commands, brain: { online: state.modelReady && !state.paused, pausedBy: state.pausedBy } };
+  return { lines, commands, brain: { online: state.modelReady && !isPaused(), pausedBy: state.manualPause ? "dashboard" : state.pausedBy } };
+}
+
+// The dashboard's view of the brain.
+function overview() {
+  return {
+    model: MODEL, chatModel: CHAT_MODEL, ollama: OLLAMA, modelReady: state.modelReady,
+    online: state.modelReady && !isPaused(), paused: isPaused(), pausedBy: state.manualPause ? "dashboard" : state.pausedBy,
+    served: state.served, decided: state.decided, filtered: state.filtered, failed: state.failed, pending: state.pending.length,
+    memory: memory.stats(), memoryFile: memory.FILE,
+    recentLines: state.recentLines.slice(-25).reverse(),
+    recentDecisions: state.recentDecisions.slice(-25).reverse(),
+    grudges: memory.topGrudges(20),
+  };
 }
 
 
@@ -252,10 +347,12 @@ async function ensureModel() {
   state.pulling = true;
   try {
     const tags = await fetch(`${OLLAMA}/api/tags`, { headers: HEADERS, signal: AbortSignal.timeout(5_000) }).then((r) => r.json());
-    const have = (tags.models || []).some((m) => String(m.name || "").startsWith(MODEL));
-    if (!have && process.env.BRAIN_PULL_MODEL !== "0") {
-      console.log(`[brain] pulling ${MODEL} ...`);
-      await ollama("/api/pull", { name: MODEL, stream: false }, 60 * 60_000);
+    for (const name of [...new Set([MODEL, CHAT_MODEL])]) {
+      const have = (tags.models || []).some((m) => String(m.name || "").startsWith(name));
+      if (!have && process.env.BRAIN_PULL_MODEL !== "0") {
+        console.log(`[brain] pulling ${name} ...`);
+        await ollama("/api/pull", { name, stream: false }, 60 * 60_000);
+      }
     }
     // Warm the model so the first line is fast.
     await ollama("/api/generate", { model: MODEL, prompt: "o7", stream: false, options: { num_predict: 1 }, keep_alive: KEEP_ALIVE }, 300_000);
@@ -278,6 +375,16 @@ const server = http.createServer((request, response) => {
     return send(200, { ok: true, model: MODEL, ollama: OLLAMA, modelReady: state.modelReady, paused: state.paused, pausedBy: state.pausedBy,
       served: state.served, decided: state.decided, pending: state.pending.length, failed: state.failed });
   }
+  if (request.method === "GET" && request.url === "/v1/overview") return send(200, overview());
+  if (request.method === "POST" && request.url === "/v1/pause") {
+    let raw = "";
+    request.on("data", (chunk) => { raw += chunk; });
+    request.on("end", () => {
+      try { state.manualPause = JSON.parse(raw || "{}").paused === true; } catch (_) { /* keep */ }
+      send(200, { paused: isPaused(), manualPause: state.manualPause });
+    });
+    return undefined;
+  }
   if (request.method === "POST" && request.url === "/v1/events") {
     let raw = "";
     request.on("data", (chunk) => { raw += chunk; if (raw.length > 2_000_000) request.destroy(); });
@@ -295,9 +402,12 @@ const server = http.createServer((request, response) => {
 
 if (require.main === module) {
   server.listen(PORT, "0.0.0.0", () => console.log(`[brain] listening on ${PORT}, model ${MODEL} at ${OLLAMA}`));
+  memory.load();
+  setInterval(() => memory.save(), 30_000).unref();
+  for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => { memory.save(true); process.exit(0); });
   ensureModel();
   checkPause();
   setInterval(checkPause, 30_000).unref();
 }
 
-module.exports = { prompt, clean, decide, handleEvents, checkPause, chooseJobs, corpStrategy, banter, state };
+module.exports = { prompt, clean, decide, handleEvents, checkPause, chooseJobs, corpStrategy, banter, overview, learn, memoryFor, state };

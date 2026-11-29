@@ -4593,6 +4593,12 @@ const HANDLERS = {
     block,
     finish,
   }),
+  hunt: (operation, bot) => require("./playerBotFightBackRuntime").advanceHunt(operation, bot, {
+    travelToSystem: (current, actor, systemID) => travelToSystem(current, actor, systemID),
+    record,
+    save: saveOperation,
+    finish,
+  }),
   gather: (operation, bot) => require("./playerBotGatheringRuntime").advance(operation, bot, {
     space: getSpace(),
     inventory: getInventory(),
@@ -5208,6 +5214,20 @@ function startGathering(botQuery, plan) {
   record(operation, `Gathering ${plan.kind} for the corporation's industry plan.`);
   saveOperation(operation);
   return { success: true, operation, message: `${bot.characterName} is gathering ${plan.kind} (operation ${operation.operationID}).` };
+}
+
+// Grudge hunt: fly after a pilot who killed one of the corporation's ships.
+function startHunt(botQuery, targetCharacterID, targetSystemID) {
+  const bot = getPlayerBots().resolveBot(botQuery);
+  const refusal = assertCanStart(bot);
+  if (refusal) return { success: false, message: refusal };
+  const target = normalizePositiveInteger(targetCharacterID);
+  const systemID = normalizePositiveInteger(targetSystemID);
+  if (!target || !systemID) return { success: false, message: "Hunt needs a target and a system." };
+  const operation = baseOperation("hunt", bot, { stage: "to-system", targetCharacterID: target, targetSystemID: systemID, follows: 0, autonomous: true });
+  record(operation, `Hunting pilot ${target}, last seen in system ${systemID}.`);
+  saveOperation(operation);
+  return { success: true, operation, message: `${bot.characterName} is hunting pilot ${target}.` };
 }
 
 function startAllianceCourier(botQuery, contractID, options = {}) {
@@ -6843,6 +6863,7 @@ module.exports = {
   requiredSkillsForType,
   startIndustryChain,
   startGathering,
+  startHunt,
   startAgentMission,
   startCombat,
   startSovereignty,

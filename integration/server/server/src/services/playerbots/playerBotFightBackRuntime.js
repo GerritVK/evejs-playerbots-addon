@@ -43,10 +43,97 @@ const deps = {
   chat: lazy("./playerBotChatRuntime"),
   itemStore: lazy("../inventory/itemStore"),
   fitting: lazy("../fitting/liveFittingState"),
+  ranges: lazy("./playerBotCombatRangeRuntime"),
 };
 
 const lastEngage = new Map(); // `${botID}:${targetID}` -> ms
 let lastScanAt = 0;
+
+// Grudge hunts: a pilot who destroys a bot's ship is hunted by that
+// corporation's fighters while within HUNT_JUMPS of its home, for HUNT_MS.
+const HUNT_MS = 3 * 24 * 60 * 60_000;
+const HUNT_JUMPS = 5;
+const WARN_JUMPS = 3;
+const MAX_HUNT_DISPATCH = 4;
+const HUNT_OPERATION_MS = 30 * 60_000;
+const WARN_EVERY_MS = 10 * 60_000;
+const HUNTS_ROW = "/_playerBotHunts";
+let hunts = null; // playerCharacterID -> { corporations: { corpID: untilMs } }
+const lastWarn = new Map(); // `${corp}:${player}` -> ms
+const lastRecall = new Map(); // botID -> ms
+const RECALL_EVERY_MS = 60_000;
+
+function huntStore() {
+  return require("../../gameStore/tableRepository").createTableRepository("service:playerbots", { strict: true });
+}
+
+function loadHunts() {
+  if (hunts) return hunts;
+  hunts = {};
+  try {
+    const repo = huntStore();
+    repo.ensureTable("playerBots");
+    const result = repo.read("playerBots", HUNTS_ROW);
+    if (result.success && result.data && typeof result.data === "object") hunts = result.data;
+  } catch (_) { hunts = {}; }
+  return hunts;
+}
+
+function saveHunts() {
+  try { huntStore().write("playerBots", HUNTS_ROW, hunts || {}); } catch (_) { /* in memory until next save */ }
+}
+
+// A bot lost its ship to this pilot: its corporation hunts them.
+function noteLoss(bot, killerCharacterID) {
+  const killer = positive(killerCharacterID);
+  const corporationID = positive(bot && bot.corporationID);
+  if (!killer || !corporationID || deps.bots().getBotByCharacterID(killer)) return false;
+  const all = loadHunts();
+  all[String(killer)] ||= { corporations: {} };
+  all[String(killer)].corporations[String(corporationID)] = Date.now() + HUNT_MS;
+  saveHunts();
+  return true;
+}
+
+function huntingCorporations(playerCharacterID, now = Date.now()) {
+  const entry = loadHunts()[String(positive(playerCharacterID))];
+  if (!entry) return [];
+  return Object.entries(entry.corporations || {}).filter(([, until]) => Number(until) > now).map(([id]) => positive(id));
+}
+
+// Systems within `hops` jumps of a corporation's territory or, failing that,
+// its home station. Cached for a minute per corporation.
+const reachCache = new Map();
+function homeReach(corporationID, hops) {
+  const key = `${corporationID}:${hops}`;
+  const cached = reachCache.get(key);
+  if (cached && Date.now() - cached.at < 60_000) return cached.systems;
+  let systems = null;
+  try { systems = deps.claims().systemsNearTerritory(corporationID, hops); } catch (_) { systems = null; }
+  if (!systems || !systems.size) {
+    try {
+      const depot = require("./playerBotCorpDepositRuntime").resolveDepot(corporationID);
+      const station = depot && require("../../space/worldData").getStationByID(depot.stationID);
+      const home = positive(station && station.solarSystemID);
+      if (home) {
+        const neighbours = require("./playerBotQuietTravelRuntime")._testing.neighbours;
+        systems = new Set([home]);
+        let frontier = [home];
+        for (let hop = 0; hop < hops && frontier.length; hop += 1) {
+          const next = [];
+          for (const id of frontier) for (const other of neighbours(id)) if (!systems.has(other)) { systems.add(other); next.push(other); }
+          frontier = next;
+        }
+      }
+    } catch (_) { systems = null; }
+  }
+  reachCache.set(key, { at: Date.now(), systems: systems || new Set() });
+  return systems || new Set();
+}
+
+function nearHome(corporationID, systemID, hops) {
+  return homeReach(positive(corporationID), hops).has(positive(systemID));
+}
 
 function enabled() {
   return String(process.env.EVEJS_PLAYER_BOTS_FIGHT_BACK || "1").trim() !== "0";
@@ -94,9 +181,18 @@ function engage(bot, targetEntityID, options = {}) {
   if (!kit.armed) return { engaged: false, reason: "unarmed" };
   lastEngage.set(key, Date.now());
   const session = attached.session;
-  try { deps.space().lockTarget(bot, targetID); } catch (_) { /* a lock may already be running */ }
+  // Ranges from Dogma: skills, hull, modules and loaded charges.
+  let ranges = null;
+  try { ranges = deps.ranges().profile(bot, attached.entity.itemID, attached.entity); } catch (_) { ranges = null; }
+  let distance = null;
+  try { distance = deps.space().getSpaceState(bot).distanceTo(targetID); } catch (_) { distance = null; }
+  const far = (limit) => Number.isFinite(distance) && limit > 0 && distance > limit;
+  if (!far(ranges && ranges.lockRange)) {
+    try { deps.space().lockTarget(bot, targetID); } catch (_) { /* a lock may already be running */ }
+  }
+  try { deps.ranges().pickAmmo(bot, attached, Number.isFinite(distance) ? Math.min(distance, (ranges && ranges.orbitRange) || distance) : 0); } catch (_) { /* keeps the loaded charge */ }
   let drones = deps.combat().getControlledDrones(attached.scene, attached.entity.itemID);
-  if (!drones.length && kit.drones) {
+  if (!drones.length && kit.drones && !far(ranges && ranges.droneControlRange)) {
     try {
       const launched = deps.combat().launchDrones(bot, session, attached.scene, attached.entity.itemID);
       if (launched && launched.success) drones = launched.drones;
@@ -108,8 +204,10 @@ function engage(bot, targetEntityID, options = {}) {
   let weapons = 0;
   try { weapons = deps.fleet()._combatKit.fireWeapons(bot, attached, targetID); } catch (_) { weapons = 0; }
   // Evasive: orbit at weapons range (or drone control range) rather than sit.
-  const reach = Number(deps.fleet()._combatKit.weaponReach(bot, attached.entity.itemID)) || 0;
-  const range = Math.max(2_500, Math.min(60_000, reach ? reach * 0.8 : DEFAULT_ORBIT_METERS));
+  const reach = ranges ? 0 : Number(deps.fleet()._combatKit.weaponReach(bot, attached.entity.itemID)) || 0;
+  const range = ranges
+    ? Math.max(2_500, Math.min(60_000, ranges.orbitRange))
+    : Math.max(2_500, Math.min(60_000, reach ? reach * 0.8 : DEFAULT_ORBIT_METERS));
   try { deps.spaceRuntime().orbit(session, targetID, range); } catch (_) { /* movement is best effort */ }
   return { engaged: true, drones: drones.length, weapons, orbitMeters: Math.round(range) };
 }
@@ -135,6 +233,7 @@ function respond(bot, attacker, scene, operation) {
   try {
     require("./playerBotBrainBridge").noteEvent("attacked", {
       characterID: positive(bot.characterID), attackerCharacterID, systemID: positive(scene && scene.systemID),
+      attackerName: String(attacker.session && attacker.session.characterName || "").slice(0, 80),
       job: operation ? operation.kind : null,
     });
   } catch (_) { /* the brain is optional for decisions */ }
@@ -200,7 +299,11 @@ function findIntruders() {
         if (corporationID !== player.corporationID) hunters.add(corporationID);
       }
     }
-    out.push({ characterID, systemID, scene, shipID: positive(ship.itemID), player, ownerCorporations: hunters, openFire: isLowOrNull(systemID) });
+    // Grudge hunts open fire only where bots may start fights (low and null).
+    const hunting = !isLowOrNull(systemID) ? [] : huntingCorporations(characterID).filter((corporationID) =>
+      corporationID !== player.corporationID && nearHome(corporationID, systemID, HUNT_JUMPS));
+    out.push({ characterID, systemID, scene, shipID: positive(ship.itemID), player, ownerCorporations: hunters,
+      huntingCorporations: new Set(hunting), openFire: isLowOrNull(systemID) });
   }
   return out;
 }
@@ -208,8 +311,11 @@ function findIntruders() {
 function scanIntruders(now = Date.now()) {
   if (!enabled() || now - lastScanAt < SCAN_MS) return 0;
   lastScanAt = now;
+  // Kills and losses drive chat and grudge hunts with or without the brain.
+  try { require("./playerBotBrainBridge").pollKillmails(now); } catch (_) { /* optional */ }
   const intruders = findIntruders();
   if (!intruders.length) return 0;
+  try { warnAndDispatch(intruders, now); } catch (_) { /* warnings and hunts are best effort */ }
   const bySystem = new Map();
   for (const intruder of intruders) {
     if (!bySystem.has(intruder.systemID)) bySystem.set(intruder.systemID, []);
@@ -224,7 +330,7 @@ function scanIntruders(now = Date.now()) {
     if (!here) continue;
     const corporationID = positive(bot.corporationID);
     for (const intruder of here) {
-      const owner = intruder.ownerCorporations.has(corporationID);
+      const owner = intruder.ownerCorporations.has(corporationID) || intruder.huntingCorporations.has(corporationID);
       let hostile = false;
       if (intruder.openFire) {
         try { hostile = deps.grievance().isHostileCorporation(corporationID, intruder.player.corporationID); } catch (_) { hostile = false; }
@@ -251,9 +357,129 @@ function scanIntruders(now = Date.now()) {
   return engaged;
 }
 
+// Corp chat warnings for hostiles near home, miners pulled out of their way,
+// and hunting parties sent after grudge targets.
+function warnAndDispatch(intruders, now) {
+  const roster = deps.bots() && (typeof deps.bots().getPlanningRoster === "function" ? deps.bots().getPlanningRoster() : deps.bots().listBots());
+  const byCorp = new Map();
+  for (const bot of roster) {
+    const id = positive(bot.corporationID);
+    if (!id) continue;
+    if (!byCorp.has(id)) byCorp.set(id, []);
+    byCorp.get(id).push(bot);
+  }
+  for (const intruder of intruders) {
+    const concerned = new Set([...intruder.huntingCorporations, ...intruder.ownerCorporations]);
+    for (const [corporationID, members] of byCorp) {
+      if (corporationID === intruder.player.corporationID) continue;
+      let hostile = concerned.has(corporationID);
+      if (!hostile) {
+        try { hostile = deps.grievance().isHostileCorporation(corporationID, intruder.player.corporationID); } catch (_) { hostile = false; }
+      }
+      if (!hostile || !nearHome(corporationID, intruder.systemID, WARN_JUMPS)) continue;
+      const key = `${corporationID}:${intruder.characterID}`;
+      if (now - Number(lastWarn.get(key) || 0) >= WARN_EVERY_MS) {
+        lastWarn.set(key, now);
+        const speaker = members[0];
+        try { deps.chat().onSighting(speaker, { playerCharacterID: intruder.characterID, systemID: intruder.systemID }); } catch (_) { /* chat is best effort */ }
+        try { require("./playerBotBrainBridge").noteEvent("sighting", { corporationID, playerCharacterID: intruder.characterID, systemID: intruder.systemID }); } catch (_) { /* optional */ }
+      }
+      recallMiners(members, intruder);
+      if (intruder.huntingCorporations.has(corporationID)) dispatchHunters(members, intruder);
+    }
+  }
+}
+
+// Unarmed miners and haulers in the hostile's system leave, as players do.
+function recallMiners(members, intruder) {
+  for (const bot of members) {
+    const presence = deps.space().getBotPresenceInfo(bot);
+    if (!presence || !presence.inSpace || positive(presence.solarSystemID) !== intruder.systemID) continue;
+    const job = deps.operations().getOperation(bot.characterID);
+    if (!job || !["active", "holding"].includes(job.status) || !["mine", "haul", "sell", "pi-collect", "gather"].includes(job.kind)) continue;
+    let armed = false;
+    try { armed = armament(bot, deps.space().getActorSpace(bot)).armed; } catch (_) { armed = false; }
+    if (armed && job.kind === "mine") continue; // armed miners stand their ground
+    const id = positive(bot.characterID);
+    if (Date.now() - Number(lastRecall.get(id) || 0) < RECALL_EVERY_MS) continue;
+    lastRecall.set(id, Date.now());
+    try {
+      if (job.kind === "mine") deps.operations().setMiningIncomingThreat(bot.characterID, intruder.shipID, { action: "retreat", attackerCharacterID: intruder.characterID, receivedAtMs: Date.now() });
+      else deps.operations().requestThreatRetreat(bot.characterID, intruder.shipID, "hostile pilot in system");
+    } catch (_) { /* next scan */ }
+  }
+}
+
+// Send fighters from elsewhere in range after a grudge target.
+function dispatchHunters(members, intruder) {
+  let sent = 0;
+  for (const bot of members) {
+    if (sent >= MAX_HUNT_DISPATCH) break;
+    if (!["security", "piracy"].includes(bot.specialty) || bot.status === "paused" || bot.autonomyPaused === true) continue;
+    const job = deps.operations().getOperation(bot.characterID);
+    if (job && job.kind === "hunt" && ["active", "holding"].includes(job.status)) { sent += 1; continue; }
+    if (job && ["active", "holding"].includes(job.status) && !(job.kind === "combat" && !job.siteInstanceID)) continue;
+    const presence = deps.space().getBotPresenceInfo(bot);
+    const systemID = positive(presence && presence.solarSystemID);
+    if (!systemID || !nearHome(positive(bot.corporationID), systemID, HUNT_JUMPS)) continue;
+    try {
+      if (job && job.kind === "combat") deps.operations().stopOperation(bot.characterName);
+      const started = deps.operations().startHunt(bot.characterName, intruder.characterID, intruder.systemID);
+      if (started && started.success) sent += 1;
+    } catch (_) { /* next scan */ }
+  }
+}
+
+// The hunt operation: fly to the target's system, find and engage them,
+// follow them a few systems, give up after 30 minutes.
+async function advanceHunt(operation, bot, kit) {
+  const target = positive(operation.targetCharacterID);
+  const session = deps.sessions().findSessionByCharacterID(target);
+  const now = Date.now();
+  if (!session || !session._space || now - Date.parse(operation.createdAt || now) > HUNT_OPERATION_MS) {
+    return kit.finish(operation, session ? "Hunt called off: time is up." : "Hunt called off: the target logged off or docked.");
+  }
+  const targetSystemID = positive(session.solarsystemid2 || session.solarsystemid);
+  if (!isLowOrNull(targetSystemID)) return kit.finish(operation, "Hunt called off: the target fled to high security space.");
+  if (targetSystemID !== positive(operation.targetSystemID)) {
+    if (!nearHome(positive(bot.corporationID), targetSystemID, HUNT_JUMPS + 1) || Number(operation.follows || 0) >= 3) {
+      return kit.finish(operation, "Hunt called off: the target left our space.");
+    }
+    operation.follows = Number(operation.follows || 0) + 1;
+    operation.targetSystemID = targetSystemID;
+    operation.stage = "to-system";
+    kit.record(operation, `Target moved to system ${targetSystemID}; following.`);
+    kit.save(operation);
+  }
+  if (operation.stage === "to-system") {
+    const step = kit.travelToSystem(operation, bot, targetSystemID);
+    if (step) return step;
+    operation.stage = "engage";
+    kit.save(operation);
+  }
+  const state = deps.space().getSpaceState(bot);
+  if (!state.inSpace) {
+    const undocked = deps.space().undock(bot, { allowOverCapacityDeparture: true });
+    if (!undocked.success) return { delayMs: 10_000 };
+    return { delayMs: 5_000 };
+  }
+  const scene = deps.spaceRuntime().getSceneForSession(session);
+  const ship = scene && scene.getShipEntityForSession(session);
+  if (!ship) return { delayMs: 5_000 };
+  const distance = state.distanceTo(positive(ship.itemID));
+  if (distance !== null && distance > 150_000) {
+    try { deps.space().warp(bot, positive(ship.itemID)); } catch (_) { /* retried */ }
+    return { delayMs: 10_000 };
+  }
+  engage(bot, positive(ship.itemID), { force: true });
+  return { delayMs: 4_000 };
+}
+
 module.exports = {
+  advanceHunt,
   engage,
+  noteLoss,
   respond,
   scanIntruders,
-  _testing: { healthy, findIntruders, systemOwners, reset() { lastEngage.clear(); lastScanAt = 0; }, deps },
+  _testing: { healthy, findIntruders, systemOwners, huntingCorporations, nearHome, reset() { lastEngage.clear(); lastScanAt = 0; hunts = {}; lastWarn.clear(); lastRecall.clear(); reachCache.clear(); }, deps },
 };
