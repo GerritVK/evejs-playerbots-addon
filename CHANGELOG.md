@@ -5,6 +5,12 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Crowded-system deadlock fixed.** A system with more resident bots than
+  the per-system limit sent its idle pilots to relocate, but relocation was
+  only allowed once that many also *worked* there, so they sat docked. Now a
+  resident count over the limit is enough to move out. The Director page
+  names the exact reason a planned bot was passed over.
+
 - **Director process fixes.** Bots it plans are no longer held back by the
   old global work cap (the process keeps its own load-scaled cap); skipped
   bots show the real reason on the Director page; GM restocks with nothing to

@@ -2256,6 +2256,8 @@ async function runDirectorInternal(bots = [], options = {}) {
   };
   let assignmentAttempts = 0;
   const maxAttemptsPerPass = Number(options.maxAttempts) || MAX_DIRECTOR_ASSIGNMENT_ATTEMPTS_PER_PASS;
+  // Why a planned bot got nothing, for the director process's dashboard.
+  const skipped = (bot, why) => { if (options.skipReasons) options.skipReasons.set(Number(bot.characterID), why); };
   const maxCapacityRelocations = getMaxConcurrentCapacityRelocations();
   budget.switchStage("assignment");
   for (const bot of candidates) {
@@ -2281,7 +2283,7 @@ async function runDirectorInternal(bots = [], options = {}) {
     // thousands of pilots in crowded starter systems it made each pass take so
     // long that the pilots who could work were reached rarely or never.
     if (overSystemLimit && !needsMinimumProductiveWork &&
-        activeRelocations >= maxCapacityRelocations) continue;
+        activeRelocations >= maxCapacityRelocations) { skipped(bot, "crowded system, all relocation slots in use"); continue; }
     const escortAssignment = humanControlled ? null : chooseMiningEscortAssignment(bot);
     const coreInstallPlan = escortAssignment ? null : findCoreInstallPlan(structureRuntime, bot);
     const rawStructureMaintenancePlan = escortAssignment || coreInstallPlan ? null :
@@ -2332,7 +2334,7 @@ async function runDirectorInternal(bots = [], options = {}) {
       coreInstallPlan,
       structureMaintenancePlan,
       headquartersStructure: headquartersWorkCanStart,
-    })) continue;
+    })) { skipped(bot, "human corporation pilot, held for its players"); continue; }
     // A live belt-rat request has priority over new market work so a fitted
     // security pilot can respond as soon as its current operation completes.
     // A small deterministic cohort handles PI launches automatically; other
@@ -2395,7 +2397,7 @@ async function runDirectorInternal(bots = [], options = {}) {
         shouldResumeQueuedColonySetup(queuedColonySetup, activeColonySetups)) {
       assignment = { kind: "colony" };
     }
-    if (!assignment && headquartersWorkCanStart && structureRuntime.isMissingCorporationHeadquarters?.(bot)) continue;
+    if (!assignment && headquartersWorkCanStart && structureRuntime.isMissingCorporationHeadquarters?.(bot)) { skipped(bot, "waiting for corporation headquarters work"); continue; }
     if (!assignment && !humanControlled && !overSystemLimit && activeAgentMissions < maxAgentMissions &&
         summary["agent-mission"] < 4 && ["security", "trade", "industry"].includes(bot.specialty) &&
         (options.plannedByProcess === true ||
@@ -2489,7 +2491,7 @@ async function runDirectorInternal(bots = [], options = {}) {
         const residents = Number(rosterSystemCounts.get(destinationSystemID)) || 0;
         const arrivals = Number(upgradeIncomingBySystem.get(destinationSystemID)) || 0;
         if (!canReserveSystemArrival(residents, arrivals, marketArrivalLimit(destinationSystemID, autonomousSystemLimit))) {
-          if (assignment.headquarters === true || assignment.headquartersStructureUpgrade === true) continue;
+          if (assignment.headquarters === true || assignment.headquartersStructureUpgrade === true) { skipped(bot, "headquarters ship: market system full"); continue; }
           upgradeMarketCapacityBlocked = { systemID: destinationSystemID, residents, arrivals };
           assignment = chooseAssignment(bot, {
             prioritizeProductiveWork: needsMinimumProductiveWork,
@@ -2529,7 +2531,7 @@ async function runDirectorInternal(bots = [], options = {}) {
         entry.noWorkUntil = now + NO_WORK_RECHECK_MS;
         entry.lastMessage = "No work in any of its corporation's priorities right now; looking again shortly.";
         saveBotDirectorAssignment(bot.characterID, entry);
-      }
+      } else skipped(bot, "crowded system, no station with room nearby");
       continue;
     }
     if (!canAssignAtCapacity({
@@ -2546,10 +2548,10 @@ async function runDirectorInternal(bots = [], options = {}) {
       }),
       structureMaintenance: assignment.structureMaintenanceUpgrade === true ||
         (assignment.kind === "structure-service-provision" && assignment.plan?.purpose === "maintenance"),
-      overSystemLimit,
+      overSystemLimit: overSystemLimit || (assignment.kind === "relocate" && residentCount > autonomousSystemLimit),
       humanControlled,
       activeRelocations,
-    })) continue;
+    })) { skipped(bot, assignment.kind === "relocate" ? "crowded system, all relocation slots in use" : `at work capacity (${assignment.kind})`); continue; }
     assignmentAttempts += 1;
     let result = assignment.kind === "order-courier"
       ? require("./playerBotOperationRuntime").startFulfill(bot.characterName, assignment.order)

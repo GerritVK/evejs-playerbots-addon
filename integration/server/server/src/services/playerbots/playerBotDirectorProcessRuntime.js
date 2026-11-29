@@ -167,7 +167,7 @@ function onMessage(message) {
 }
 
 // What the director made of each planned bot, read from its saved assignment.
-function classify(id, startedAt) {
+function classify(id, startedAt, reasons = new Map()) {
   const director = deps.director();
   let entry = {};
   try { entry = director.getBotDirectorAssignment(id) || {}; } catch (_) { entry = {}; }
@@ -178,7 +178,7 @@ function classify(id, startedAt) {
       : { id, outcome: "assigned", kind: entry.lastAssignment || "" };
   }
   if (Number(entry.noWorkUntil) > startedAt + 60_000) return { id, outcome: "nothing", reason: message || "nothing fits" };
-  return { id, outcome: "skipped", reason: skipReason(id, entry) };
+  return { id, outcome: "skipped", reason: reasons.get(id) || skipReason(id, entry) };
 }
 
 // Why the director passed over a planned bot, for the dashboard.
@@ -191,7 +191,7 @@ function skipReason(id, entry) {
   try { record = require("../character/characterState").getCharacterRecord(id) || {}; } catch (_) { record = {}; }
   if (Number(record.shipTypeID) === 670) return "in a capsule";
   if (!Number(record.stationID || record.structureID) && !Number(record.solarSystemID)) return "no known location";
-  return "passed over (system crowding, human corp or headquarters work)";
+  return "passed over before a job was chosen";
 }
 
 async function execute(ids) {
@@ -199,6 +199,7 @@ async function execute(ids) {
   const all = roster();
   const byID = new Map(all.map((bot) => [positive(bot.characterID), bot]));
   const bots = ids.map((id) => byID.get(id)).filter(Boolean);
+  const reasons = new Map();
   if (bots.length) {
     await deps.director().runDirector(bots, {
       allBots: all,
@@ -206,9 +207,10 @@ async function execute(ids) {
       plannedByProcess: true,
       fallback: true,
       maxAttempts: bots.length,
+      skipReasons: reasons,
     });
   }
-  const results = ids.map((id) => (byID.has(id) ? classify(id, startedAt) : { id, outcome: "skipped", reason: "left the roster" }));
+  const results = ids.map((id) => (byID.has(id) ? classify(id, startedAt, reasons) : { id, outcome: "skipped", reason: "left the roster" }));
   const assigned = results.filter((result) => result.outcome === "assigned").map((result) => result.id);
   if (assigned.length) {
     try { deps.space().admitForWork(assigned); } catch (error) { state.lastError = `admit: ${error.message}`; }
