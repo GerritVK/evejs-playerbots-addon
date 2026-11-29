@@ -358,3 +358,25 @@ test("doctrine misses: one bot skips the hull, three bots skip it for everyone",
   noteDoctrineMiss(4, 900);
   assert.equal(doctrineMissed(2, 900), true);
 });
+
+test("recall spreads a crowded home over the nearest systems with room", () => {
+  const recall = require(`${root}playerBotRecallRuntime`);
+  const d = recall._testing.deps;
+  const systems = { 1: { security: 0.9 }, 2: { security: 0.8 }, 3: { security: 0.2 }, 4: { security: 0.7 } };
+  d.world = () => ({
+    getSolarSystemByID: (id) => systems[id],
+    getStationByID: (id) => ({ solarSystemID: Math.floor(id / 100) }),
+    getStationsForSystem: (id) => [{ stationID: id * 100 }],
+    getStargatesForSystem: (id) => ({ 1: [{ destinationSolarSystemID: 2 }, { destinationSolarSystemID: 3 }], 2: [{ destinationSolarSystemID: 4 }] }[id] || []),
+    getStargateByID: () => null,
+  });
+  d.homeBase = () => ({ getHomeBase: () => ({ stationID: 100, systemID: 1 }) });
+  const bots = Array.from({ length: 60 }, (_, i) => ({ characterID: i + 1, corporationID: 7 }));
+  const out = recall._testing.plan(bots);
+  const per = {};
+  for (const stationID of out.values()) per[stationID] = (per[stationID] || 0) + 1;
+  assert.equal(per[100], 24); // 80% of the 30-bot limit
+  assert.equal(per[200], 24);
+  assert.equal(per[300], undefined); // low security is skipped from a high-security home
+  assert.equal(per[400], 12);
+});

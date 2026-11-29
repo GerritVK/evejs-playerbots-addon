@@ -5,6 +5,12 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Recall spreads the bots out.** A recall used to put every pilot in its
+  HQ system; with hundreds there the director treated the system as over its
+  per-system limit and gave almost nobody work, so the bots sat docked. Each
+  system now takes at most 80% of the limit; the rest dock at the nearest
+  stations with room (high security only, from a high-security home).
+
 - **Test round 1 fixes.** Doctrine fits now allow meta (compact, enduring)
   modules and skip only faction, storyline, officer, deadspace and abyssal
   items and hulls, so every tier has ships again. Bots only climb to a

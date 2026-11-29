@@ -965,8 +965,8 @@
     "server/src/services/playerbots/playerBotRecallRuntime.js": {
       "baseSha256": null,
       "subsystem": "playerbots-core",
-      "sourceSha256": "28c6a6f1a602fd9f3a280cc793764b1b13537100102a1bd4bd58a3de444fbdf0",
-      "overlaySha256": "28c6a6f1a602fd9f3a280cc793764b1b13537100102a1bd4bd58a3de444fbdf0"
+      "sourceSha256": "6ad1be7f8dbf69459031df98a2294aebb823333cff985ef011760eff0572db5c",
+      "overlaySha256": "6ad1be7f8dbf69459031df98a2294aebb823333cff985ef011760eff0572db5c"
     },
     "server/src/services/playerbots/playerBotRecruitmentRuntime.js": {
       "baseSha256": null,
