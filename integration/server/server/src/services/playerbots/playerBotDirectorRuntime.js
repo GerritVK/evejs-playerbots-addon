@@ -1728,6 +1728,7 @@ function getProductiveBotCountsByCorporation(corporationIDs, entries = listActiv
 }
 
 function isProductiveAssignment(assignment) {
+  if (!assignment) return false;
   return assignment.headquarters === true || assignment.headquartersStructureUpgrade === true ||
     ["mine", "industry", "sell", "haul", "fulfill", "trade-run", "pi-collect", "combat", "sovereignty",
       "alliance-courier", "alliance-founding", "structure-procurement", "structure-deployment", "structure-core-install", "structure-service-provision", "order-build", "order-courier", "industry-chain", "gather"]
