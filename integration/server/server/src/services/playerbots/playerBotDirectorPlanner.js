@@ -95,7 +95,9 @@ function createPlanner(options = {}) {
       const id = positive(bot.id);
       return id && !inFlight.has(id) && entry(id).nextTryAt <= now;
     });
-    const headroom = Math.max(0, limit - positive(snapshot.working));
+    // Online pilots who are not working (near players, human corps) take
+    // connection slots too: keep everyone online under the cap.
+    const headroom = Math.max(0, limit - Math.max(positive(snapshot.working), positive(snapshot.online)));
     const pace = Math.ceil(ready.length / (FILL_SECONDS / tickSeconds));
     let perTick = Math.min(headroom, ready.length, MAX_PER_TICK, Math.max(MIN_PER_TICK, pace));
     // A slow last batch (busy server) halves the next one, down to 2.

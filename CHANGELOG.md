@@ -5,6 +5,13 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Sized for 5,000 online.** Max online defaults to 5,000 in Compose. The
+  director counts every online pilot (working or near players) against its
+  cap, so the total stays under Max online. When more pilots qualify to be
+  online than Max online allows, the most important groups are kept (humans,
+  new work, fleets, working pilots, then pilots near players) instead of
+  rotating working pilots offline.
+
 - **Working cap no longer sticks at its floor.** It followed process CPU,
   which counts every core and never fell below the line, so it shrank to 50
   and stayed. It now moves every 30 s on tick lag only (down 10% above

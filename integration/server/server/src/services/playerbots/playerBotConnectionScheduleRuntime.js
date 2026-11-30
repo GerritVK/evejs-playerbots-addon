@@ -79,7 +79,12 @@ function buildConnectionPlan(bots, options = {}) {
     selected.push(bot);
   };
   let prioritized = priority;
-  if (priority.length > maxConnected) {
+  if (priority.length > maxConnected && options.priorityOnly === true) {
+    // Groups come most important first (humans, new work, fleets, work, then
+    // pilots near players): keep the first ones, never rotate working pilots
+    // offline.
+    prioritized = priority.slice(0, maxConnected);
+  } else if (priority.length > maxConnected) {
     const priorityGroupCount = Math.ceil(priority.length / maxConnected);
     const priorityGroupIndex = windowNumber % priorityGroupCount;
     prioritized = priority.slice(
