@@ -1,9 +1,9 @@
 "use strict";
 
-// The roster may contain ten thousand persistent pilots, while at most four
-// thousand may announce online presence at once. Connection groups advance on
+// The roster may hold 25,000 persistent pilots; Max online bounds how many
+// hold a registered session at once. Connection groups advance on
 // fixed eight-hour UTC windows so a restart does not reset the rotation.
-const HARD_MAX_CONNECTED = 5_000;
+const HARD_MAX_CONNECTED = 25_000;
 const DEFAULT_MAX_CONNECTED = 5_000;
 const DEFAULT_WINDOW_MS = 8 * 60 * 60 * 1000;
 const MIN_WINDOW_MS = 5 * 60 * 1000;

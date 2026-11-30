@@ -10,12 +10,14 @@
 //   goes next, round robin.
 // - Retry: 90 s after a failure or "nothing fits", doubling for a bot that
 //   keeps failing, at most 30 min.
-// - Load: the working cap follows the server's tick lag and CPU, up to the
-//   Max online setting.
+// - Load: the working cap follows the server's tick lag, up to the Work
+//   slots setting.
 
 const FILL_SECONDS = 15 * 60;
 const MIN_PER_TICK = 5;
-const MAX_PER_TICK = 30;
+// Up to 1,440 jobs a minute (25,000 pilots within the 15-minute fill); a slow
+// last batch halves the next one.
+const MAX_PER_TICK = 120;
 const BASE_RETRY_MS = 90_000;
 const MAX_RETRY_MS = 30 * 60_000;
 const SKIP_RETRY_MS = 30_000;
@@ -98,9 +100,9 @@ function createPlanner(options = {}) {
       const id = positive(bot.id);
       return id && !inFlight.has(id) && entry(id).nextTryAt <= now;
     });
-    // Online pilots who are not working (near players, human corps) take
-    // connection slots too: keep everyone online under the cap.
-    const headroom = Math.max(0, limit - Math.max(positive(snapshot.working), positive(snapshot.online)));
+    // The cap bounds running work. Sessions are bounded separately (Max
+    // online); working pilots out of sight hold none between steps.
+    const headroom = Math.max(0, limit - positive(snapshot.working));
     const pace = Math.ceil(ready.length / (FILL_SECONDS / tickSeconds));
     let perTick = Math.min(headroom, ready.length, MAX_PER_TICK, Math.max(MIN_PER_TICK, pace));
     // A slow last batch (busy server) halves the next one, down to 2.

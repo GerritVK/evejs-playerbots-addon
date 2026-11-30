@@ -4,13 +4,14 @@ Purpose: the complete, factual record of this release, written for an AI to turn
 
 - Release: Playerbots add-on 0.2.152 (repo `ubermidas/evejs-playerbots-addon`, branch `industry-chains`, from commit 6a6b01d to 2075330 and the follow-up review fix) and Territory Map add-on 0.5.0 (`evejs-territory-map`, commit 4d9d3fb).
 - Target: EveJS 261126.2, Docker install. Code is baked into the `evejs-local` image: every change needs `RebuildPlayerbots.bat` (or `python addons\playerbots\playerbots.py rebuild`). The territory map serves its files from disk and needs no restart.
-- Scale target: about 5,000 bots online on one server.
+- Scale target: built for a roster of 25,000 pilots on one server (tested in use at about 5,000 online). Working pilots out of sight hold no session between steps, so most of New Eden can be populated without 25,000 sessions.
 
 ## Writing guidance for the Discord version
 
 - Lead with what players notice: bots fight back, talk, fly real doctrine fits, wage wars, and far more of them work at once.
 - Operators care about: the director process, the Director page, the 5,000-online sizing, new settings, the startup-crash fix, GM assistance.
 - Do not mention the internal reverts (an all-skills grant that was rolled back, see "Fixed"). Mention the crash fixes as fixes.
+- Headline for operators: built for 25,000 pilots; working bots out of sight log off between steps, so New Eden can be populated without the server carrying every session.
 - Internal names in backticks are for operators only; keep them out of player-facing sections.
 
 ---
@@ -51,6 +52,11 @@ Purpose: the complete, factual record of this release, written for an AI to turn
 - Fast 2-second combat steps for up to 12 bots where a player can see (load-guarded). Out of sight, steps slow down when the server is busy.
 - The old drone-only routines remain as a fallback.
 
+### Agent missions
+- Levels 1-4 (level 5 sends pilots to low security). Standings gate the level exactly as for players (the server's agent rules); bots take the highest level their standings and ship allow: frigates and destroyers level 1, cruisers 2, battlecruisers and heavy cruisers 3, battleships 4. Haulers and mining ships run courier and mining missions of any level; other ships levels 1-2.
+- Live mission fights use the shared combat step (guns, missiles, drones, movement by role); drones only as a fallback.
+- At most 12 missions flown live near players at once; out of sight, missions are simulated and not limited.
+
 ### Doctrine fits
 - Security and piracy pilots fly a doctrine per tier (1 frigate/destroyer up to 5 battleship) and weapon family: blaster, rail, autocannon, artillery, pulse, beam, missile, drone.
 - Fits come from the bundled FitALL catalog (about 5,300 killmail fits). Tech I, Tech II and meta (compact, enduring) modules are allowed. Faction, storyline, officer, deadspace and abyssal items and hulls are excluded.
@@ -85,7 +91,7 @@ Purpose: the complete, factual record of this release, written for an AI to turn
 
 ### Wars
 - Bot corps declare war on rivals (from losses and territory) freely, at most 2 open wars each, paid from the war treasury. The brain may pick targets.
-- Out of sight, corporations at war whose roams meet in one system fight on paper: 10-second rounds from each fit's DPS against each ship's shield + armour + hull, both sides focusing their first live target. Each pair of corps fights at most once per system every 30 minutes. Losses make real killmails naming the enemy pilot.
+- Out of sight, corporations at war whose roams meet in one system fight on paper: 10-second rounds from each fit's DPS against each ship's shield + armour + hull, both sides focusing their first live target. A side pulls out once it has lost a third of its strength, or after the first exchange when outgunned two to one, so fights rarely end in a wipe. Every pilot that loses its ship ends its patrol and goes home to restock. Each pair of corps fights at most once per system every 30 minutes. Losses make real killmails naming the enemy pilot.
 
 ### War economy
 - Tracked per corporation per day: ships lost, ISK lost and destroyed, kills, ammo and fuel spent, replacements, doctrine ships issued, survival by role.
@@ -129,7 +135,9 @@ Purpose: the complete, factual record of this release, written for an AI to turn
 - Pace: every idle bot is tried within 15 minutes; at most 30 bots per 5-second tick, halved when the last batch took over 3 s, 2 when it took over 8 s.
 - Even mix: the specialty with the smallest share of its pilots working goes next.
 - Retry: 90 s after a failure or "nothing fits", doubling for a bot that keeps failing, at most 30 min. A bot that just finished a job is tried first.
-- Working cap follows tick lag: every 30 s it drops 10% while lag stays above the lag limit and grows 10% + 20 while lag stays under 40% of it; it never drops below the cap floor and never exceeds Max online. It counts every online bot (working, near players, human-linked).
+- Working cap follows tick lag: every 30 s it drops 10% while lag stays above the lag limit and grows 10% + 20 while lag stays under 40% of it; it never drops below the cap floor and never exceeds Work slots. It bounds running work, not sessions.
+- Up to 120 bots per 5-second tick (1,440 jobs a minute), so 25,000 pilots can be tried within 15 minutes; a slow batch halves the next.
+- With the director process, the old global work cap no longer pauses running jobs.
 - When nothing fits a bot: haul (with a hauler), rat in a combat ship (buying a first Tech I hull if it can pay), or log off.
 - If the process is down, no new jobs are given out until it restarts (about 5 s); running jobs carry on.
 - Switch: Director page button, or `EVEJS_PLAYER_BOTS_DIRECTOR_PROCESS=0` for the old in-server director.
@@ -139,19 +147,28 @@ Purpose: the complete, factual record of this release, written for an AI to turn
 - When more bots qualify than Max online allows, the most important groups are kept (humans, new work, fleets, working bots, then bots near players), and working bots are never rotated offline.
 
 ### Holding jobs
-- A job holding (waiting on something) for 20 minutes with the same reason is stopped, 25 per 5-second tick, so the bot can take other work. Jobs unsafe to stop are left alone (for example a courier carrying a package, a PI launch underway).
+- A job holding (waiting on something) for 20 minutes with the same reason is stopped, 25 per 5-second tick, so the bot can take other work. Industry runs use their own stop; a build already running is left to finish. Jobs unsafe to stop (a courier carrying a package, a PI launch underway) are left alone and checked again 20 minutes later.
+
+### Logging off between steps (sessionless work)
+- A docked pilot logs off between steps when its job is simulated out of sight (patrol, mission site, mining trip, PI collection, the last hop in a system, a quiet trip between systems), waiting on a build, or holding (waiting on stock or a sale), like a player who logs off during a build. Its next step is scheduled for when the work ends (holding: about every 10 minutes); it connects for the step and logs off again.
+- It holds no session meanwhile, so the base server's per-session work does not grow with the roster. It still shows online to players (watchlists) while it works.
+- When a player arrives in a system, the bots there connect within seconds; the 1-3 jump ring around players fills by up to 400 bots every 30 s (50 while tick lag is over the lag limit, 200 over half of it). Sleeping jobs in range wake at once and are flown live from where they are.
+- Traders, builders and PI pilots offline between steps check in about every 4 hours for their upkeep (market orders, auto-buy/sell, PI), spread over 4 hours after a restart, at most 500 per cycle.
+- Director page: "Working offline" counts these pilots; "Online" is pilots holding a session.
 
 ### Background upkeep (PI, market orders, industry tasks)
 - Each add-on cycle steps only online industry, trade and planetary bots, plus owners of queued upkeep tasks (their own PI colonies) whatever their specialty. Offline owners are put online for 10 minutes to do it. One bot also carries the roster-wide step.
 - The add-on process spreads those steps over 15 minutes instead of running them back to back.
 
 ### Sizing and settings
-- Max online defaults to 5,000 in Compose (`EVEJS_PLAYER_BOTS_MAX_ONLINE`). A value saved in the dashboard overrides it.
+- Max online (sessions at once) defaults to 5,000 in Compose (`EVEJS_PLAYER_BOTS_MAX_ONLINE`); roster, Max online and Work slots go up to 25,000. Work slots (`EVEJS_PLAYER_BOTS_MAX_CONCURRENT_WORK`) default 25,000. Values saved in the dashboard override Compose.
 - Working bots per system: 100 (was 30) (`EVEJS_PLAYER_BOTS_MAX_PER_SYSTEM`). A saved 30 (the old default) reads as 100 until someone saves the setting again.
 - New settings under Settings > Work:
   - Director lag limit: default 1,000 ms (`EVEJS_PLAYER_BOTS_DIRECTOR_LAG_LIMIT_MS`);
   - Director cap floor: default 1,000 bots (`EVEJS_PLAYER_BOTS_DIRECTOR_CAP_FLOOR`).
-- The game server's save lease is 5 minutes (`EVEJS_PERSISTENCE_OWNER_LEASE_MS=300000`), so a slow startup recovery no longer crashes it. After an unclean crash, a restart can wait up to 5 minutes for the old lease.
+- The game server's save lease is 15 minutes (`EVEJS_PERSISTENCE_OWNER_LEASE_MS=900000`), so a slow startup recovery of a large roster no longer crashes it. After an unclean crash, a restart can wait up to 15 minutes for the old lease.
+- Each startup logs "Startup timing": seconds after launch and per 1,000 bots, to show the safe roster size for the lease.
+- Online checks for bots no longer scan every session; contact online/offline notices skip bot sessions; killmails are read 500 a pass.
 
 ### Crowded systems
 - Fixed: a system with more resident bots than the per-system limit sent idle bots to relocate, but relocation was only allowed once that many also worked there, so they sat docked. Now a resident count over the limit is enough to move out.
@@ -165,7 +182,7 @@ Bots more than 3 jumps from any player do their jobs on paper, with no ship in s
 - Already before: mining trips, security patrols, combat anomaly clears, and travel between systems (quiet travel: the bot stays docked for the trip time and is moved docked near the destination).
 - New:
   - the last hop inside a system: 60 s on paper, then the bot is moved docked to the station. So trade runs, hauling, couriers, ship purchases, relocations and industry-chain trips no longer undock out of sight;
-  - security mission sites: learned time and bounties, then the mission objective is marked done so the agent hand-in pays the real reward and standings;
+  - security mission sites: learned time and bounties per agent level, then the mission objective is marked done so the agent hand-in pays the real reward and standings;
   - PI container collection: goods moved into cargo, empty container removed;
   - belt piracy, mining escorts, gate camps, war and null-sec roams. Camps and roams earn nothing out of sight (nobody to catch) but can still lose ships; wars between corps fight on paper (see Wars).
 - Patrols only form where a player is near the corporation's home.
@@ -173,8 +190,9 @@ Bots more than 3 jumps from any player do their jobs on paper, with no ship in s
 ### Learned pay, time and risk
 - Each job kind and security band (high, low, null) learns its time, pay and loss rate from the same job done live near players. Kept across restarts; combat trip samples are kept too.
 - Until 5 live runs, pay starts at 70% of the listed value.
-- Loss-rate priors: missions 1%, PI collection 0.2%, piracy 2%, war roams 3%, escorts 0.5%, mining 0.2% high-sec / 2% low-sec / 4% null-sec. A loss rate changes only where the game knows whether a live run lost its ship.
-- A simulated loss makes a killmail (grudges, chat and the war economy see it) naming the enemy pilot in a bot war, otherwise the system's rats (Guristas, Serpentis, Angel Cartel, Blood Raiders, Sansha). The bot pays for the replacement, which stays in its hangar; the corp refunds doctrine and capital hulls as usual.
+- Live runs count bounties still pending (the server pays bounties every 20 minutes), so learned pay matches what a site earned.
+- Loss-rate priors: missions 0.5% (level 1) to 2% (level 4), PI collection 0.2%, piracy 2%, war roams 3%, escorts 0.5%, mining 0.2% high-sec / 2% low-sec / 4% null-sec. A loss rate changes only where the game knows whether a live run lost its ship.
+- A simulated loss makes a killmail (grudges, chat and the war economy see it) naming the enemy pilot in a bot war, otherwise the system's rats (Guristas, Serpentis, Angel Cartel, Blood Raiders, Sansha). It lists and charges the whole ship: hull, fitted modules, drones, charges and cargo. The replacement stays in the hangar. A pilot short of ISK pays what it has; the corp refunds doctrine and capital hulls as usual but never more than the loss charged.
 - Market effect: simulated traders and haulers are moved docked and then buy and sell for real, so volumes match live ones.
 
 ### Still live, by design or for now
@@ -254,12 +272,20 @@ Bots more than 3 jumps from any player do their jobs on paper, with no ship in s
 - Brain chat lost to a request timeout ("fetch failed"); docked players' local chat not heard.
 - Bots drifting in space with no job now dock at the nearest station; a failed start waits 10 minutes, not an hour.
 - Orbit commands that silently did nothing.
+- The holding watchdog counted industry runs as released while they kept holding, and jobs that refuse to stop could fill every release slot.
+- Simulated missions learned to pay nothing (bounties pay every 20 minutes; live runs now count pending bounties).
+- Bots only ran level 1 missions with drones; now levels 1-4 with their whole fit.
+- An industry message left in Spanish ("Reintento") now reads "Attempt".
 
 ## 12. Known limits and notes for operators
 
 - First start after the rebuild is slow (journal recovery and skill trimming); trimming all 5,000 bots takes about 25 provisioning passes (about 2 hours).
+- Seeding stays at 5 pilots every 15 s: growing to 25,000 takes about 17 hours (raise the roster target; seeding pauses itself under load).
+- Out-of-sight jump time is 45 s for every ship class.
+- In-memory bot session objects are kept for the whole roster (unregistered ones cost memory, not server work).
 - With GM assistance off, fits that need implants fail and are retired permanently; turning GM assistance on later does not bring them back.
 - Live mining and mission losses are not yet detected, so those loss rates stay at their priors.
+- Agent standings start at zero, so bots grind level 1 missions before levels 2-4 open, as players do.
 - Whether 5,000 bots stay online depends on the machine: the working cap settles where tick lag stays under the lag limit (or at the cap floor).
 - Retired fits are kept in the `playerBots` table row `_playerBotFitRejects`; calibration in `_playerBotSimCalibration` and `_playerBotCombatSamples`.
 - Diagnostics: `PlayerbotsLogs.bat` in the EveJS folder saves recent server, brain and add-on logs to `_local\playerbots-logs.txt`.

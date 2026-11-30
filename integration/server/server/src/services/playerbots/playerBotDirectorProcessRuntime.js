@@ -136,7 +136,12 @@ function buildSnapshot(now = Date.now()) {
     holdReasons[key] = (holdReasons[key] || 0) + 1;
     const row = holding.get(id);
     if (!row || row.reason !== reason) holding.set(id, { since: now, reason });
-    else if (now - row.since > HOLD_LIMIT_MS && release.length < RELEASE_PER_TICK) release.push(id);
+    else if (now - row.since > HOLD_LIMIT_MS && release.length < RELEASE_PER_TICK) {
+      // An installed build is left to finish: stopping it would strand the job.
+      const building = entry.source === "cycle" && positive(work.jobID) && ["manufacturing", "deliver"].includes(String(work.stage || ""));
+      if (building) row.since = now;
+      else release.push({ id, source: entry.source });
+    }
   }
   for (const id of holding.keys()) if (!seen.has(id)) holding.delete(id);
   // Pilots in space where no player can see them, by job kind: they should
@@ -158,6 +163,8 @@ function buildSnapshot(now = Date.now()) {
     kinds[entry.kind] = (kinds[entry.kind] || 0) + 1;
     if (String(entry.stage || "").startsWith("sim-")) simulated += 1;
   }
+  let sleeping = 0;
+  try { sleeping = deps.space().splitWork().sleeping.size; } catch (_) { sleeping = 0; }
   let load = {};
   try { load = deps.load().getPlayerBotLoadController().getStatus(); } catch (_) { load = {}; }
   const config = settings();
@@ -165,7 +172,9 @@ function buildSnapshot(now = Date.now()) {
   return {
     now,
     tickSeconds: TICK_MS / 1000,
-    maxOnline: positive(config.maxOnline) || 300,
+    // The working cap's ceiling: Work slots. Working pilots out of sight
+    // hold no session between steps, so work is not bounded by Max online.
+    maxOnline: positive(config.maxConcurrentWork) || positive(config.maxOnline) || 300,
     lagLimitMs: positive(config.directorLagLimitMs) || 1000,
     capFloor: positive(config.directorCapFloor) || 1000,
     load: { eventLoopP95Ms: Number(load.eventLoopP95Ms) || 0, processCpuPercent: Number(load.processCpuPercent) || 0, pauseLowPriorityWork: load.pauseLowPriorityWork === true },
@@ -175,7 +184,7 @@ function buildSnapshot(now = Date.now()) {
     idle: autowork ? idle : [],
     rosterBySpecialty,
     workingBySpecialty,
-    _summary: { roster: bots.length, idle: idle.length, working: working.size, simulated, kinds, autowork,
+    _summary: { roster: bots.length, idle: idle.length, working: working.size, simulated, sleeping, kinds, autowork,
       unseenTotal, unseenInSpace: Object.fromEntries(Object.entries(unseenInSpace).sort((a, b) => b[1] - a[1]).slice(0, 10)),
       holding: seen.size, holdReasons: Object.fromEntries(Object.entries(holdReasons).sort((a, b) => b[1] - a[1]).slice(0, 8)) },
     _release: release,
@@ -194,13 +203,26 @@ function tick() {
   if (_release.length) {
     const byID = new Map(roster().map((bot) => [positive(bot.characterID), bot]));
     const operations = require("./playerBotOperationRuntime");
-    for (const id of _release) {
+    const cycles = require("./playerBotIndustryCycleRuntime");
+    for (const { id, source } of _release) {
       const bot = byID.get(id);
       if (!bot) continue;
+      let result = null;
       try {
-        const result = operations.stopOperation(bot.characterName);
-        if (result && result.success) { state.snapshot.released += 1; holding.delete(id); noteIdleLocal(id); }
-      } catch (_) { /* retried next tick */ }
+        // Industry runs have their own stop; the operation stop would answer
+        // "no active operation" and leave the run holding.
+        result = source === "cycle" ? cycles.stopCycle(bot.characterName) : operations.stopOperation(bot.characterName);
+      } catch (_) { result = null; }
+      if (result && result.success) {
+        state.snapshot.released += 1;
+        holding.delete(id);
+        if (!result.queued) noteIdleLocal(id);
+      } else {
+        // A job that refuses to stop (a PI launch underway) waits another
+        // 20 minutes instead of taking a release slot every tick.
+        const row = holding.get(id);
+        if (row) row.since = Date.now();
+      }
     }
   }
   state.seq += 1;

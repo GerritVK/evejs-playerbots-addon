@@ -2186,7 +2186,7 @@ async function stepSell(cycle, bot) {
       return finishWithCorpShare(cycle, bot, `Cycle closed with unsold output after ${cycle.sellAttempts} attempts: ${reason} The product remains in the personal hangar.`);
     }
     const listingDetail = listingFailure ? ` Market listing rejected: ${listingFailure}.` : "";
-    return block(cycle, "holding", `${reason}${listingDetail} Reintento ${cycle.sellAttempts}/${MAX_SELL_ATTEMPTS}.`);
+    return block(cycle, "holding", `${reason}${listingDetail} Attempt ${cycle.sellAttempts}/${MAX_SELL_ATTEMPTS}.`);
   }
   const stack = stacks[0];
   const stackUnits = Number(stack.singleton) > 0 ? 1 : Math.max(1, Math.trunc(Number(stack.stacksize ?? stack.quantity) || 1));

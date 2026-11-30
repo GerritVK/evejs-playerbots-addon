@@ -453,11 +453,11 @@ test("simulated jobs: 70% prior, calibration after 5 live runs, loss roll", () =
   d.repo = () => ({ ensureTable() {}, read: () => ({ success: false }), write() {} });
   d.random = () => 0.5;
   sim._testing.reset();
-  const first = sim.numbers("mission-security", 1);
+  const first = sim.numbers("mission-security-l4", 1);
   assert.equal(first.calibrated, false);
-  assert.equal(Math.round(first.isk), Math.round(1_500_000 * 0.7));
-  for (let i = 0; i < 5; i += 1) sim.observeLive("mission-security", 1, { seconds: 600, isk: 2_000_000 });
-  const learned = sim.numbers("mission-security", 1);
+  assert.equal(Math.round(first.isk), Math.round(6_000_000 * 0.7));
+  for (let i = 0; i < 5; i += 1) sim.observeLive("mission-security-l4", 1, { seconds: 600, isk: 2_000_000 });
+  const learned = sim.numbers("mission-security-l4", 1);
   assert.equal(learned.calibrated, true);
   assert.equal(Math.round(learned.minutes), 10);
   assert.equal(Math.round(learned.isk), 2_000_000);
@@ -465,7 +465,7 @@ test("simulated jobs: 70% prior, calibration after 5 live runs, loss roll", () =
   sim.observeLive("pi-collect", 1, { seconds: 60, lost: true });
   assert.equal(sim.plan("pi-collect", 1).lost, true);
   const rows = sim.status();
-  assert.ok(rows.some((r) => r.kind === "mission-security" && r.band === "high" && r.liveRuns === 5));
+  assert.ok(rows.some((r) => r.kind === "mission-security-l4" && r.band === "high" && r.liveRuns === 5));
 });
 
 test("paper fight: the stronger side wins, each loss names its killer", () => {
@@ -478,4 +478,58 @@ test("paper fight: the stronger side wins, each loss names its killer", () => {
   assert.equal(losses[0].victim.bot.characterID, 3);
   assert.ok([1, 2].includes(losses[0].killer.bot.characterID));
   assert.ok(strong.every((p) => p.alive));
+});
+
+test("paper fight: an even fight ends when a side has lost a third, not in a wipe", () => {
+  const { resolve } = require(`${root}playerBotPaperFightRuntime`)._testing;
+  const pilot = (id, dps, hp) => ({ bot: { characterID: id }, dps, hp, alive: true, shipTypeID: 1 });
+  const a = [1, 2, 3, 4, 5, 6].map((id) => pilot(id, 100, 4_000));
+  const b = [7, 8, 9, 10, 11, 12].map((id) => pilot(id, 95, 4_000));
+  const losses = resolve(a, b);
+  assert.ok(losses.retreated === "A" || losses.retreated === "B");
+  assert.ok(a.some((p) => p.alive) && b.some((p) => p.alive));
+  assert.ok(losses.length < 12);
+});
+
+test("paper fight: an outgunned side pulls out after the first exchange", () => {
+  const { resolve } = require(`${root}playerBotPaperFightRuntime`)._testing;
+  const pilot = (id, dps, hp) => ({ bot: { characterID: id }, dps, hp, alive: true, shipTypeID: 1 });
+  const big = [1, 2, 3, 4, 5].map((id) => pilot(id, 200, 20_000));
+  const small = [6, 7].map((id) => pilot(id, 100, 20_000));
+  const losses = resolve(big, small);
+  assert.equal(losses.retreated, "B");
+  assert.equal(losses.length, 0);
+});
+
+test("dormancy: docked simulated work sleeps until it ends; watched or in space stays online", () => {
+  const dormancy = require(`${root}playerBotDormancyRuntime`);
+  const d = dormancy._testing.deps;
+  const docked = { stationID: 60000001, solarSystemID: 30000001 };
+  d.characters = () => ({ getCharacterRecord: () => docked });
+  const now = Date.now();
+  const patrol = { status: "active", stage: "sim-patrol", targetSystemID: 30000001, simTrip: { endsAt: now + 600_000 } };
+  const sleep = dormancy.check(1, { operation: patrol, watched: new Set() });
+  assert.equal(sleep.wakeAtMs, now + 600_000);
+  assert.equal(dormancy.check(1, { operation: patrol, watched: new Set([30000001]) }), null);
+  assert.equal(dormancy.check(1, { operation: patrol, record: { solarSystemID: 30000001 }, watched: new Set() }), null);
+  const live = { status: "active", stage: "undock" };
+  assert.equal(dormancy.check(1, { operation: live, watched: new Set() }), null);
+  const holding = dormancy.check(1, { cycle: { status: "holding", stage: "acquire-materials" }, watched: new Set() });
+  assert.equal(holding.hold, true);
+  assert.ok(dormancy.nextStepAtMs(holding, now, 300_000) >= now + dormancy.HOLD_WAKE_MS);
+  const endMs = now + 3_600_000;
+  const filetime = String((BigInt(endMs) + 11_644_473_600_000n) * 10_000n);
+  d.industry = () => ({ getJobByID: () => ({ endDate: filetime }) });
+  const build = dormancy.check(1, { cycle: { status: "active", stage: "manufacturing", jobID: 5 }, watched: new Set() });
+  assert.equal(build.wakeAtMs, endMs);
+  assert.equal(dormancy.check(1, { operation: { status: "holding", pending: { action: "x" } }, watched: new Set() }), null);
+});
+
+test("director planner: the cap bounds work, not sessions", () => {
+  const { createPlanner } = require(`${root}playerBotDirectorPlanner`);
+  const planner = createPlanner({ random: () => 0.5 });
+  const idle = Array.from({ length: 50 }, (_, i) => ({ id: i + 1, specialty: "mining" }));
+  const ids = planner.plan({ now: 1, tickSeconds: 5, maxOnline: 1000, capFloor: 100, lagLimitMs: 1000, load: { eventLoopP95Ms: 10 },
+    working: 100, online: 5000, idle, rosterBySpecialty: { mining: 150 }, workingBySpecialty: { mining: 100 } });
+  assert.ok(ids.length > 0);
 });

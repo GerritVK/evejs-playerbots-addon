@@ -40,8 +40,9 @@ export async function render(ctx) {
       ${stat("Working", num(working), `of ${num(snapshot.roster || 0)} bots`, "", "activity")}
       ${stat("In space", num(data.inSpace || 0), "bots players can see", "", "ship")}
       ${stat("Working, simulated", num(simulated), "far from players, no ship in space", "", "world")}
-      ${stat("Online", num(data.online || 0), "working, near players or human-linked", "", "users")}
-      ${stat("Working cap", num(worker.cap || 0), "follows server load, up to Max online", "", "performance")}
+      ${stat("Online", num(data.online || 0), "holding a session: live work, near players or human-linked", "", "users")}
+      ${stat("Working offline", num(snapshot.sleeping || 0), "between steps: docked, simulated or waiting; shown online", "", "moon")}
+      ${stat("Working cap", num(worker.cap || 0), "follows server load, up to Work slots", "", "performance")}
     </div>
     <div class="stats">
       ${stat("Idle, ready", num(worker.readyIdle || 0), `${num(snapshot.idle || 0)} idle in all`, "", "pause")}

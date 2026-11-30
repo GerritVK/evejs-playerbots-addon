@@ -638,7 +638,20 @@ async function handleIndustryCycleJob(job = {}) {
   const connectionSpace = require("./playerBotSpaceRuntime");
   // Cleanup must also run outside the connection window; otherwise a disconnected
   // responder retains its durable lease until its next scheduled login.
-  const connectedForWork = connectionSpace.isBotConnectedForWork(characterID, roster);
+  let connectedForWork = connectionSpace.isBotConnectedForWork(characterID, roster);
+  if (!connectedForWork && directorProcessOwnsWork()) {
+    // Work sleeping between steps (playerBotDormancyRuntime) waits offline
+    // until it wakes; then the pilot connects for the step.
+    const sleep = sleepingWork(characterID);
+    if (sleep && sleep.wakeAtMs > Date.now() + 1_000) {
+      const next = await scheduleIndustryCycleStep(characterID, sleep.wakeAtMs);
+      return { processed: false, dormant: true, nextAttemptAtMs: next.dueAtMs };
+    }
+    if (hasRunningWork(characterID)) {
+      connectionSpace.admitForWork([characterID]);
+      connectedForWork = connectionSpace.isBotConnectedForWork(characterID, roster);
+    }
+  }
   const rescueStep = await require("./playerBotLocalDefenseAdapter").advance(characterID, { unavailable: !connectedForWork });
   if (!connectedForWork) {
     const dueAtMs = connectionSpace.nextBotConnectionAtMs(characterID, roster) || Date.now() + 60_000;
@@ -678,8 +691,47 @@ async function handleIndustryCycleJob(job = {}) {
   }
   const delayMs = Math.max(1000, Math.trunc(Number(result && result.delayMs) || 5000));
   const staggerMs = botStepJitterMs(characterID, delayMs);
+  // The work sleeps now: the pilot logs off until it wakes.
+  const sleep = directorProcessOwnsWork() && !rescueStep ? sleepingWork(characterID) : null;
+  if (sleep) {
+    connectionSpace.releaseAdmission(characterID);
+    const dueAtMs = require("./playerBotDormancyRuntime").nextStepAtMs(sleep, Date.now(), delayMs) + staggerMs;
+    await scheduleIndustryCycleStep(characterID, dueAtMs);
+    return { processed: true, delayMs: dueAtMs - Date.now(), sleeping: true };
+  }
   await scheduleIndustryCycleStep(characterID, Date.now() + delayMs + staggerMs);
   return { processed: true, delayMs, staggerMs };
+}
+
+// Work sleeping offline where a player just arrived: its next step runs now
+// instead of at its wake time, so the job is flown live from where it is.
+async function wakeStep(characterID) {
+  const result = await wakeIndustryCycleStep(characterID);
+  return Boolean(result);
+}
+
+function activeWorkOf(characterID) {
+  const operation = require("./playerBotOperationRuntime").getOperation(characterID);
+  const cycle = require("./playerBotIndustryCycleRuntime").getCycle(characterID);
+  return {
+    operation: operation && ["active", "holding"].includes(operation.status) ? operation : null,
+    cycle: cycle && ["active", "holding"].includes(cycle.status) ? cycle : null,
+  };
+}
+
+function hasRunningWork(characterID) {
+  const work = activeWorkOf(characterID);
+  return Boolean(work.operation || work.cycle);
+}
+
+// The pilot's work, if it can sleep offline until its next step.
+function sleepingWork(characterID) {
+  try {
+    if (require("./playerBotLocalDefenseAdapter").hasLease(characterID)) return null;
+    const work = activeWorkOf(characterID);
+    if (!work.operation && !work.cycle) return null;
+    return require("./playerBotDormancyRuntime").check(characterID, work);
+  } catch (_) { return null; }
 }
 
 function directorProcessOwnsWork() {
@@ -1635,6 +1687,7 @@ function formatAutonomyStatus(options = {}) {
 
 module.exports = {
   ensureActiveBotStep,
+  wakeStep,
   _testing: {
     ensureActiveBotStep,
     runIdleRosterDirectorBatch,

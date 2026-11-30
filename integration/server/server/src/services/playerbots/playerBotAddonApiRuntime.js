@@ -1,6 +1,9 @@
 "use strict";
 
 const UPKEEP_SPECIALTIES = new Set(["industry", "trade", "planetary"]);
+const UPKEEP_CHECK_IN_MS = 4 * 60 * 60_000;
+const MAX_UPKEEP_ADMITS = 500;
+const lastUpkeepAt = new Map(); // characterID -> last upkeep cycle it joined
 const UPKEEP_SPREAD_MS = 15 * 60_000;
 
 const crypto = require("node:crypto");
@@ -737,12 +740,27 @@ function createPlayerBotAddonApiRuntime(options = {}) {
       let owners = new Set();
       try { owners = require("./playerBotTaskRuntime").listQueuedResourceOwners(); } catch (_) { owners = new Set(); }
       const offlineOwners = [...owners].filter((id) => !connectedSet.has(id) && playerBots.getBotByCharacterID(id));
-      if (offlineOwners.length) {
-        try { require("./playerBotSpaceRuntime").admitForWork(offlineOwners.slice(0, 500)); } catch (_) { /* next cycle */ }
-        for (const id of offlineOwners.slice(0, 500)) connectedSet.add(id);
+      // Traders, builders and PI pilots logged off between job steps check
+      // in about every 4 hours for their upkeep, like a player checking
+      // orders a few times a day.
+      const nowMs = Date.now();
+      const dueOffline = roster
+        .filter((bot) => UPKEEP_SPECIALTIES.has(String(bot.specialty || "")))
+        .map((bot) => Math.trunc(Number(bot.characterID) || 0))
+        .filter((id) => {
+          if (!(id > 0) || connectedSet.has(id) || owners.has(id)) return false;
+          // First seen (after a restart): spread the check-ins over 4 hours.
+          if (!lastUpkeepAt.has(id)) lastUpkeepAt.set(id, nowMs - (id * 7919) % UPKEEP_CHECK_IN_MS);
+          return nowMs - lastUpkeepAt.get(id) >= UPKEEP_CHECK_IN_MS;
+        });
+      const admit = [...offlineOwners, ...dueOffline].slice(0, MAX_UPKEEP_ADMITS);
+      if (admit.length) {
+        try { require("./playerBotSpaceRuntime").admitForWork(admit); } catch (_) { /* next cycle */ }
+        for (const id of admit) connectedSet.add(id);
       }
       const upkeep = roster.filter((bot) => connectedSet.has(Math.trunc(Number(bot.characterID) || 0)) &&
         (UPKEEP_SPECIALTIES.has(String(bot.specialty || "")) || owners.has(Math.trunc(Number(bot.characterID) || 0))));
+      for (const bot of upkeep) lastUpkeepAt.set(Math.trunc(Number(bot.characterID) || 0), nowMs);
       const carrier = upkeep[0] || online[0];
       const characterIDs = [...new Set([carrier, ...upkeep].filter(Boolean)
         .map((bot) => Math.trunc(Number(bot.characterID) || 0)))].filter((id) => id > 0);

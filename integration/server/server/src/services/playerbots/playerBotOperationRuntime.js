@@ -5685,11 +5685,12 @@ function startAgentMission(botQuery, plan) {
     stage: "agent",
     agentID: plan.agentID,
     missionKind: plan.kind,
+    agentLevel: Math.max(1, Math.min(4, Number(plan.level) || 1)),
     homeStationID: plan.stationID,
     controlRange: Number(fit?.droneControlRange),
     autonomous: true,
   });
-  record(operation, `Preparing for a level 1 ${plan.kind} mission from agent ${plan.agentID}.`);
+  record(operation, `Preparing for a level ${operation.agentLevel} ${plan.kind} mission from agent ${plan.agentID}.`);
   saveOperation(operation);
   return { success: true, operation, message: operation.lastAction };
 }
@@ -7217,6 +7218,7 @@ module.exports = {
   formatOperation,
   formatOperationsSummary,
   getOperation,
+  saveOperation,
   getOperationStatus,
   hasActiveOperation,
   pauseForCapacity,

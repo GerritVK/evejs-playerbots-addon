@@ -9,14 +9,14 @@ export const autoRefresh = false;
 
 const FIELDS = [
   // [name, label, unit conversion, min, max, step, hint, group]
-  ["rosterTarget", "Roster target", null, 30, 15000, 1, "Pilots to create. Seeding stops here.", "population"],
-  ["rosterCeiling", "Roster ceiling", null, 30, 15000, 1, "Most pilots this configuration allows.", "population"],
-  ["maxOnline", "Most pilots online", null, 1, 5000, 1, "Pilots above this take turns.", "population"],
+  ["rosterTarget", "Roster target", null, 30, 25000, 1, "Pilots to create. Seeding stops here.", "population"],
+  ["rosterCeiling", "Roster ceiling", null, 30, 25000, 1, "Most pilots this configuration allows.", "population"],
+  ["maxOnline", "Most pilots online", null, 1, 25000, 1, "Pilots holding a session at once. Working pilots out of sight need none between steps, so the roster and the work can be larger.", "population"],
   ["connectionWindowHours", "Online rotation (hours)", ["connectionWindowMs", 3_600_000], 0.083333333, 168, "any", "How long a group stays online before the next takes over.", "population"],
   ["maxPerSystem", "Most pilots per system", null, 1, 300, 1, "Stops pilots entering space in a full system; the director moves residents out.", "population"],
   ["directorLagLimitMs", "Director lag limit (ms)", null, 100, 10000, 1, "The director gives out fewer jobs while tick lag stays above this, and more while it stays under 40% of it.", "work"],
-  ["directorCapFloor", "Director cap floor", null, 1, 5000, 1, "However laggy the server, the director keeps at least this many pilots working (up to Most pilots online).", "work"],
-  ["maxConcurrentWork", "Work slots", null, 1, 5000, 1, "Pilots that may run operations at once.", "work"],
+  ["directorCapFloor", "Director cap floor", null, 1, 25000, 1, "However laggy the server, the director keeps at least this many pilots working (up to Work slots).", "work"],
+  ["maxConcurrentWork", "Work slots", null, 1, 25000, 1, "Most pilots running jobs at once; the director works up to this while tick lag allows.", "work"],
   ["maxConcurrentRelocations", "Relocations at once", null, 1, 1000, 1, "", "work"],
   ["maxConcurrentColonySetups", "PI colony setups at once", null, 1, 500, 1, "", "work"],
   ["homeRangeJumps", "Stay within (jumps of HQ)", null, 0, 30, 1, "Between jobs, bots further than this from their corporation's headquarters fly home first. 0 lets them roam.", "home"],

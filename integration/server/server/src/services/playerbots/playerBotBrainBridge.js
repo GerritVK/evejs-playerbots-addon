@@ -215,7 +215,8 @@ function pollKillmails(now = Date.now()) {
   const highest = positive(killmails.getHighestKillmailID());
   if (state.lastKillID === null) { state.lastKillID = highest; return; } // no replay of old kills
   if (highest <= state.lastKillID) return;
-  const from = Math.max(state.lastKillID + 1, highest - 49);
+  // Up to 500 new killmails a pass (paper losses out of sight add up at scale).
+  const from = Math.max(state.lastKillID + 1, highest - 499);
   state.lastKillID = highest;
   const bots = require("./playerBotRuntime");
   const names = (id) => { try { return String((require("../character/characterState").getCharacterRecord(id) || {}).characterName || ""); } catch (_) { return ""; } };
@@ -232,7 +233,9 @@ function pollKillmails(now = Date.now()) {
     // The cost of war, capital losses, and the corp replacing doctrine ships.
     try {
       const economy = require("./playerBotWarEconomyRuntime");
-      if (victimBot) economy.recordLoss(victimID, shipTypeID, killerID);
+      let refundCap = null;
+      try { refundCap = require("./playerBotSimJobRuntime").chargedFor(killID); } catch (_) { refundCap = null; }
+      if (victimBot) economy.recordLoss(victimID, shipTypeID, killerID, Number(record.iskLost) || 0, refundCap);
       else if (killerBot) economy.recordKill(killerID, shipTypeID);
     } catch (_) { /* tracking is best effort */ }
     if (victimBot) { try { require("./playerBotCapitalRuntime").noteLoss(victimID, shipTypeID); } catch (_) { /* not a capital */ } }

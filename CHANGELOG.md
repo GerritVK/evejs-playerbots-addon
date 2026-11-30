@@ -5,6 +5,43 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Built for 25,000 pilots.** A docked pilot whose job is simulated out of
+  sight (patrol, mission site, mining trip, PI collection, the last hop in a
+  system, a quiet trip), waiting on a build, or holding on stock logs off
+  between steps, like a player during a build, and wakes for its next step.
+  It holds no session meanwhile, so the base server's per-session loops do
+  not grow with it, and it still shows online in watchlists. When a player
+  arrives, bots in the player's own system connect within seconds and the
+  1-3 jump ring fills by up to 400 every 30 s (fewer while the server lags);
+  sleeping jobs there wake and are flown live from where they are. The
+  roster, Max online and Work slots go up to 25,000 (Work slots default
+  25,000); the director's cap bounds running work, not sessions, and gives
+  out up to 120 jobs every 5 s; the old global work cap no longer pauses
+  running jobs. Online checks no longer scan every session. The Director
+  page shows "Working offline". Traders, builders and PI pilots offline
+  between steps check in about every 4 hours for their upkeep.
+- **Save lease 15 minutes**, and each startup logs its timing per 1,000 bots.
+- **Missions level 1-4.** Bots take the highest level their standings allow
+  (the agent authority checks them) and their ship suits: frigates level 1,
+  cruisers 2, battlecruisers and heavy cruisers 3, battleships 4. Live
+  mission fights use the shared combat step (guns, missiles, drones,
+  movement by role) instead of drones only. Pay is learned per level; only
+  missions flown near players count toward the live limit (12).
+- **Paper wars end like real fights.** The losing side pulls out after
+  losing a third of its strength or when outgunned two to one; every pilot
+  that loses a ship goes home; a loss charges hull, fit and cargo and the
+  killmail and war economy carry the full value. The corporation never
+  refunds more than a simulated loss charged.
+- **Fixed: the holding watchdog did not free industry runs** (it used the
+  operation stop, which answered "no active operation"), and jobs that
+  refuse to stop could take every release slot. Industry runs use their own
+  stop, a running build is left alone, and a refused stop waits 20 minutes.
+- **Fixed: simulated missions learned to pay nothing.** Bounties pay every 20
+  minutes, so the wallet barely moved during a live site; live runs now count
+  pending bounties too. Combat patrols record what they earned.
+- Killmails are read 500 a pass. An industry message left in Spanish now
+  reads "Attempt".
+
 - **Chat from the brain arrives.** The server dropped its request to the
   brain after 8 s, the same time the brain gives the model for a line, so
   slow lines and their whole batch were lost ("fetch failed"). Requests now

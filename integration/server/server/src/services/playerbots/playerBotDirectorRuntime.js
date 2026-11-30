@@ -32,7 +32,7 @@ const EMPTY_SALE_RETRY_COOLDOWN_MS = 2 * 60 * 60 * 1000;
 const UPGRADE_RETRY_COOLDOWN_MS = 60 * 60 * 1000;
 const UPGRADE_MARKET_QUEUE_RETRY_MS = 5 * 60 * 1000;
 const MIN_PRODUCTIVE_BOTS_PER_HUMAN_CORP = 3;
-const DEFAULT_MAX_CONCURRENT_WORK = 5_000;
+const DEFAULT_MAX_CONCURRENT_WORK = 25_000;
 // A light director pass may run every few seconds for a large connected
 // roster. Resume and start work in bounded waves so filling the work queue
 // cannot turn one pass into hundreds of synchronous authority mutations.
@@ -904,7 +904,11 @@ function enforceConcurrentWorkLimit(options = {}) {
     Number(isFiniteDestinationWork(right)) - Number(isFiniteDestinationWork(left)) ||
     workStagePriority(right) - workStagePriority(left) ||
     (Date.parse(left.work.createdAt || "") || 0) - (Date.parse(right.work.createdAt || "") || 0));
-  const entriesToPause = new Set(selectWorkToPause(entries, capacity.limit, protectedEntries, humanControlledBotIDs));
+  // With the director process, its lag-based working cap bounds the work;
+  // this old global cap pausing running jobs would fight it.
+  let processOwnsWork = false;
+  try { processOwnsWork = require("./playerBotDirectorProcessRuntime").enabled(); } catch (_) { processOwnsWork = false; }
+  const entriesToPause = new Set(processOwnsWork ? [] : selectWorkToPause(entries, capacity.limit, protectedEntries, humanControlledBotIDs));
   // Per-system overflow is resolved by relocating idle bots. Do not pause
   // in-flight work just because an order temporarily brings in a visitor.
   let paused = 0;
@@ -1918,7 +1922,13 @@ async function runDirectorInternal(bots = [], options = {}) {
   activeWorkEntries ||= listActiveWorkEntries();
   const productiveByCorporation = getProductiveBotCountsByCorporation(humanCorporations, activeWorkEntries);
   const maxAgentMissions = Math.min(32, Math.max(0, Number(process.env.EVEJS_PLAYER_BOTS_MAX_AGENT_MISSIONS ?? 12) || 0));
-  let activeAgentMissions = activeWorkEntries.reduce((count, entry) => count + Number(entry.work?.kind === "agent-mission"), 0);
+  // The limit is for missions flown live where players can see; out of sight
+  // the site is simulated, so those missions do not count and are not limited.
+  let watchedForMissions = new Set();
+  try { watchedForMissions = require("./playerBotQuietTravelRuntime").watchedSystems(); } catch (_) { watchedForMissions = new Set(); }
+  const missionIsLive = (systemID) => watchedForMissions.has(Number(systemID) || 0);
+  let activeAgentMissions = activeWorkEntries.reduce((count, entry) => count + Number(entry.work?.kind === "agent-mission" &&
+    (missionIsLive(entry.work.missionSystemID) || missionIsLive(BOT_CAPACITY.getBotSystemID(entry.work)))), 0);
   if (!skipGlobalMaintenance) {
     try {
       const mobilization = await require("./playerBotWarMobilizationRuntime")
@@ -2398,8 +2408,10 @@ async function runDirectorInternal(bots = [], options = {}) {
       assignment = { kind: "colony" };
     }
     if (!assignment && headquartersWorkCanStart && structureRuntime.isMissingCorporationHeadquarters?.(bot)) { skipped(bot, "waiting for corporation headquarters work"); continue; }
-    if (!assignment && !humanControlled && !overSystemLimit && activeAgentMissions < maxAgentMissions &&
-        summary["agent-mission"] < 4 && ["security", "trade", "industry"].includes(bot.specialty) &&
+    const liveMission = missionIsLive(BOT_CAPACITY.getBotSystemID(bot));
+    if (!assignment && !humanControlled && !overSystemLimit &&
+        (!liveMission || (activeAgentMissions < maxAgentMissions && summary["agent-mission"] < 4)) &&
+        ["security", "trade", "industry"].includes(bot.specialty) &&
         (options.plannedByProcess === true ||
           require("./playerBotSpaceRuntime").isBotConnectedForWork(bot.characterID, allRosterBots))) {
       const plan = require("./playerBotAgentMissionRuntime").getPlan(bot, readSharedCharacterRecord(bot.characterID), operationRuntime);
@@ -2729,7 +2741,7 @@ async function runDirectorInternal(bots = [], options = {}) {
         workingBySystem.set(assignedSystemID, (workingBySystem.get(assignedSystemID) || 0) + 1);
       }
       if (assignment.kind === "colony") activeColonySetups += 1;
-      if (assignment.kind === "agent-mission") activeAgentMissions += 1;
+      if (assignment.kind === "agent-mission" && missionIsLive(BOT_CAPACITY.getBotSystemID(bot))) activeAgentMissions += 1;
       if (assignment.kind === "colony" && reservedColonyDestinationSystemID) {
         colonyIncomingBySystem.set(
           reservedColonyDestinationSystemID,

@@ -798,7 +798,7 @@ export const COMMANDS = [
   ["Roster and status", "/playerbots tasks [queued|leased|completed|failed|canceled]", "Saved work tasks", ""],
   ["Roster and status", "/playerbots orders", "Player buy orders bots can fill", ""],
   ["Roster and status", "/botlocal [all]", "Bots in your system, or everywhere", ""],
-  ["Roster and status", "/playerbots seed [30-15000]", "Set the roster target and start seeding (staff)", "/playerbots seed 1000"],
+  ["Roster and status", "/playerbots seed [30-25000]", "Set the roster target and start seeding (staff)", "/playerbots seed 1000"],
   // Directing work
   ["Directing work", "/playerbots autowork [status|on|off]", "Show or switch automatic work (on/off: staff)", ""],
   ["Directing work", "/playerbots pause <bot>", "Pause one bot", ""],

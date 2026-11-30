@@ -20,7 +20,12 @@ const SAVE_MS = 60_000;
 
 // Priors: minutes, ISK and loss rate per job kind (before any live run).
 const PRIORS = Object.freeze({
-  "mission-security": { minutes: 25, isk: 1_500_000, lossRate: 0.01 },
+  // Bounties only; the agent's reward is paid at the real turn-in.
+  "mission-security": { minutes: 25, isk: 150_000, lossRate: 0.005 },
+  "mission-security-l1": { minutes: 15, isk: 150_000, lossRate: 0.005 },
+  "mission-security-l2": { minutes: 20, isk: 500_000, lossRate: 0.01 },
+  "mission-security-l3": { minutes: 30, isk: 1_500_000, lossRate: 0.015 },
+  "mission-security-l4": { minutes: 45, isk: 6_000_000, lossRate: 0.02 },
   "pi-collect": { minutes: 4, isk: 0, lossRate: 0.002 },
   "combat-gate-camp": { minutes: 30, isk: 0, lossRate: 0.01 },
   "combat-escort": { minutes: 20, isk: 200_000, lossRate: 0.005 },
@@ -183,7 +188,21 @@ async function paperLoss(bot, { systemID, reason = "simulated loss", attackerCha
   const record = deps.characters().getCharacterRecord(id) || {};
   const shipTypeID = positive(record.shipTypeID);
   if (!id || !shipTypeID || shipTypeID === 670) return null;
-  const value = shipValue(shipTypeID);
+  // The whole ship goes: hull, fitted modules, drones, charges and cargo.
+  const items = [];
+  let value = shipValue(shipTypeID);
+  try {
+    const shipID = positive(record.shipID);
+    for (const item of shipID ? require("../inventory/itemStore").listCharacterItems(id, { locationID: shipID }) : []) {
+      const typeID = positive(item.typeID);
+      if (!typeID) continue;
+      const units = Number(item.singleton) > 0 ? 1 : Math.max(1, Math.trunc(Number(item.stacksize ?? item.quantity) || 1));
+      value += shipValue(typeID) * units;
+      items.push({ typeID, flag: Number(item.flagID) || 0, singleton: Number(item.singleton) > 0 ? 1 : 0, qtyDropped: 0, qtyDestroyed: units });
+    }
+  } catch (_) { /* hull only */ }
+  value = Math.round(value);
+  let chargedISK = 0;
   let killmail = null;
   try {
     killmail = deps.killmails().createKillmailRecord({
@@ -199,17 +218,51 @@ async function paperLoss(bot, { systemID, reason = "simulated loss", attackerCha
       finalShipTypeID: positive(attackerShipTypeID) || null,
       iskLost: value,
       attackers: [{ characterID: positive(attackerCharacterID) || null, corporationID: positive(attackerCorporationID) || null, shipTypeID: positive(attackerShipTypeID) || null, damageDone: 0, finalBlow: true }],
-      items: [],
+      items,
     });
   } catch (_) { killmail = null; }
   if (value > 0) {
-    try {
-      await deps.wallet().adjustCharacterBalanceAsync(id, -value,
-        { description: `Replacement ship (${reason})` },
+    // A pilot short of ISK pays what it has; the ship is still replaced.
+    let balance = value;
+    try { balance = Number((deps.wallet().getCharacterWallet(id) || {}).balance) || 0; } catch (_) { balance = value; }
+    const charge = Math.min(value, Math.max(0, Math.floor(balance)));
+    chargedISK = charge;
+    if (charge > 0) try {
+      await deps.wallet().adjustCharacterBalanceAsync(id, -charge,
+        { description: `Replacement ship and fit (${reason})` },
         { source: "playerbot-simulated-loss", idempotencyKey: `playerbots.sim-loss:${id}:${killmail && killmail.killID || Date.now()}` });
-    } catch (_) { /* a pilot short of ISK still gets the ship back */ }
+    } catch (_) { /* the ship is still replaced */ }
   }
-  return { killID: killmail && killmail.killID || null, value, shipTypeID };
+  if (killmail && killmail.killID) {
+    charged.set(String(killmail.killID), chargedISK);
+    if (charged.size > 5_000) charged.delete(charged.keys().next().value);
+  }
+  return { killID: killmail && killmail.killID || null, value, charged: chargedISK, shipTypeID };
+}
+
+// What a paper loss actually charged the pilot, by killmail: the corp never
+// refunds more than that.
+const charged = new Map();
+function chargedFor(killID) {
+  const key = String(killID || "");
+  return charged.has(key) ? charged.get(key) : null;
+}
+
+// What a pilot has earned so far: wallet plus bounties accrued but not yet
+// paid (the server pays bounties every 20 minutes, so a site's bounties are
+// mostly still pending when it ends). A payout moves ISK from pending to the
+// wallet, so the sum stays steady across it.
+function earnings(characterID) {
+  const id = positive(characterID);
+  let balance = 0;
+  try { balance = Number((deps.wallet().getCharacterWallet(id) || {}).balance) || 0; } catch (_) { balance = 0; }
+  let pending = 0;
+  try {
+    for (const bucket of require("../bounty/bountyRuntime").listPendingBuckets()) {
+      if (positive(bucket.characterID) === id) pending += Number(bucket.amount) || 0;
+    }
+  } catch (_) { pending = 0; }
+  return balance + pending;
 }
 
 // Pays a simulated job's ISK.
@@ -235,5 +288,5 @@ function status() {
   }).sort((a, b) => (b.simRuns + b.liveRuns) - (a.simRuns + a.liveRuns));
 }
 
-module.exports = { plan, numbers, observeLive, noteSimulated, paperLoss, pay, status, band,
+module.exports = { plan, numbers, observeLive, noteSimulated, paperLoss, chargedFor, pay, earnings, status, band,
   _testing: { deps, reset: () => { data = {}; }, PRIORS, CALIBRATED_AFTER } };

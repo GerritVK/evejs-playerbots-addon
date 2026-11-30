@@ -243,7 +243,9 @@ EVEJS_PLAYER_BOTS_MAX_PER_SYSTEM=100
 EVEJS_PLAYER_BOTS_DIRECTOR_PROCESS=1
 EVEJS_PLAYER_BOTS_ROSTER_SEED_ENABLED=1
 EVEJS_PLAYER_BOTS_CONNECTION_WINDOW_MS=28800000
-EVEJS_PLAYER_BOTS_MAX_CONCURRENT_WORK=5000
+EVEJS_PLAYER_BOTS_MAX_CONCURRENT_WORK=25000
+# Save lease: startup recovery must finish inside it (15 minutes).
+EVEJS_PERSISTENCE_OWNER_LEASE_MS=900000
 EVEJS_PLAYER_BOTS_ADDON_CONCURRENCY=16
 EVEJS_PLAYER_BOTS_DIRECTOR_THINK_MIN_MS=90000
 EVEJS_PLAYER_BOTS_DIRECTOR_THINK_MAX_MS=210000
@@ -263,7 +265,7 @@ CPU (100% is one CPU core; the default threshold is 85%), or when one pilot
 takes over a second to create. Settings and `.env` can
 make seeding more cautious but cannot raise those caps. The seeder never
 removes bots; a roster above the target is reported and left alone.
-`/playerbots seed <30-15000>` (staff) sets the target and switches seeding on;
+`/playerbots seed <30-25000>` (staff) sets the target and switches seeding on;
 it does not create pilots in one go. Startup seeding is off unless
 `EVEJS_PLAYER_BOTS_STARTUP_SEED_BATCH_SIZE` (1–25) asks for one small batch.
 
@@ -287,13 +289,15 @@ each profitable job.
 
 ### Work limits and director timing
 
-The active-work ceiling defaults to 5,000, matching the online hard maximum, so
-the connection scheduler does not leave connected pilots without an assignment
-solely because of a lower work cap. The director resumes paused jobs and starts
-new ones in waves of at most 20 per pass; this bounds the burst while the roster
-fills. Set `EVEJS_PLAYER_BOTS_MAX_CONCURRENT_WORK` or the matching dashboard
-setting below the online population only when intentionally queueing some
-pilots behind a lower active-work ceiling.
+Work slots (`EVEJS_PLAYER_BOTS_MAX_CONCURRENT_WORK`, default 25,000) is the
+ceiling for running jobs; the director's working cap follows tick lag up to it.
+Max online bounds how many pilots hold a session at once, which is separate:
+a docked pilot whose job is simulated out of sight, waiting on a build, or
+holding on stock logs off between steps (it still shows online in
+watchlists), so the roster and the work can be far larger than Max online.
+The roster, Max online and Work slots go up to 25,000. Each startup logs
+"Startup timing" with seconds per 1,000 bots: startup recovery must finish
+inside the save lease (`EVEJS_PERSISTENCE_OWNER_LEASE_MS`, 15 minutes).
 The dashboard's add-on cycle interval controls both how long the sidecar waits
 after a pass and when EveJS permits the next pass; lowering it takes effect
 without waiting for an old five-minute deadline.

@@ -1271,7 +1271,8 @@ async function finishSimulatedPatrol(operation, bot, kit) {
   const jobKind = `combat-${operation.miningEscortBeltID || operation.miningEscortGroupKey ? "escort" : operation.mode}`;
   if (sim && sim.lost && !promoted) {
     jobs.noteSimulated(jobKind, operation.targetSystemID, { lost: true, durationMs: Number(sim.endsAt) - Number(sim.startedAt) });
-    await jobs.paperLoss(bot, { systemID: operation.targetSystemID, reason: `${operation.mode} patrol` });
+    // A paper fight already made the killmail and charged the ship.
+    if (!sim.charged) await jobs.paperLoss(bot, { systemID: operation.targetSystemID, reason: `${operation.mode} patrol` });
     operation.stage = "return";
     record(operation, kit, "Lost the ship on a simulated patrol; the replacement is in the hangar.");
     return { delayMs: 5_000 };
@@ -1348,7 +1349,8 @@ function observeLivePatrol(operation, bot, kit) {
     try {
       require("./playerBotSimJobRuntime").observeLive(
         `combat-${operation.miningEscortBeltID || operation.miningEscortGroupKey ? "escort" : operation.mode}`, operation.targetSystemID,
-        { seconds: (Date.now() - Number(operation.tripStartedAt || Date.now())) / 1000, lost: operation.combatHullLost === true });
+        { seconds: (Date.now() - Number(operation.tripStartedAt || Date.now())) / 1000, lost: operation.combatHullLost === true,
+          isk: operation.combatHullLost === true ? 0 : Math.max(0, require("./playerBotSimJobRuntime").earnings(bot.characterID) - (Number(baseline.earnings) || 0)) });
     } catch (_) { /* learning only */ }
   }
   if (!baseline || operation.combatHullLost || !isSimulatablePatrol(operation)) return;
@@ -1500,7 +1502,8 @@ async function advanceCombat(operation, bot, kit) {
     operation.tripStartedAt = Date.now();
     operation.emptySinceAt = 0;
     if (isSimulatablePatrol(operation)) {
-      operation.liveTripBaseline = { kills: Number(operation.kills || 0), cargo: cargoCounts(inventory, bot) };
+      operation.liveTripBaseline = { kills: Number(operation.kills || 0), cargo: cargoCounts(inventory, bot),
+        earnings: require("./playerBotSimJobRuntime").earnings(bot.characterID) };
     }
     operation.stage = belt ? "to-belt" : "engage";
     record(operation, kit, belt

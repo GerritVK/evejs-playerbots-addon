@@ -74,14 +74,17 @@ function corpOf(characterID) {
 
 // A bot lost a ship: count it, and the corporation replaces doctrine and
 // capital ships (within its reserve).
-function recordLoss(victimCharacterID, shipTypeID, killerCharacterID) {
+// `totalValue`: the killmail's whole loss (hull, fit, cargo) when known; the
+// corporation still replaces the hull only.
+function recordLoss(victimCharacterID, shipTypeID, killerCharacterID, totalValue = 0, refundCap = null) {
   const corporationID = corpOf(victimCharacterID);
   const value = price(shipTypeID);
+  const lost = Math.max(value, Number(totalValue) || 0);
   add(corporationID, "shipsLost", 1);
-  add(corporationID, "iskLost", value);
+  add(corporationID, "iskLost", lost);
   const killerCorp = corpOf(killerCharacterID);
-  if (killerCorp) { add(killerCorp, "kills", 1); add(killerCorp, "iskDestroyed", value); }
-  replaceLoss(victimCharacterID, corporationID, shipTypeID, value);
+  if (killerCorp) { add(killerCorp, "kills", 1); add(killerCorp, "iskDestroyed", lost); }
+  replaceLoss(victimCharacterID, corporationID, shipTypeID, value, refundCap);
 }
 
 function recordKill(killerCharacterID, shipTypeID) {
@@ -90,7 +93,9 @@ function recordKill(killerCharacterID, shipTypeID) {
   add(corporationID, "iskDestroyed", price(shipTypeID));
 }
 
-function replaceLoss(victimCharacterID, corporationID, shipTypeID, value) {
+// `refundCap`: what a simulated loss actually charged the pilot (never
+// refund more than it paid); null for a real loss.
+function replaceLoss(victimCharacterID, corporationID, shipTypeID, value, refundCap = null) {
   if (!corporationID || !(value > 0)) return 0;
   let doctrine = false;
   try {
@@ -102,7 +107,8 @@ function replaceLoss(victimCharacterID, corporationID, shipTypeID, value) {
   if (!doctrine && !capital) return 0; // work ships: the pilot pays
   const corp = require("../corporation/corpWalletState");
   const balance = Number(corp.getCorporationWalletBalance(corporationID, 1000)) || 0;
-  const amount = Math.min(Math.ceil(value * 1.05), Math.floor(balance * (1 - RESERVE)));
+  let amount = Math.min(Math.ceil(value * 1.05), Math.floor(balance * (1 - RESERVE)));
+  if (refundCap !== null && refundCap !== undefined) amount = Math.min(amount, Math.max(0, Math.floor(Number(refundCap) || 0)));
   if (!(amount > 0)) return 0;
   try {
     const taken = corp.adjustCorporationWalletDivisionBalance(corporationID, 1000, -amount, { description: "Ship loss replaced" });

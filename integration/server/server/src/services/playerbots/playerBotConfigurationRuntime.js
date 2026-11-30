@@ -11,8 +11,9 @@ const launcherOverrides = require("fs").existsSync(nativePlayerbotsPath)
 
 const TABLE = "playerBots";
 const PATH = "/_dashboardSettings";
-const MAX_ROSTER = 15_000;
-const MAX_ONLINE = 5_000;
+// Built for a roster of 25,000: online sessions and running work up to that.
+const MAX_ROSTER = 25_000;
+const MAX_ONLINE = 25_000;
 const MAX_PER_SYSTEM = 300;
 const DEFAULT_PER_SYSTEM = 100;
 // Settings saved before the default rose from 30 hold 30 only as the old
@@ -52,7 +53,7 @@ function defaults() {
     maxPerSystem: envInteger("EVEJS_PLAYER_BOTS_MAX_PER_SYSTEM", DEFAULT_PER_SYSTEM, 1, MAX_PER_SYSTEM),
     // The active-work ceiling must cover every pilot the connection scheduler
     // is allowed to keep online; director mutations themselves stay batched.
-    maxConcurrentWork: envInteger("EVEJS_PLAYER_BOTS_MAX_CONCURRENT_WORK", Math.min(rosterTarget, maxOnline), 1, 5_000),
+    maxConcurrentWork: envInteger("EVEJS_PLAYER_BOTS_MAX_CONCURRENT_WORK", rosterTarget, 1, MAX_ROSTER),
     maxConcurrentRelocations: envInteger("EVEJS_PLAYER_BOTS_MAX_CONCURRENT_CAPACITY_RELOCATIONS", 100, 1, 1_000),
     maxConcurrentColonySetups: envInteger("EVEJS_PLAYER_BOTS_MAX_CONCURRENT_COLONY_SETUPS", 10, 1, 500),
     directorThinkMinMs: envInteger("EVEJS_PLAYER_BOTS_DIRECTOR_THINK_MIN_MS", 90_000, 15_000, 60 * 60 * 1000),
@@ -77,7 +78,7 @@ function defaults() {
     // The director's working cap shrinks while tick lag stays above this and
     // grows while it stays under 40% of it, never below the floor.
     directorLagLimitMs: envInteger("EVEJS_PLAYER_BOTS_DIRECTOR_LAG_LIMIT_MS", 1000, 100, 10_000),
-    directorCapFloor: envInteger("EVEJS_PLAYER_BOTS_DIRECTOR_CAP_FLOOR", 1000, 1, MAX_ONLINE),
+    directorCapFloor: envInteger("EVEJS_PLAYER_BOTS_DIRECTOR_CAP_FLOOR", 1000, 1, MAX_ROSTER),
     maxBotFleets: envInteger("EVEJS_PLAYER_BOTS_MAX_BOT_FLEETS", 20, 0, 1_000),
     botFleetSize: envInteger("EVEJS_PLAYER_BOTS_BOT_FLEET_SIZE", 5, 2, 10),
     // Bots work within this many jumps of their corporation's headquarters; 0 lets them roam.
@@ -92,7 +93,7 @@ const BOUNDS = Object.freeze({
   rosterCeiling: [30, MAX_ROSTER],
   maxOnline: [1, MAX_ONLINE],
   directorLagLimitMs: [100, 10_000],
-  directorCapFloor: [1, MAX_ONLINE],
+  directorCapFloor: [1, MAX_ROSTER],
   rosterSeedBatchSize: [1, ROSTER_SEED_SAFETY_LIMITS.batchSize],
   rosterSeedIntervalMs: [5_000, 5 * 60 * 1000],
   rosterSeedMaxEventLoopP95Ms: [25, ROSTER_SEED_SAFETY_LIMITS.eventLoopP95Ms],
@@ -100,7 +101,7 @@ const BOUNDS = Object.freeze({
   rosterSeedMaximumSingleBotMs: [25, ROSTER_SEED_SAFETY_LIMITS.maximumSingleBotMs],
   connectionWindowMs: [5 * 60 * 1000, 7 * 24 * 60 * 60 * 1000],
   maxPerSystem: [1, MAX_PER_SYSTEM],
-  maxConcurrentWork: [1, 5_000],
+  maxConcurrentWork: [1, MAX_ROSTER],
   maxConcurrentRelocations: [1, 1_000],
   maxConcurrentColonySetups: [1, 500],
   directorThinkMinMs: [15_000, 60 * 60 * 1000],
