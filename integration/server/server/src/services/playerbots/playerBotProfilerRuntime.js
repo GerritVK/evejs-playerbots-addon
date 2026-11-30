@@ -5,8 +5,9 @@
 // written to the server log so PlayerbotsLogs.bat picks it up.
 //
 // Taken on request (/playerbots test profile [seconds]) and once on its own
-// when tick lag stays above the director lag limit for 5 minutes (at most once
-// an hour).
+// when tick lag stays above the director lag limit for 5 minutes (at most
+// every 30 minutes). With a performance folder set, the summary and the raw
+// V8 profile are saved there too.
 
 const path = require("path");
 
@@ -14,7 +15,7 @@ const SAMPLE_INTERVAL_US = 5_000;
 const DEFAULT_SECONDS = 60;
 const MAX_SECONDS = 600;
 const AUTO_AFTER_MS = 5 * 60_000;
-const AUTO_EVERY_MS = 60 * 60_000;
+const AUTO_EVERY_MS = 30 * 60_000;
 const CHECK_MS = 15_000;
 const TOP = 25;
 
@@ -132,6 +133,7 @@ function start(seconds = DEFAULT_SECONDS, reason = "requested") {
       const { profile } = await post("Profiler.stop");
       const summary = summarize(profile);
       writeSummary(summary, reason);
+      try { require("./playerBotPerfLogRuntime").saveProfile({ at: new Date().toISOString(), reason, ...summary }, profile); } catch (_) { /* log only */ }
       return summary;
     } catch (error) {
       log("warn", `Profile failed: ${error.message}`);
@@ -145,7 +147,7 @@ function start(seconds = DEFAULT_SECONDS, reason = "requested") {
 }
 
 // Once tick lag has stayed above the director lag limit for 5 minutes, take
-// one 60 s profile (at most once an hour).
+// one 60 s profile (at most every 30 minutes).
 function checkLag() {
   if (running) return;
   let lag = 0;

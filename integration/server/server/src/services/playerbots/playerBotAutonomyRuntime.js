@@ -661,9 +661,23 @@ async function handleIndustryCycleJob(job = {}) {
   // One step job per bot drives whichever durable operation it is running:
   // a generic operation (haul, mining) or the industry production cycle.
   const operations = require("./playerBotOperationRuntime");
-  const result = rescueStep || (operations.hasActiveOperation(characterID)
+  // Timed by job kind and stage for the performance record.
+  const stepStartedAt = require("node:perf_hooks").performance.now();
+  const isOperation = !rescueStep && operations.hasActiveOperation(characterID);
+  let stepLabel = rescueStep ? { kind: "local-defense", stage: "rescue" } : null;
+  if (!stepLabel) {
+    try {
+      const peek = isOperation ? operations.peekOperation(characterID) : require("./playerBotIndustryCycleRuntime").peekCycle(characterID);
+      stepLabel = { kind: isOperation ? (peek && peek.kind) : "industry", stage: peek && peek.stage };
+    } catch (_) { stepLabel = { kind: "?", stage: "?" }; }
+  }
+  const result = rescueStep || (isOperation
     ? await operations.advanceOperation(characterID)
     : await require("./playerBotIndustryCycleRuntime").advanceCycle(characterID));
+  try {
+    require("./playerBotPerfLogRuntime").noteStep(stepLabel.kind, stepLabel.stage,
+      require("node:perf_hooks").performance.now() - stepStartedAt, { characterID });
+  } catch (_) { /* record only */ }
   if (result && result.done) {
     // Chain straight into the next job instead of idling until the next
     // five-minute autonomy cycle.
@@ -807,8 +821,21 @@ function summarizeSpecialties(bots, piSummary, tradeSummary, industrySummary) {
   return summary;
 }
 
+const PENDING_CYCLES_CHECK_MS = 30 * 60_000;
+let lastPendingCyclesCheckAt = 0;
+
 async function runAutonomyCycle(options = {}) {
   const cycleStartedAt = process.hrtime.bigint();
+  // Time each part of the step for the performance record.
+  const perfLog = require("./playerBotPerfLogRuntime");
+  const clock = require("node:perf_hooks").performance;
+  let partStartedAt = clock.now();
+  const partPrefix = options.addonChunk === true && options.includeGlobalMaintenance !== true ? "pilot" : "global";
+  const mark = (part) => {
+    const nowMs = clock.now();
+    try { perfLog.noteUpkeep(`${partPrefix}.${part}`, nowMs - partStartedAt); } catch (_) { /* record only */ }
+    partStartedAt = nowMs;
+  };
   const roster = Array.isArray(options.roster)
     ? options.roster
     : getPlayerBotRuntime().listBots();
@@ -899,6 +926,7 @@ async function runAutonomyCycle(options = {}) {
     skippedReplay: false,
   };
 
+  mark("setup");
   if (!addonChunk || options.includeGlobalMaintenance === true) {
     try {
       require("./playerBotRecruitmentRuntime").reconcileHumanCeos();
@@ -907,6 +935,7 @@ async function runAutonomyCycle(options = {}) {
       industrySummary.lastError = String(error && error.message || error).slice(0, 240);
     }
   }
+  mark("human-ceos");
   let corpEconomySummary = null;
   if (globalBots.length) {
     try {
@@ -915,6 +944,7 @@ async function runAutonomyCycle(options = {}) {
       industrySummary.failedCount += 1;
       industrySummary.lastError = String(error && error.message || error).slice(0, 240);
     }
+  mark("provisioning");
     try {
       corpEconomySummary = await require("./playerBotCorpEconomyRuntime").fundMembers(globalBots);
     } catch (error) {
@@ -922,6 +952,7 @@ async function runAutonomyCycle(options = {}) {
       industrySummary.lastError = String(error && error.message || error).slice(0, 240);
     }
   }
+  mark("fund-members");
   let directorSummary = null;
   let directorError = null;
   let directorThinkSummary = null;
@@ -953,7 +984,12 @@ async function runAutonomyCycle(options = {}) {
       );
     }
   }
-  if (!addonChunk || options.includeGlobalMaintenance === true) {
+  mark("director-maintenance");
+  // The check for running work with no step job lists every scheduled job
+  // across processes: at most every 30 minutes (and on the first cycle).
+  if ((!addonChunk || options.includeGlobalMaintenance === true) &&
+      Date.now() - lastPendingCyclesCheckAt >= PENDING_CYCLES_CHECK_MS) {
+    lastPendingCyclesCheckAt = Date.now();
     try {
       await ensurePendingIndustryCycles();
     } catch (error) {
@@ -962,10 +998,12 @@ async function runAutonomyCycle(options = {}) {
     }
   }
 
+  mark("pending-industry-cycles");
   if (!addonChunk || options.includeGlobalMaintenance === true) {
     const reconciliation = tasks.reconcileLeases();
     piSummary.leasesRecovered = reconciliation.recovered;
   }
+  mark("task-leases");
   const maintenanceBots = addonChunk ? globalBots : bots;
   const enqueued = tasks.requestExtractorMaintenanceBatch(maintenanceBots);
   piSummary.colonyCount = enqueued.colonyCount;
@@ -979,6 +1017,7 @@ async function runAutonomyCycle(options = {}) {
       (Number(piSummary.coloniesBySpecialty[bot.specialty]) || 0) + colonyCount;
   }
 
+  mark("extractor-batch");
   for (let processed = 0; processed < bots.length; processed += 1) {
     const assignment = tasks.claimNextTask({
       supportedKinds: [taskKind],
@@ -1024,6 +1063,7 @@ async function runAutonomyCycle(options = {}) {
     await new Promise((resolve) => setImmediate(resolve));
   }
 
+  mark("extractor-restarts");
   try {
     if (globalBots.length) {
       const reconciliation = planetaryExportRuntime.reconcileAutoExportPolicies(globalBots);
@@ -1040,6 +1080,7 @@ async function runAutonomyCycle(options = {}) {
     planetaryExportSummary.lastError = String(error && error.message || error).slice(0, 240);
   }
 
+  mark("pi-export-schedule");
   try {
     const tradeCycle = await tradeRuntime.scheduleTradeTasks(
       bots,
@@ -1055,6 +1096,7 @@ async function runAutonomyCycle(options = {}) {
     tradeSummary.lastError = String(error && error.message || error).slice(0, 240);
   }
 
+  mark("trade-schedule");
   try {
     const industryCycle = industryRuntime.scheduleAutoManufacturingTasks(
       bots,
@@ -1071,6 +1113,7 @@ async function runAutonomyCycle(options = {}) {
     industrySummary.lastError = String(error && error.message || error).slice(0, 240);
   }
 
+  mark("industry-schedule");
   for (let processed = 0; processed < bots.length; processed += 1) {
     const assignment = tasks.claimNextTask({
       supportedKinds: ["playerbot.trade.autosell"],
@@ -1095,6 +1138,7 @@ async function runAutonomyCycle(options = {}) {
     }
   }
 
+  mark("autosell");
   for (let processed = 0; processed < bots.length; processed += 1) {
     const assignment = tasks.claimNextTask({
       supportedKinds: ["playerbot.trade.autobuy"],
@@ -1117,6 +1161,7 @@ async function runAutonomyCycle(options = {}) {
       tasks.failTask(task.taskID, task.leaseToken, error);
     }
   }
+  mark("autobuy");
   for (let processed = 0; processed < bots.length; processed += 1) {
     const assignment = tasks.claimNextTask({
       supportedKinds: [planetaryExportRuntime.TASK_KIND],
@@ -1143,6 +1188,7 @@ async function runAutonomyCycle(options = {}) {
       tasks.failTask(task.taskID, task.leaseToken, error);
     }
   }
+  mark("pi-export-run");
   const industryTasksProcessed = new Set();
   for (let processed = 0; processed < bots.length; processed += 1) {
     const assignment = tasks.claimNextTask({
@@ -1173,6 +1219,7 @@ async function runAutonomyCycle(options = {}) {
       tasks.failTask(task.taskID, task.leaseToken, error);
     }
   }
+  mark("industry-manufacture");
   industryTasksProcessed.clear();
   for (let processed = 0; processed < bots.length; processed += 1) {
     const assignment = tasks.claimNextTask({
@@ -1201,6 +1248,7 @@ async function runAutonomyCycle(options = {}) {
       tasks.failTask(task.taskID, task.leaseToken, error);
     }
   }
+  mark("industry-deliver");
   const queuedTasks = !addonChunk || options.includeGlobalMaintenance === true
     ? tasks.listTasks({ status: "queued", limit: 100 })
     : null;
@@ -1233,6 +1281,7 @@ async function runAutonomyCycle(options = {}) {
   }
   tradeSummary.marketMaking = marketMakingSummary;
 
+  mark("market-making");
   let profitShareSummary = { eligibleBots: 0, contributions: 0, amount: 0, failures: 0 };
   if (globalBots.length) {
     try {
@@ -1245,6 +1294,7 @@ async function runAutonomyCycle(options = {}) {
   corpEconomySummary = { ...(corpEconomySummary || {}), profitShare: profitShareSummary };
 
   const now = new Date().toISOString();
+  mark("profit-share");
   const cycleDurationMs = Number(process.hrtime.bigint() - cycleStartedAt) / 1e6;
   const snapshot = {
     cycleID,
@@ -1424,9 +1474,14 @@ async function runAutonomyChunk(characterID, cycleID, includeGlobalMaintenance =
     return { skipped: true, reason: "this pilot's autonomy step is already running" };
   }
   const cycleRunner = typeof options._runCycle === "function" ? options._runCycle : runAutonomyCycle;
+  // A step may run a group of pilots (the add-on cycle groups them); the
+  // first is the one named in the request.
+  const memberIDs = Array.isArray(options.memberIDs) && options.memberIDs.length
+    ? [...new Set(options.memberIDs.map((id) => Math.trunc(Number(id) || 0)).filter((id) => id > 0))]
+    : [normalizedID];
   const run = cycleRunner({
     addonChunk: true,
-    characterIDs: [normalizedID],
+    characterIDs: memberIDs,
     cycleID,
     includeGlobalMaintenance: includeGlobalMaintenance === true,
     roster: availableBots,
@@ -1506,7 +1561,9 @@ async function reconcile() {
   // replaying thousands of obsolete scheduler leases after restart.
   const navigation = await ensurePendingNavigationTasks();
   const industry = await ensurePendingIndustryCycles();
-  const directorThink = await ensurePendingDirectorThinkJobs(getPlayerBotRuntime().listBots());
+  lastPendingCyclesCheckAt = Date.now();
+  const directorThink = directorProcessOwnsWork()
+    ? { skipped: "director-process" } : await ensurePendingDirectorThinkJobs(getPlayerBotRuntime().listBots());
   const job = isExternalAddonMode()
     ? null
     : await scheduleNextCycle(Date.now() + 30_000);

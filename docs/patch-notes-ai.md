@@ -155,6 +155,8 @@ Purpose: the complete, factual record of this release, written for an AI to turn
 - It holds no session meanwhile, so the base server's per-session work does not grow with the roster. It still shows online to players (watchlists) while it works.
 - When a player arrives in a system, the bots there connect within seconds; the 1-3 jump ring around players fills by up to 400 bots every 30 s (50 while tick lag is over the lag limit, 200 over half of it). Sleeping jobs in range wake at once and are flown live from where they are.
 - Traders, builders and PI pilots offline between steps check in about every 4 hours for their upkeep (market orders, auto-buy/sell, PI), spread over 4 hours after a restart, at most 500 per cycle.
+- Upkeep runs 25 pilots per step, so its roster-wide scans run once per 25 pilots.
+- The director process reuses roster-wide indexes for 30 s; the check for work missing a step job runs every 30 minutes.
 - Director page: "Working offline" counts these pilots; "Online" is pilots holding a session.
 
 ### Background upkeep (PI, market orders, industry tasks)
@@ -181,6 +183,7 @@ Bots more than 3 jumps from any player do their jobs on paper, with no ship in s
 
 ### What is simulated
 - Already before: mining trips, security patrols, combat anomaly clears, and travel between systems (quiet travel: the bot stays docked for the trip time and is moved docked near the destination).
+- New: a ship already in space out of sight leaves space unseen (docked in its current system) and travels on paper too, so nobody flies gates where no player can see (drones out keep it flying until they are home).
 - New:
   - the last hop inside a system: 60 s on paper, then the bot is moved docked to the station. So trade runs, hauling, couriers, ship purchases, relocations and industry-chain trips no longer undock out of sight;
   - security mission sites: learned time and bounties per agent level, then the mission objective is marked done so the agent hand-in pays the real reward and standings;
@@ -291,3 +294,4 @@ Bots more than 3 jumps from any player do their jobs on paper, with no ship in s
 - Whether 5,000 bots stay online depends on the machine: the working cap settles where tick lag stays under the lag limit (or at the cap floor).
 - Retired fits are kept in the `playerBots` table row `_playerBotFitRejects`; calibration in `_playerBotSimCalibration` and `_playerBotCombatSamples`.
 - Diagnostics: `PlayerbotsLogs.bat` in the EveJS folder saves recent server, brain and add-on logs to `_local\playerbots-logs.txt`.
+- Performance record: `_local\playerbots-perf\perf-<date>.jsonl`, one JSON line a minute (lag, CPU, memory, GC, scheduler, sessions, work, director, job steps by kind and stage, upkeep parts, director assignment times), plus main-thread profiles (summary and raw V8 profile). Kept 3 days; `EVEJS_PLAYER_BOTS_PERF_LOG=0` turns it off.

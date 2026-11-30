@@ -231,6 +231,12 @@ function getCycle(characterID) {
   return cycle ? JSON.parse(JSON.stringify(cycle)) : null;
 }
 
+// Stage and status only, without copying the record (for timing logs).
+function peekCycle(characterID) {
+  const cycle = readCycleRecord(characterID);
+  return cycle ? { stage: cycle.stage, status: cycle.status } : null;
+}
+
 function findExpiredCorporateOutput(bot) {
   const characterID = normalizePositiveInteger(bot && bot.characterID);
   const corporationID = normalizePositiveInteger(
@@ -2407,4 +2413,5 @@ module.exports = {
   resumeCycle,
   startCycle,
   stopCycle,
+  peekCycle,
 };

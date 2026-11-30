@@ -54,6 +54,8 @@ const MAX_DIRECTOR_PASS_PARKED_MS = 0;
 // Refit a small capsule cohort per pass so recovery buys never create a market
 // burst. Deferred/existing recoveries do not consume this start budget.
 const MAX_CAPSULE_RECOVERIES_PER_PASS = 40;
+const ROSTER_INDEX_TTL_MS = 30_000;
+let rosterIndexCache = null;
 // A pilot with no work in any priority is looked at again after this long,
 // instead of on every pass (each look is a full assignment search).
 const NO_WORK_RECHECK_MS = 90_000;
@@ -2037,7 +2039,16 @@ async function runDirectorInternal(bots = [], options = {}) {
   }
   budget.switchStage("roster-indexes");
   await budget.checkpoint();
-  const botSystemIDs = new Map(allRosterBots.map((bot) => [Number(bot.characterID), BOT_CAPACITY.getBotSystemID(bot)]));
+  // The director process runs small batches every few seconds: the
+  // roster-wide indexes (every pilot's system, the capsule scan) are reused
+  // for ROSTER_INDEX_TTL_MS instead of rebuilt for each batch.
+  const reuseIndexes = options.plannedByProcess === true && skipGlobalMaintenance;
+  const cachedIndexes = reuseIndexes && rosterIndexCache && Date.now() - rosterIndexCache.at < ROSTER_INDEX_TTL_MS &&
+    rosterIndexCache.size === allRosterBots.length ? rosterIndexCache : null;
+  const botSystemIDs = cachedIndexes ? cachedIndexes.botSystemIDs
+    : new Map(allRosterBots.map((bot) => [Number(bot.characterID), BOT_CAPACITY.getBotSystemID(bot)]));
+  const scanCapsules = !cachedIndexes;
+  if (reuseIndexes && !cachedIndexes) rosterIndexCache = { at: Date.now(), size: allRosterBots.length, botSystemIDs };
   if (!activeWorkEntries) activeWorkEntries = listActiveWorkEntries();
   const capacityWorkEntries = getCapacityWorkEntries(activeWorkEntries);
   const activeSystemCounts = countActiveEntriesBySystem(capacityWorkEntries, botSystemIDs, humanControlledBotIDs);
@@ -2051,7 +2062,7 @@ async function runDirectorInternal(bots = [], options = {}) {
     activeWorkEntries, botSystemIDs, jitaSystemID, humanControlledBotIDs,
   );
   const miningIncomingBySystem = countMiningArrivals(
-    listActiveWorkEntries(), botSystemIDs, humanControlledBotIDs,
+    activeWorkEntries, botSystemIDs, humanControlledBotIDs,
   );
   let activeRelocations = countActiveCapacityRelocations(activeWorkEntries);
   // Pilots working in each system (relocations are leaving, so they do not
@@ -2067,7 +2078,7 @@ async function runDirectorInternal(bots = [], options = {}) {
     entry.source === "operation" && entry.kind === "colony").length;
   summary.activeRelocations = activeRelocations;
   const operationRuntime = require("./playerBotOperationRuntime");
-  const capsuleCandidates = allRosterBots.map((bot) => {
+  const capsuleCandidates = (scanCapsules ? allRosterBots : []).map((bot) => {
     if (!bot || bot.status === "paused" || bot.autonomyPaused === true ||
         humanControlledBotIDs.has(Number(bot.characterID))) return null;
     const character = readSharedCharacterRecord(bot.characterID) || {};
@@ -2270,8 +2281,27 @@ async function runDirectorInternal(bots = [], options = {}) {
   const skipped = (bot, why) => { if (options.skipReasons) options.skipReasons.set(Number(bot.characterID), why); };
   const maxCapacityRelocations = getMaxConcurrentCapacityRelocations();
   budget.switchStage("assignment");
+  // Each pilot's assignment time (own time, waiting after yields left out) by
+  // the job it got, for the performance record.
+  const perfLog = require("./playerBotPerfLogRuntime");
+  const clock = require("node:perf_hooks").performance;
+  let timing = null;
+  const flushTiming = () => {
+    if (!timing) return;
+    let kind = "no-job";
+    try {
+      const entry = getBotDirectorAssignment(timing.id) || {};
+      if (Number(entry.lastAssignedAt) >= now) kind = String(entry.lastAssignment || "assigned");
+      else if (options.skipReasons && options.skipReasons.has(timing.id)) kind = "skipped";
+    } catch (_) { /* label only */ }
+    const waited = typeof budget.waitedMs === "function" ? budget.waitedMs() - timing.waited : 0;
+    try { perfLog.noteUpkeep(`assign.${kind}`, Math.max(0, clock.now() - timing.at - waited)); } catch (_) { /* record only */ }
+    timing = null;
+  };
   for (const bot of candidates) {
+    flushTiming();
     if (assignmentAttempts >= maxAttemptsPerPass) break;
+    timing = { id: Number(bot.characterID), at: clock.now(), waited: typeof budget.waitedMs === "function" ? budget.waitedMs() : 0 };
     if (await budget.checkpoint()) {
       // Another scheduler job may have started work for this pilot while the
       // pass was parked.
@@ -2781,6 +2811,7 @@ async function runDirectorInternal(bots = [], options = {}) {
     }
     saveBotDirectorAssignment(bot.characterID, entry);
   }
+  flushTiming();
   budget.switchStage("finalize");
   summary.assignmentAttempts = assignmentAttempts;
   summary.assignmentAttemptLimit = MAX_DIRECTOR_ASSIGNMENT_ATTEMPTS_PER_PASS;

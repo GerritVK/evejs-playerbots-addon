@@ -552,3 +552,16 @@ test("profiler: self time by function and file, idle left out, caused-by goes to
   assert.equal(summary.owners[0].key, "runDirector src/services/playerbots/playerBotDirectorRuntime.js:10");
   assert.equal(summary.owners[0].ms, 3);
 });
+
+test("perf record: steps and upkeep parts are summed by key, slowest first", () => {
+  const perf = require(`${root}playerBotPerfLogRuntime`);
+  perf._testing.steps.clear();
+  perf.noteStep("combat", "sim-patrol", 30);
+  perf.noteStep("combat", "sim-patrol", 50);
+  perf.noteStep("mine", "travel", 400);
+  const rows = perf._testing.table(perf._testing.steps);
+  assert.equal(rows[0].key, "mine/travel");
+  assert.equal(rows[1].n, 2);
+  assert.equal(rows[1].totalMs, 80);
+  assert.equal(rows[1].maxMs, 50);
+});

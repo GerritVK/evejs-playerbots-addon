@@ -75,6 +75,12 @@ services:
       # Playerbots brain (addons/playerbots/brain): empty URL turns it off.
       EVEJS_PLAYER_BOTS_BRAIN_URL: ${EVEJS_PLAYER_BOTS_BRAIN_URL:-}
       EVEJS_PLAYER_BOTS_BRAIN_CHAT_WAIT_MS: ${EVEJS_PLAYER_BOTS_BRAIN_CHAT_WAIT_MS:-30000}
+      # Performance record: a JSON line a minute plus main-thread profiles, in
+      # _local/playerbots-perf on the host (kept 3 days). 0 turns it off.
+      EVEJS_PLAYER_BOTS_PERF_DIR: /var/lib/evejs-playerbots-perf
+      EVEJS_PLAYER_BOTS_PERF_LOG: ${EVEJS_PLAYER_BOTS_PERF_LOG:-1}
+    volumes:
+      - ./_local/playerbots-perf:/var/lib/evejs-playerbots-perf
 
   # The bots' brain: talks to an Ollama model (local or on another machine,
   # e.g. Open WebUI's /ollama proxy) so chat and decisions run off-server.

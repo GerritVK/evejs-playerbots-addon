@@ -5,6 +5,29 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Performance record.** Once a minute the server appends one JSON line to
+  `_local/playerbots-perf/perf-<date>.jsonl` on the host (kept 3 days):
+  event-loop lag and utilization, main-thread and process CPU, memory,
+  garbage collection, scheduler dispatch and start delays, sessions, work
+  (live, offline between steps, in space out of sight by job), the
+  director's cap, pace, batches and jobs a minute, every job step timed by
+  kind and stage (count, total, slowest) with the 20 slowest single steps,
+  every upkeep step by part, and each director assignment by the job it gave
+  (own time). Main-thread profiles (every 30 minutes while lag stays above
+  the limit, or on request) are saved there as a summary and a raw V8
+  profile. `EVEJS_PLAYER_BOTS_PERF_LOG=0` turns it off.
+- **Out of sight, a ship already in space travels on paper too.** It leaves
+  space unseen (docked in its current system) and makes the trip on paper
+  in the trip's normal time, so nobody flies gates where no player can see.
+  Drones out keep it flying until they are home.
+  `EVEJS_PLAYER_BOTS_QUIET_FROM_SPACE=0` turns it off.
+- **Upkeep runs 25 pilots per step**, so its roster-wide scans (PI export,
+  trade and industry policies, the task queue) run once per 25 pilots
+  instead of once per pilot.
+- The director process reuses the roster-wide indexes for 30 s instead of
+  rebuilding them for every batch; the check for running work with no step
+  job runs every 30 minutes instead of every cycle.
+
 - **Main-thread profiler.** `/playerbots test profile [seconds]` (staff), and
   once on its own when tick lag stays above the director lag limit for 5
   minutes (at most hourly; `EVEJS_PLAYER_BOTS_AUTO_PROFILE=0` turns it off),

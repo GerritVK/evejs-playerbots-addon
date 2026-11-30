@@ -289,6 +289,12 @@ function getOperation(characterID) {
   return operation ? JSON.parse(JSON.stringify(operation)) : null;
 }
 
+// Kind, stage and status only, without copying the record (for timing logs).
+function peekOperation(characterID) {
+  const operation = readOperationRecord(characterID);
+  return operation ? { kind: operation.kind, stage: operation.stage, status: operation.status } : null;
+}
+
 function listOperations() {
   return Object.values(readOperationMap())
     .filter((operation) => operation && operation.characterID)
@@ -7218,6 +7224,7 @@ module.exports = {
   formatOperation,
   formatOperationsSummary,
   getOperation,
+  peekOperation,
   saveOperation,
   getOperationStatus,
   hasActiveOperation,

@@ -57,7 +57,7 @@ test("an unwatched route from a dock becomes a quiet trip to the farthest dockab
   assert.equal(result.progress.quiet.arriveAtMs, now + 4 * 10_000);
 });
 
-test("a player on the route, or a ship already in space, flies the route normally", () => {
+test("a player on the route flies the route normally; a ship in space with nowhere to dock here keeps flying", () => {
   const quiet = load();
   assert.equal(quiet.step(bot, task, { space: space({ stationid: 60000001, solarsystemid2: 1 }), watched: new Set([4]) }), null);
   assert.equal(quiet.step(bot, task, { space: space({ solarsystemid2: 1 }), watched: new Set() }), null);
@@ -78,4 +78,17 @@ test("on arrival the bot is moved docked; a player appearing cancels the trip", 
   const cancelled = quiet.step(bot, { ...task, progress: { quiet: trip } }, { space: docked, watched: new Set([3]), nowMs: 1_500, transitions });
   assert.equal(cancelled.progress.stage, "quiet-cancelled");
   assert.equal(cancelled.progress.quiet, null);
+});
+
+test("a ship in space out of sight leaves space unseen and makes the trip on paper", () => {
+  const quiet = load();
+  const moved = [];
+  const transitions = { jumpSessionToDockableLocation: (session, id) => { moved.push(id); return { success: true }; } };
+  const inSpace = { ...space({ solarsystemid2: 3 }), getActorSpace: () => null };
+  const result = quiet.step(bot, { ...task, progress: {} }, { space: inSpace, watched: new Set(), nowMs: 1_000, transitions });
+  assert.equal(result.progress.stage, "quiet-transit");
+  assert.equal(result.progress.quiet.systemID, 5);
+  assert.deepEqual(moved, [60000003]);
+  assert.equal(quiet.step(bot, { ...task, progress: {} }, { space: inSpace, watched: new Set([4]), nowMs: 1_000, transitions }), null);
+  assert.equal(quiet.step(bot, { ...task, progress: {} }, { space: inSpace, watched: new Set(), nowMs: 1_000, transitions, allowFromSpace: false }), null);
 });

@@ -156,8 +156,6 @@ function step(bot, task, deps = {}) {
       message: `${bot.characterName} arrived, docked, in system ${quiet.systemID}.` };
   }
 
-  // Only start a quiet trip from a dock: a ship already in space keeps flying.
-  if (!docked) return null;
   const destinationID = positiveID(task.payload && task.payload.destinationSystemID);
   const currentID = positiveID(session.solarsystemid2 || session.solarsystemid);
   if (!destinationID || !currentID || currentID === destinationID) return null;
@@ -166,9 +164,29 @@ function step(bot, task, deps = {}) {
   const corporationID = positiveID(session.corporationID || session.corpid || bot.corporationID);
   const trip = planQuietTrip(route.systemIDs, { watched, corporationID, nowMs });
   if (!trip) return null;
+  // A ship already in space where no player can see it leaves space at once
+  // (docked in its current system, unseen) and makes the trip on paper, so
+  // nobody flies gates out of sight. Drones out keep it flying until they
+  // are home.
+  if (!docked) {
+    if (deps.allowFromSpace === false || process.env.EVEJS_PLAYER_BOTS_QUIET_FROM_SPACE === "0") return null;
+    const hereID = dockableIn(currentID, corporationID);
+    if (!hereID || dronesOut(bot, space)) return null;
+    const transitions = deps.transitions || require("../../space/transitions");
+    const left = transitions.jumpSessionToDockableLocation(session, hereID);
+    if (!left || left.success === false) return null;
+  }
   return { success: true, deferred: true, delayMs: Math.min(DEFAULTS.recheckMs, trip.arriveAtMs - nowMs),
     progress: { quiet: trip, stage: "quiet-transit" },
-    message: `${bot.characterName} is travelling to system ${trip.systemID} (${trip.hops} jumps, no players on the route).` };
+    message: `${bot.characterName} is travelling to system ${trip.systemID} (${trip.hops} jumps, no players on the route)${docked ? "" : "; left space out of sight"}.` };
+}
+
+function dronesOut(bot, space) {
+  try {
+    const attached = space.getActorSpace(bot);
+    if (!attached || !attached.scene || !attached.entity) return false;
+    return require("./playerBotCombatRuntime").getControlledDrones(attached.scene, attached.entity.itemID).length > 0;
+  } catch (_) { return false; }
 }
 
 module.exports = { step, planQuietTrip, watchedSystems, enabled, _testing: { dockableIn, neighbours, computeWatched, reset: () => { watchedCache = null; } } };

@@ -46,6 +46,10 @@ const { createWorkBudget } = require(path.join(base, "playerBotWorkBudget"));
       assignmentAttempts: 0,
       MAX_DIRECTOR_ASSIGNMENT_ATTEMPTS_PER_PASS: 20,
       maxAttemptsPerPass: 20,
+      // Per-pilot timing for the performance record.
+      flushTiming: () => {},
+      clock: { now: () => 0 },
+      timing: null,
       isEnabled: () => enabled,
       isPausedForSeeding: () => false,
       budget: {

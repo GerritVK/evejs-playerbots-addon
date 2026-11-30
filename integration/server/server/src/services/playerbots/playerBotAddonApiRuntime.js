@@ -3,6 +3,7 @@
 const UPKEEP_SPECIALTIES = new Set(["industry", "trade", "planetary"]);
 const UPKEEP_CHECK_IN_MS = 4 * 60 * 60_000;
 const MAX_UPKEEP_ADMITS = 500;
+const UPKEEP_GROUP_SIZE = 25;
 const lastUpkeepAt = new Map(); // characterID -> last upkeep cycle it joined
 const UPKEEP_SPREAD_MS = 15 * 60_000;
 
@@ -762,8 +763,18 @@ function createPlayerBotAddonApiRuntime(options = {}) {
         (UPKEEP_SPECIALTIES.has(String(bot.specialty || "")) || owners.has(Math.trunc(Number(bot.characterID) || 0))));
       for (const bot of upkeep) lastUpkeepAt.set(Math.trunc(Number(bot.characterID) || 0), nowMs);
       const carrier = upkeep[0] || online[0];
-      const characterIDs = [...new Set([carrier, ...upkeep].filter(Boolean)
+      const memberIDs = [...new Set([carrier, ...upkeep].filter(Boolean)
         .map((bot) => Math.trunc(Number(bot.characterID) || 0)))].filter((id) => id > 0);
+      // One step runs a group of pilots, so the roster-wide scans in each
+      // step (policies, task queue) run once per group. The first step (the
+      // fleet-wide maintenance) keeps its pilot alone.
+      const groups = new Map();
+      if (memberIDs.length) groups.set(memberIDs[0], [memberIDs[0]]);
+      for (let index = 1; index < memberIDs.length; index += UPKEEP_GROUP_SIZE) {
+        const group = memberIDs.slice(index, index + UPKEEP_GROUP_SIZE);
+        groups.set(group[0], group);
+      }
+      const characterIDs = [...groups.keys()];
       if (!characterIDs.length) {
         sendJson(response, 200, {
           cycleID: null,
@@ -779,6 +790,8 @@ function createPlayerBotAddonApiRuntime(options = {}) {
       cycle = {
         cycleID: `${now}-${crypto.randomBytes(8).toString("hex")}`,
         characterIDs,
+        groups,
+        memberCount: memberIDs.length,
         roster,
         rosterCount: roster.length,
         results: new Map(),
@@ -836,7 +849,7 @@ function createPlayerBotAddonApiRuntime(options = {}) {
           cycle.cycleID,
           includeGlobalMaintenance,
           cycle.roster,
-          {},
+          { memberIDs: cycle.groups && cycle.groups.get(characterID) },
         );
         if (snapshot && snapshot.skipped === true) {
           if (includeGlobalMaintenance) cycle.globalMaintenanceStarted = false;
@@ -919,7 +932,9 @@ function createPlayerBotAddonApiRuntime(options = {}) {
         }),
       };
       autonomy.publishAutonomySnapshot(snapshot);
-      const finished = { cycleID: cycle.cycleID, completedBots: cycle.results.size, failedBots: failedCharacterIDs.length, elapsedMs };
+      const pilotsIn = (ids) => ids.reduce((sum, id) => sum + ((cycle.groups && cycle.groups.get(id)) || [id]).length, 0);
+      const finished = { cycleID: cycle.cycleID, completedBots: pilotsIn([...cycle.results.keys()]),
+        failedBots: pilotsIn(failedCharacterIDs), steps: cycle.results.size, elapsedMs };
       logger.info(`[PlayerBotsAddon] Cycle complete id=${finished.cycleID} bots=${finished.completedBots} failures=${finished.failedBots}`);
       cycle = null;
       sendJson(response, 200, { success: true, ...finished });
