@@ -964,6 +964,9 @@ async function stepTravel(cycle, bot) {
 
   const space = getSpace();
   if (dockedStationID) {
+    // Out of sight the hop is done on paper, as for operations.
+    const simulated = require("./playerBotOperationRuntime").simulateLocalHop(cycle, bot, cycle.stationID, currentSystemID, { save: saveCycle });
+    if (simulated) return simulated;
     const result = space.undock(bot, { allowOverCapacityDeparture: true });
     if (!result.success) return result.capacityQueued
       ? { delayMs: TRAVEL_DELAY_MS, capacityQueued: true, capacityReason: result.message }

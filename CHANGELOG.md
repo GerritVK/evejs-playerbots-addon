@@ -8,8 +8,8 @@ the Windows launcher package adds a fourth number for its own releases.
 - **Fewer ships in space out of sight.** A hop to a station in the same
   system, with no player in range, is done on paper (60 s, then the pilot is
   moved docked); with quiet travel between systems, station-to-station jobs
-  (trade runs, hauling, couriers, upgrades, relocations) no longer undock out
-  of sight. Gang patrols only form where a player is near the corporation's
+  (trade runs, hauling, couriers, upgrades, relocations, industry chain
+  trips) no longer undock out of sight. Gang patrols only form where a player is near the corporation's
   home. The Director page lists pilots still in space out of sight by job
   and stage, to show what flies live.
 - **Upkeep scaled.** Each add-on cycle now steps only online industry,

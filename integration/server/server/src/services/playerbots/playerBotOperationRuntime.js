@@ -7142,6 +7142,7 @@ module.exports = {
   hasRoleShipFit,
   getRoleShipFitProfile,
   requiredSkillsForType,
+  simulateLocalHop,
   getCombatShipSkillRequirements,
   getShipRungSkillRequirements,
   getTradeLadderSkillRequirements,
