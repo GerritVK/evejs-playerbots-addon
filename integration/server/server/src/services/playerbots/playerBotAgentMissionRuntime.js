@@ -278,8 +278,8 @@ async function simulateSecuritySite(operation, bot, kit, native, wallet) {
     operation.withdrawReason = "The pilot lost its ship in the mission site (simulated).";
     return setStage(operation, kit, "withdraw", operation.withdrawReason);
   }
-  await sim.pay(bot, trip.isk, `Bounty prizes, mission in system ${operation.missionSystemID} (simulated)`,
-    `playerbots.sim-mission:${operation.operationID || bot.characterID}:${trip.startedAt}`);
+  // Mark the objective first: if the mission system refuses, the site is
+  // flown live and its bounties are paid there, not twice.
   const done = native.markMissionObjectiveComplete(Number(bot.characterID), { agentID: operation.agentID });
   if (!done || done.success === false) {
     kit.record(operation, `The simulated site could not mark the objective (${done && done.errorMsg || "unknown"}); flying it live.`);
@@ -287,6 +287,8 @@ async function simulateSecuritySite(operation, bot, kit, native, wallet) {
     kit.save(operation);
     return null;
   }
+  await sim.pay(bot, trip.isk, `Bounty prizes, mission in system ${operation.missionSystemID} (simulated)`,
+    `playerbots.sim-mission:${operation.operationID || bot.characterID}:${trip.startedAt}`);
   return setStage(operation, kit, "turn-in", `Mission site done on paper: ${Number(trip.isk).toLocaleString("en-US")} ISK in bounties.`);
 }
 

@@ -485,8 +485,8 @@
     "server/src/services/playerbots/playerBotAgentMissionRuntime.js": {
       "baseSha256": null,
       "subsystem": "playerbots-core",
-      "sourceSha256": "2b4fa1d1b1e1d8263168e9e0543bdc61f1653ac1a09d3ea6b34f3cccfda56826",
-      "overlaySha256": "2b4fa1d1b1e1d8263168e9e0543bdc61f1653ac1a09d3ea6b34f3cccfda56826"
+      "sourceSha256": "1437a8f4c7d1266907cd768f424492fdcbecd207b3742662718150c2364f085c",
+      "overlaySha256": "1437a8f4c7d1266907cd768f424492fdcbecd207b3742662718150c2364f085c"
     },
     "server/src/services/playerbots/playerBotAllianceFormationRuntime.js": {
       "baseSha256": null,
