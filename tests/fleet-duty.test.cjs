@@ -96,6 +96,7 @@ function world(overrides = {}) {
       disbandFleet: (session, fleetID) => { fleets.delete(fleetID); log("disband", fleetID); },
     },
     "./playerBotConfigurationRuntime": { getSettings: () => ({ botFleetsEnabled: overrides.botFleets !== false, maxBotFleets: 5, botFleetSize: 5 }) },
+    ...(overrides.watched ? { "./playerBotQuietTravelRuntime": { watchedSystems: () => overrides.watched } } : {}),
     "./playerBotTransportHulls": require("../integration/server/server/src/services/playerbots/playerBotTransportHulls"),
     "./playerBotHomeBaseRuntime": { jumpsBetween: (from, to) => (Number(from) === Number(to) ? 0 : overrides.hops ?? 2) },
     "../corporation/corporationState": { getCorporationRecord: () => ({ tickerName: "ORE" }) },
@@ -618,6 +619,32 @@ test("bots on the same mining job form their own fleet, which people cannot chan
   w.runtime.reconcile();
   assert.equal(w.names("disband").length, 1);
   assert.equal(w.runtime.isEnrolled(memberID), false);
+});
+
+test("out of sight no bot fleet forms, and one left unseen stands down so its pilots work solo on paper", () => {
+  const unseen = world({ botFleets: true, watched: new Set() });
+  unseen.fleets.clear();
+  for (const id of [BOT, BOT2]) unseen.bots.get(id).corporationID = 98000002;
+  unseen.operations.set(BOT, { operationID: "M1", kind: "mine", stage: "mining", status: "active", autonomous: true, characterID: BOT, corporationID: 98000002, homeStationID: STATION, createdAt: "2026-11-25T10:00:00Z" });
+  unseen.operations.set(BOT2, { operationID: "M2", kind: "mine", stage: "to-belt", status: "active", autonomous: true, characterID: BOT2, corporationID: 98000002, homeStationID: STATION, createdAt: "2026-11-25T10:05:00Z" });
+  unseen.runtime.reconcile();
+  assert.equal(unseen.names("createFleet").length, 0);
+
+  const watched = new Set([SYSTEM]);
+  const seen = world({ botFleets: true, watched });
+  seen.fleets.clear();
+  for (const id of [BOT, BOT2]) seen.bots.get(id).corporationID = 98000002;
+  seen.operations.set(BOT, { operationID: "M1", kind: "mine", stage: "mining", status: "active", autonomous: true, characterID: BOT, corporationID: 98000002, homeStationID: STATION, createdAt: "2026-11-25T10:00:00Z" });
+  seen.operations.set(BOT2, { operationID: "M2", kind: "mine", stage: "to-belt", status: "active", autonomous: true, characterID: BOT2, corporationID: 98000002, homeStationID: STATION, createdAt: "2026-11-25T10:05:00Z" });
+  seen.runtime.reconcile();
+  assert.equal(seen.names("createFleet").length, 1);
+  // The player leaves: two minutes unseen and the fleet stands down.
+  watched.clear();
+  seen.runtime.reconcile();
+  assert.equal(seen.names("disband").length, 0);
+  for (const entry of seen.runtime._testing.botFleets.values()) entry.unseenSinceMs = Date.now() - 3 * 60 * 1000;
+  seen.runtime.reconcile();
+  assert.equal(seen.names("disband").length, 1);
 });
 
 test("a ratting bot forms a combat fleet with an idle corpmate docked in its system", () => {

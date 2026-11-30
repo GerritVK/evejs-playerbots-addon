@@ -4,7 +4,7 @@
 // see them.
 //
 // A real player "watches" their own system and the systems within the quiet
-// travel buffer (EVEJS_PLAYER_BOTS_QUIET_BUFFER_JUMPS, default 1). Anywhere
+// travel buffer (EVEJS_PLAYER_BOTS_QUIET_BUFFER_JUMPS, default 3). Anywhere
 // else, a bot that is about to undock for in-space work stays docked and the
 // work is resolved on paper: it takes the time a live trip takes and returns
 // what a live trip returns, on average. The operation then rejoins its normal
@@ -13,7 +13,8 @@
 //
 // When a player arrives, a trip in progress ends early with its share of the
 // result and the bot's next trip is flown live. Bots already in space when a
-// system goes quiet finish their trip live and simulate the next one.
+// system goes quiet finish a work trip live and simulate the next one; their
+// travel (routes, and hops to a station in the system) leaves space at once.
 //
 // Mining yield is kept honest by calibration: every live trip reports its
 // real ore volume and duration, and the running ratio of real to estimated

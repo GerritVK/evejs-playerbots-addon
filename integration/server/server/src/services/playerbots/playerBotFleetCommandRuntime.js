@@ -500,6 +500,23 @@ const BOT_FLEET_FORM_MS = 60_000;
 const BOT_FLEET_IDLE_END_MS = 2 * 60 * 1000;
 const BOT_FLEET_OFFLINE_END_MS = 5 * 60 * 1000;
 const BOT_FLEET_MAX_AGE_MS = 3 * 60 * 60 * 1000;
+// Out of sight (no real player within the quiet-travel buffer) a bot-led
+// fleet has nobody to fly for: it does not form, and one that has been out of
+// sight this long stands down so its pilots work solo, on paper, like any
+// other unseen pilot. A player coming near lets fleets form again.
+const BOT_FLEET_UNSEEN_END_MS = 2 * 60 * 1000;
+function envFlag(name) {
+  const env = (typeof process === "object" && process && process.env) || {};
+  return String(env[name] || "1").trim() !== "0";
+}
+function unseenSystem(systemID) {
+  if (!envFlag("EVEJS_PLAYER_BOTS_FLEETS_ON_PAPER") || !envFlag("EVEJS_PLAYER_BOTS_OFFLINE_SIM") || !positive(systemID)) return false;
+  try {
+    return !require("./playerBotQuietTravelRuntime").watchedSystems().has(positive(systemID));
+  } catch {
+    return false;
+  }
+}
 const BOT_FLEET_COMMANDER_WORK = Object.freeze({
   mining: new Set(["mine"]),
   combat: new Set(["combat"]),
@@ -637,6 +654,8 @@ function formEscortFleets(active, taken, settings) {
     if (!corporationID || taken.has(commanderID) || !isSuperHauler(commanderID)) continue;
     const character = deps.characters().getCharacterRecord(commanderID) || {};
     if (!positive(character.stationID || character.structureID)) continue;
+    // Unseen, the haul goes on paper (quiet travel); an escort would keep it live.
+    if (unseenSystem(character.solarSystemID)) continue;
     const bot = getBot(commanderID);
     if (!bot || !availableForFleet(bot)) continue;
     taken.add(commanderID);
@@ -688,6 +707,7 @@ function formBotFleets() {
     const systemID = group.fleetType === "mining"
       ? positive(deps.worldData().getStationByID(group.place)?.solarSystemID) || positive(commanderCharacter.solarSystemID)
       : group.place;
+    if (unseenSystem(systemID) && unseenSystem(commanderCharacter.solarSystemID)) continue;
     taken.add(positive(leader.bot.characterID));
     const recruits = ranked.slice(1).map((entry) => ({ bot: entry.bot, stop: true }));
     for (const entry of recruits) taken.add(positive(entry.bot.characterID));
@@ -835,7 +855,13 @@ function maintainBotFleets() {
     entry.workMissingSinceMs = working ? 0 : entry.workMissingSinceMs || now;
     const online = isConnected(entry.commanderID);
     entry.offlineSinceMs = online ? 0 : entry.offlineSinceMs || now;
-    if (entry.workMissingSinceMs && now - entry.workMissingSinceMs > BOT_FLEET_IDLE_END_MS) {
+    const commanderSystemID = positive((deps.characters().getCharacterRecord(entry.commanderID) || {}).solarSystemID);
+    const unseen = entry.fleetType !== "escort" && memberIDs(fleet).every((id) =>
+      unseenSystem((deps.characters().getCharacterRecord(id) || {}).solarSystemID)) && unseenSystem(commanderSystemID);
+    entry.unseenSinceMs = unseen ? entry.unseenSinceMs || now : 0;
+    if (entry.unseenSinceMs && now - entry.unseenSinceMs > BOT_FLEET_UNSEEN_END_MS) {
+      disbandBotFleet(entry, "no player is near; its pilots work solo out of sight");
+    } else if (entry.workMissingSinceMs && now - entry.workMissingSinceMs > BOT_FLEET_IDLE_END_MS) {
       disbandBotFleet(entry, "the commander's job ended");
     } else if (entry.offlineSinceMs && now - entry.offlineSinceMs > BOT_FLEET_OFFLINE_END_MS) {
       disbandBotFleet(entry, "the commander went offline");

@@ -456,7 +456,13 @@ async function handle(session, argumentText, chatHub, options) {
   if (sub === "bot") return rest.length ? botInfo(rest.join(" ")) : "Usage: /playerbots test bot <name>";
   if (sub === "stuck") return stuck(session);
   if (sub === "profile") return require("./playerBotProfilerRuntime").start(rest[0] || 60, "requested in game").message;
-  return "Usage: /playerbots test <diag | stuck | bot <name> | profile [seconds] | say | doctrine [role] | spawn <role> | gang | capital <carrier|fax|dread|titan> | load [pairs|status] | war | clear>";
+  if (sub === "heap") {
+    const summary = await require("./playerBotProfilerRuntime").heapReport("requested in game");
+    if (!summary) return "Heap report unavailable (see the server log).";
+    return [`Heap ${summary.heapMb} of ${summary.limitMb} MB (${summary.percent}%), sampled over ${summary.sampledSinceMin} min. Kept by:`,
+      ...summary.owners.slice(0, 8).map((row) => `${row.mb} MB ${row.key}`)].join("\n");
+  }
+  return "Usage: /playerbots test <diag | stuck | bot <name> | profile [seconds] | heap | say | doctrine [role] | spawn <role> | gang | capital <carrier|fax|dread|titan> | load [pairs|status] | war | clear>";
 }
 
 module.exports = { handle, pendingIDs: () => [...pending.keys()], _testing: { fitForRole, pending, deps } };

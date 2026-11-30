@@ -713,6 +713,7 @@ async function handleIndustryCycleJob(job = {}) {
       stepLabel = { kind: isOperation ? (peek && peek.kind) : "industry", stage: peek && peek.stage };
     } catch (_) { stepLabel = { kind: "?", stage: "?" }; }
   }
+  try { require("./playerBotDormancyRuntime").clearNap(characterID); } catch (_) { /* naps are optional */ }
   const result = rescueStep || (isOperation
     ? await operations.advanceOperation(characterID)
     : await require("./playerBotIndustryCycleRuntime").advanceCycle(characterID));
@@ -747,7 +748,11 @@ async function handleIndustryCycleJob(job = {}) {
   }
   const delayMs = Math.max(1000, Math.trunc(Number(result && result.delayMs) || 5000));
   const staggerMs = botStepJitterMs(characterID, delayMs);
-  // The work sleeps now: the pilot logs off until it wakes.
+  // The work sleeps now: the pilot logs off until it wakes. A docked step
+  // that waits 30 s or more is a nap (playerBotDormancyRuntime).
+  if (directorProcessOwnsWork() && !rescueStep) {
+    try { require("./playerBotDormancyRuntime").nap(characterID, delayMs); } catch (_) { /* naps are optional */ }
+  }
   const sleep = directorProcessOwnsWork() && !rescueStep ? sleepingWork(characterID) : null;
   if (sleep) {
     connectionSpace.releaseAdmission(characterID);

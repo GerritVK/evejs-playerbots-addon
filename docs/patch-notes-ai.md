@@ -190,6 +190,12 @@ Bots more than 3 jumps from any player do their jobs on paper, with no ship in s
   - PI container collection: goods moved into cargo, empty container removed;
   - belt piracy, mining escorts, gate camps, war and null-sec roams. Camps and roams earn nothing out of sight (nobody to catch) but can still lose ships; wars between corps fight on paper (see Wars).
 - Patrols only form where a player is near the corporation's home.
+- New (Nov 30):
+  - after a quiet trip that ends in the destination system the pilot stays docked (no undock and redock for nobody); the job's hop to its station is on paper;
+  - a ship already in space out of sight that needs a station in its own system docks at once instead of warping and docking;
+  - bot-led fleets do not form out of sight, and one left unseen for 2 minutes stands down so its pilots work solo on paper (human-led fleets unchanged; `EVEJS_PLAYER_BOTS_FLEETS_ON_PAPER=0` off);
+  - idle pilots drifting in space out of sight are moved into a station every 30 s (`EVEJS_PLAYER_BOTS_IDLE_DOCK=0` off);
+  - a docked pilot whose next step is 30 s or more away logs off until then, shown online (`EVEJS_PLAYER_BOTS_NAP=0` off).
 
 ### Learned pay, time and risk
 - Each job kind and security band (high, low, null) learns its time, pay and loss rate from the same job done live near players. Kept across restarts; combat trip samples are kept too.
@@ -220,6 +226,11 @@ Bots more than 3 jumps from any player do their jobs on paper, with no ship in s
 - Skills are need-based: each bot gets what its ships and jobs need. Combat pilots get the skills their doctrine family needs up to the tier their experience allows (fresh 2, mid-career 3–4, veteran 5), plus range, ammo, targeting and drone support skills.
 - Bots that briefly held every skill (see Fixed) are trimmed back to their profile plus what their current ship and fit need, 200 bots per provisioning pass.
 - A ship purchase trip that makes no progress for an hour gives up; that hull is skipped by that bot for 12 hours, and by everyone once three bots miss it.
+
+## 6b. World seed: re-roll and refresh (operators)
+
+- Regions, homes and claims come from a seed shown on the Settings page; the preview and the run use the same seed. **Re-roll** picks a new one.
+- **Refresh** plans again, with the current seed, every corporation without seeded structures (new since the last run, failed, or planned but never built). Structures, claims and the 2B ISK are never given twice.
 
 ## 7. Recall all bots (operators)
 
@@ -263,7 +274,8 @@ Bots more than 3 jumps from any player do their jobs on paper, with no ship in s
 - `/playerbots test load [n|status]`: a load test (fighting pairs) and its report.
 - `/playerbots test war`: gangs, capitals, today's war economy, fast combat slots.
 - `/playerbots test clear`: stop test bots.
-- `/playerbots test profile [seconds]`: profiles the server's main thread (default 60 s, up to 600) and writes the busy share, garbage collection and top files, functions and playerbots code to the server log. Also taken automatically once when tick lag stays above the director lag limit for 5 minutes (at most hourly; `EVEJS_PLAYER_BOTS_AUTO_PROFILE=0` turns it off).
+- `/playerbots test profile [seconds]`: profiles the server's main thread (default 60 s, up to 600) and writes the busy share, garbage collection and top files, functions and playerbots code to the server log. Also taken automatically when tick lag is above the director lag limit in 70% of the checks over 5 minutes (at most every 30 minutes; `EVEJS_PLAYER_BOTS_AUTO_PROFILE=0` turns it off).
+- `/playerbots test heap`: what holds the server's memory now, by the code that allocated it (from the always-on sampling heap profile); also written to the log every hour and when the heap passes 75%, 85% and 92% of its limit.
 
 ## 11. Fixed (summary for a "Fixes" section)
 
@@ -281,6 +293,9 @@ Bots more than 3 jumps from any player do their jobs on paper, with no ship in s
 - Simulated missions learned to pay nothing (bounties pay every 20 minutes; live runs now count pending bounties).
 - Bots only ran level 1 missions with drones; now levels 1-4 with their whole fit.
 - An industry message left in Spanish ("Reintento") now reads "Attempt".
+- Out-of-memory after about 7 hours (heap climbing ~0.5 GB/h to its 11 GB cap): heap cap raised to 16 GB, and an always-on sampling heap profile now names what holds the memory.
+- The automatic main-thread profile never fired (one quiet check reset its 5-minute clock).
+- Ship upgrades looped on "NotEnoughCpu"/"NotEnoughPower": the game's refusal was not recognised, so the fit was never retired and the pilot bought it again.
 
 ## 12. Known limits and notes for operators
 

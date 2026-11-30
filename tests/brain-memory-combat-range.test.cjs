@@ -523,6 +523,16 @@ test("dormancy: docked simulated work sleeps until it ends; watched or in space 
   const build = dormancy.check(1, { cycle: { status: "active", stage: "manufacturing", jobID: 5 }, watched: new Set() });
   assert.equal(build.wakeAtMs, endMs);
   assert.equal(dormancy.check(1, { operation: { status: "holding", pending: { action: "x" } }, watched: new Set() }), null);
+  // A docked step that waits 30 s or more naps; a short wait, a watched
+  // system or a fleet pilot does not.
+  assert.equal(dormancy.nap(2, 5_000), false);
+  assert.equal(dormancy.nap(2, 60_000, now), true);
+  const napped = dormancy.check(2, { operation: live, watched: new Set() });
+  assert.equal(napped.wakeAtMs, now + 60_000);
+  assert.equal(dormancy.check(2, { operation: live, watched: new Set([30000001]) }), null);
+  assert.equal(dormancy.check(2, { operation: { status: "active", kind: "fleet-duty", stage: "docked" }, watched: new Set() }), null);
+  dormancy.clearNap(2);
+  assert.equal(dormancy.check(2, { operation: live, watched: new Set() }), null);
 });
 
 test("director planner: the cap bounds work, not sessions", () => {

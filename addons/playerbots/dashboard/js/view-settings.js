@@ -128,8 +128,10 @@ function pageHtml(effectiveAutowork, roster) {
   <div class="panel"><div class="panel-head"><div><h2>${icon("hash")}Corporation and alliance names</h2><p>Applies to organizations created from now on. Empty lists keep the original naming.</p></div></div>
     <div class="panel-body"><textarea id="names-text" class="name-library-editor" rows="12" spellcheck="false" aria-label="Name library (JSON)"></textarea>
     <div class="save-bar"><span class="muted" id="names-status">Loading…</span><span class="actions"><button type="button" class="btn ghost" id="names-template">${icon("list")}<span>Load template</span></button><button type="button" class="btn primary" id="names-save">${icon("check")}<span>Save name library</span></button></span></div></div></div>
-  <div class="panel"><div class="panel-head"><div><h2>${icon("world")}World seed</h2><p>Optional. Skips the slow start: every corporation gets its own null-sec region, an Astrahus headquarters, a Raitaru and an Athanor (online, fuelled, with service modules), 3 claimed systems, 2B ISK, and its bots docked in its structures. Written straight into the game data; nothing is flown or bought. Running it again only finishes what is missing.</p></div></div>
+  <div class="panel"><div class="panel-head"><div><h2>${icon("world")}World seed</h2><p>Optional. Skips the slow start: every corporation gets its own null-sec region, an Astrahus headquarters, a Raitaru and an Athanor (online, fuelled, with service modules), 3 claimed systems, 2B ISK, and its bots docked in its structures. Written straight into the game data; nothing is flown or bought. Regions and homes are picked at random from the seed shown; <strong>Re-roll</strong> picks a new seed, and the preview always shows what that seed will do. Running it again only finishes what is missing; with <strong>Refresh</strong> ticked, every corporation that has no seeded structures yet (new, failed or never built) is planned again with the current seed. Structures, claims and ISK already given are never undone or paid twice.</p></div></div>
     <div class="panel-body"><div class="toolbar"><button type="button" class="btn ghost" id="world-plan">${icon("list")}<span>Preview the plan</span></button>
+      <span class="muted" id="world-seed-value">Seed …</span><button type="button" class="btn ghost" id="world-reroll">${icon("refresh")}<span>Re-roll</span></button>
+      <label class="check"><input type="checkbox" id="world-refresh"> Refresh: plan again every corporation without seeded structures</label>
       <label class="check"><input type="checkbox" id="world-sov" checked> Sovereignty in claimed systems (founds an alliance for corporations without one)</label>
       <label class="check"><input type="checkbox" id="world-move" checked> Move bots into their structures now and give each its next role ship</label>
       <label class="check"><input type="checkbox" id="world-market" checked> Market orders and manufacturing jobs</label></div>
@@ -229,6 +231,8 @@ async function loadWorldSeed() {
     const data = await getJSON("/api/world-seed");
     if (!$("world-status")) return;
     $("world-status").textContent = describeWorldSeed(data.seed);
+    if (data.seed && data.seed.nextSeed && !worldSeedValue) worldSeedValue = data.seed.nextSeed;
+    showWorldSeedValue(data.seed);
     $("world-start").disabled = data.seed && data.seed.status === "running";
     if (data.seed && data.seed.status === "running") setTimeout(() => void loadWorldSeed(), 5_000);
   } catch (error) {
@@ -236,10 +240,27 @@ async function loadWorldSeed() {
   }
 }
 
+let worldSeedValue = 0;
+function showWorldSeedValue(status) {
+  if (!$("world-seed-value")) return;
+  const last = status && status.seed ? ` (last run used ${status.seed})` : "";
+  $("world-seed-value").textContent = worldSeedValue ? `Seed ${worldSeedValue}${last}` : `Seed not chosen yet${last}`;
+}
+
+async function rerollWorldSeed() {
+  try {
+    const data = await postJSON("/api/world-seed", { action: "reroll" });
+    worldSeedValue = data.seed && data.seed.nextSeed || 0;
+    showWorldSeedValue(data.seed);
+    await previewWorldSeed();
+  } catch (error) { toast(error.message, "bad"); }
+}
+
 async function previewWorldSeed() {
   $("world-plan-view").innerHTML = `<p class="muted">Planning…</p>`;
   try {
-    const { plan } = await getJSON("/api/world-seed?plan=1");
+    const { plan } = await getJSON(`/api/world-seed?plan=1${worldSeedValue ? `&seed=${worldSeedValue}` : ""}`);
+    if (plan.seed) { worldSeedValue = plan.seed; showWorldSeedValue(null); }
     $("world-plan-view").innerHTML = `
       ${plan.missingTypes.length ? `<p class="bad">Missing from the static data: ${esc(plan.missingTypes.join(", "))}. The seed will refuse to run.</p>` : ""}
       <div class="table-wrap"><table class="table"><thead><tr><th>Corporation</th><th>Region</th><th>Home</th><th>Claims</th><th>Bots</th><th>Notes</th></tr></thead><tbody>
@@ -308,12 +329,14 @@ async function load(fresh) {
     } catch (error) { toast(error.message, "bad"); }
   });
   $("world-plan").addEventListener("click", () => void previewWorldSeed());
+  $("world-reroll").addEventListener("click", () => void rerollWorldSeed());
   $("world-start").addEventListener("click", async () => {
     const confirmation = $("world-confirm").value.trim();
     if (confirmation !== "SEED NEW EDEN") return toast("Type SEED NEW EDEN exactly to confirm.", "bad");
     if (!(await confirmDialog("Seed New Eden", "Create structures, claims, sovereignty and ISK for every corporation and move their bots now?", "Seed New Eden"))) return;
     try {
-      const data = await postJSON("/api/world-seed", { confirmation, sovereignty: $("world-sov").checked, moveBots: $("world-move").checked, ordersAndJobs: $("world-market").checked });
+      const data = await postJSON("/api/world-seed", { confirmation, sovereignty: $("world-sov").checked, moveBots: $("world-move").checked, ordersAndJobs: $("world-market").checked,
+        refresh: $("world-refresh").checked, ...(worldSeedValue ? { seed: worldSeedValue } : {}) });
       $("world-confirm").value = "";
       toast(data.message || "World seed started.", "good");
       await loadWorldSeed();

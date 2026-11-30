@@ -5,6 +5,41 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Out-of-memory crash traced and instrumented.** The server's heap climbed
+  about 0.5 GB an hour to its 11 GB cap and the server stalled in garbage
+  collection after about 7 hours. The heap cap in `.env`
+  (`EVEJS_SERVER_MAX_OLD_SPACE_MB`) goes to 16 GB on the live install. A
+  sampling heap profile now runs for the server's whole life: every hour, and
+  when the heap first passes 75%, 85% and 92% of its limit, the log gets
+  "Heap kept by" lines naming the code that holds the memory, and
+  `heap-*.json` / `.heapprofile` files land in `_local/playerbots-perf`.
+  `/playerbots test heap` asks for one now. The minute record gains V8 heap
+  spaces, loaded solar-system scenes (and empty ones), their entities and the
+  session count.
+- **The automatic CPU profile never fired.** It needed tick lag above the
+  limit at every check for 5 minutes, and lag comes in bursts, so one quiet
+  check restarted the clock. It now fires when lag is high in 70% of the
+  checks over 5 minutes.
+- **More work on paper out of sight.** After a quiet trip the pilot no
+  longer undocks in the destination system only to warp to and dock at its
+  job's station: the route ends docked and the hop to the station is on
+  paper. A ship already in space out of sight that needs a station in its
+  system docks at once instead of warping there. Bot-led fleets do not form
+  out of sight, and one left unseen for two minutes stands down so its
+  pilots work solo on paper (fleets led by a person are unchanged). Idle
+  pilots drifting in space out of sight are moved into a station every 30
+  seconds. A docked pilot whose next step is 30 s or more away logs off
+  until then.
+- **World seed: re-roll and refresh.** Regions and homes come from a seed
+  shown on the Settings page; the preview and the run use the same seed, and
+  **Re-roll** picks a new one. **Refresh** plans again every corporation
+  without seeded structures (new, failed or never built).
+- **Fixed: ship upgrades looping on "Could not online required module:
+  NotEnoughCpu".** The game's refusal was not recognised as a CPU or
+  powergrid shortage, so the fit was never retired and the pilot held, was
+  released after 20 minutes and bought the same fit again. Up to a third of
+  working pilots were on upgrade jobs.
+
 - **Merged upstream PRs #34 and #35** (bigbang20061). #34: durable flushes off
   the main thread, indexed task, roster and market hot paths, memoized
   routes, gate-jump shaping and a compute worker pool. #35: 5-doctrine ship

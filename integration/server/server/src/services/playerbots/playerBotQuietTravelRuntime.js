@@ -10,8 +10,10 @@
 // When a docked bot starts a route and no real player is on the route (or
 // within QUIET_BUFFER_JUMPS of it), the bot stays docked for the time the trip
 // would take and is then moved, docked, to a station or one of its
-// corporation's structures as close to the destination as possible. The live
-// route then finishes from there: undock, and any remaining jumps. A player
+// corporation's structures as close to the destination as possible. When
+// that is in the destination system the route ends there, docked (the job's
+// own in-system hop is simulated too); otherwise the live route finishes the
+// remaining jumps. A player
 // appearing near the route before the bot "arrives" cancels the quiet trip and
 // the bot flies the route normally from where it is.
 //
@@ -152,13 +154,28 @@ function step(bot, task, deps = {}) {
       return { success: true, deferred: true, delayMs: 1000, progress: { quiet: null, stage: "quiet-cancelled" },
         message: `${bot.characterName} will fly the route: the quiet arrival was refused (${moved.errorMsg || "unknown"}).` };
     }
+    // Docked in the destination system: the route is done. Undocking here
+    // only to re-dock at the job's station would fly that hop for nobody.
+    if (Number(quiet.systemID) === positiveID(task.payload && task.payload.destinationSystemID)) {
+      return { success: true, completed: true,
+        result: { destinationSystemID: Number(quiet.systemID), systemIDs: quiet.path || [], hops: Number(quiet.hops) || 0 },
+        message: `${bot.characterName} arrived, docked, in system ${quiet.systemID}.` };
+    }
     return { success: true, deferred: true, delayMs: 2000, progress: { quiet: null, stage: "quiet-arrived" },
       message: `${bot.characterName} arrived, docked, in system ${quiet.systemID}.` };
   }
 
   const destinationID = positiveID(task.payload && task.payload.destinationSystemID);
   const currentID = positiveID(session.solarsystemid2 || session.solarsystemid);
-  if (!destinationID || !currentID || currentID === destinationID) return null;
+  if (!destinationID || !currentID) return null;
+  if (currentID === destinationID) {
+    // Already docked where the route ends, out of sight: done without undocking.
+    if (docked && !watched.has(currentID)) {
+      return { success: true, completed: true, result: { destinationSystemID: destinationID, systemIDs: [destinationID], hops: 0 },
+        message: `${bot.characterName} is already docked in system ${destinationID}.` };
+    }
+    return null;
+  }
   const route = space.findStargateRoute(currentID, destinationID);
   if (!route || !route.success) return null;
   const corporationID = positiveID(session.corporationID || session.corpid || bot.corporationID);

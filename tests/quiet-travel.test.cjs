@@ -73,8 +73,14 @@ test("on arrival the bot is moved docked; a player appearing cancels the trip", 
   const waiting = quiet.step(bot, { ...task, progress: { quiet: trip } }, { space: docked, watched: new Set(), nowMs: 1_000, transitions });
   assert.equal(waiting.progress.stage, "quiet-transit");
   const arrived = quiet.step(bot, { ...task, progress: { quiet: trip } }, { space: docked, watched: new Set(), nowMs: 2_500, transitions });
-  assert.equal(arrived.progress.stage, "quiet-arrived");
+  // Docked in the destination system: the route is done, no undock.
+  assert.equal(arrived.completed, true);
+  assert.equal(arrived.result.destinationSystemID, 5);
   assert.deepEqual(moved, [60000005]);
+  // Arrival short of the destination hands the rest to the live route.
+  const short = { systemID: 3, dockableID: 60000003, hops: 2, arriveAtMs: 2_000, path: [1, 2, 3] };
+  const partial = quiet.step(bot, { ...task, progress: { quiet: short } }, { space: docked, watched: new Set(), nowMs: 2_500, transitions });
+  assert.equal(partial.progress.stage, "quiet-arrived");
   const cancelled = quiet.step(bot, { ...task, progress: { quiet: trip } }, { space: docked, watched: new Set([3]), nowMs: 1_500, transitions });
   assert.equal(cancelled.progress.stage, "quiet-cancelled");
   assert.equal(cancelled.progress.quiet, null);
@@ -91,4 +97,12 @@ test("a ship in space out of sight leaves space unseen and makes the trip on pap
   assert.deepEqual(moved, [60000003]);
   assert.equal(quiet.step(bot, { ...task, progress: {} }, { space: inSpace, watched: new Set([4]), nowMs: 1_000, transitions }), null);
   assert.equal(quiet.step(bot, { ...task, progress: {} }, { space: inSpace, watched: new Set(), nowMs: 1_000, transitions, allowFromSpace: false }), null);
+});
+
+test("a bot already docked in the destination system out of sight completes without undocking", () => {
+  const quiet = load();
+  const here = space({ stationid: 60000005, solarsystemid2: 5 });
+  const done = quiet.step(bot, task, { space: here, watched: new Set(), nowMs: 1_000 });
+  assert.equal(done.completed, true);
+  assert.equal(quiet.step(bot, task, { space: here, watched: new Set([5]), nowMs: 1_000 }), null);
 });

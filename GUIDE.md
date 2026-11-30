@@ -200,6 +200,16 @@ and step, so running it again only finishes what is missing, including after
 a restart part-way through. It cannot be undone except from a backup of the
 save, so take one first.
 
+Regions, home systems and claims are picked at random from a **seed**, shown
+next to **Preview the plan**. The same seed always gives the same plan, so
+the run does exactly what the preview showed. **Re-roll** picks a new seed
+(and previews it). Tick **Refresh** before running to plan again, with the
+current seed, every corporation that has no seeded structures yet:
+corporations that joined since the last run, ones that failed ("No free
+null-sec region"), and ones that were planned but never built. Corporations
+with seeded structures keep their region, and structures, claims and the 2B
+ISK are never given twice.
+
 ### Keeping the API private
 
 The Compose override does not publish port `26004`. Confirm the rendered

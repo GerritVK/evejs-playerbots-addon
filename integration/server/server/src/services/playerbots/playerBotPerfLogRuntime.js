@@ -105,11 +105,37 @@ function extras() {
       holding: snapshot.holding, holdReasons: snapshot.holdReasons, kinds: snapshot.kinds, released: snapshot.released,
     };
   });
+  // What fills the heap: V8 spaces, loaded solar-system scenes and their
+  // entities, sessions.
+  const memory = safe(() => {
+    const spaces = {};
+    for (const space of require("v8").getHeapSpaceStatistics()) {
+      spaces[String(space.space_name).replace(/_space$/, "")] = Math.round(space.space_used_size / 1048576);
+    }
+    let scenes = 0;
+    let entities = 0;
+    let emptyScenes = 0;
+    try {
+      for (const scene of require("../../space/runtime").scenes.values()) {
+        scenes += 1;
+        const dynamic = scene && scene.dynamicEntities;
+        entities += dynamic && typeof dynamic.size === "number" ? dynamic.size : 0;
+        if (!(scene && scene.sessions instanceof Map && scene.sessions.size > 0)) emptyScenes += 1;
+      }
+    } catch (_) { /* no space runtime */ }
+    let sessionCount = 0;
+    try { sessionCount = require("../chat/sessionRegistry").getSessions().length; } catch (_) { sessionCount = 0; }
+    return { spacesMb: spaces, scenes, emptyScenes, dynamicEntities: entities, sessions: sessionCount };
+  });
+  const heap = safe(() => {
+    const last = require("./playerBotProfilerRuntime").status().heap;
+    return last ? { at: last.at, reason: last.reason, top: (last.owners || []).slice(0, 5) } : null;
+  }, {});
   const profile = safe(() => {
     const last = require("./playerBotProfilerRuntime").status().last;
     return last ? { at: last.at, reason: last.reason, busyShare: last.busyShare } : null;
   }, {});
-  return { sessions, work: split, director, profile };
+  return { sessions, work: split, director, memory, heap, profile };
 }
 
 function fileFor(date = new Date()) {
@@ -120,7 +146,7 @@ function prune() {
   try {
     const cutoff = Date.now() - KEEP_DAYS * 86_400_000;
     for (const name of fs.readdirSync(dir())) {
-      if (!/^(perf-.*\.jsonl|profile-.*\.(json|cpuprofile))$/.test(name)) continue;
+      if (!/^(perf-.*\.jsonl|profile-.*\.(json|cpuprofile)|heap-.*\.(json|heapprofile))$/.test(name)) continue;
       const full = path.join(dir(), name);
       if (fs.statSync(full).mtimeMs < cutoff) fs.unlinkSync(full);
     }
@@ -166,6 +192,19 @@ function saveProfile(summary, rawProfile) {
   } catch (_) { return null; }
 }
 
+// Saves a heap report (its summary, and the raw sampling profile, which
+// Chrome DevTools opens as a .heapprofile).
+function saveHeap(summary, rawProfile) {
+  if (!enabled()) return null;
+  try {
+    fs.mkdirSync(dir(), { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    fs.writeFileSync(path.join(dir(), `heap-${stamp}.json`), JSON.stringify(summary));
+    if (rawProfile) fs.writeFileSync(path.join(dir(), `heap-${stamp}.heapprofile`), JSON.stringify(rawProfile));
+    return stamp;
+  } catch (_) { return null; }
+}
+
 function start() {
   if (timer || !enabled()) return;
   prune();
@@ -178,4 +217,4 @@ function stop() {
   timer = null;
 }
 
-module.exports = { start, stop, noteStep, noteUpkeep, saveProfile, enabled, _testing: { table, steps, upkeep, writeLine } };
+module.exports = { start, stop, noteStep, noteUpkeep, saveProfile, saveHeap, enabled, _testing: { table, steps, upkeep, writeLine } };

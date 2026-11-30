@@ -1958,6 +1958,58 @@ function getStatusSummary() {
 // where a player now is wakes to be flown live.
 const ARRIVAL_CHECK_MS = 5_000;
 const WAKES_PER_CHECK = 200;
+// Pilots with no job, in space where no player can see them (a job that
+// ended in space, a failed start): moved straight into a station in their
+// system (or their corporation's structure) instead of drifting or flying
+// there for nobody. Their session then goes at the next reconcile.
+const IDLE_DOCK_EVERY_MS = 30_000;
+const IDLE_DOCKS_PER_SWEEP = 50;
+let lastIdleDockAt = 0;
+function dockUnseenIdle(watched, working, now = Date.now()) {
+  if (now - lastIdleDockAt < IDLE_DOCK_EVERY_MS) return 0;
+  lastIdleDockAt = now;
+  if (process.env.EVEJS_PLAYER_BOTS_IDLE_DOCK === "0" || process.env.EVEJS_PLAYER_BOTS_OFFLINE_SIM === "0") return 0;
+  let humanControlled = new Set();
+  try { humanControlled = require("./playerBotCapacityRuntime").getHumanControlledBotIDs(); } catch (_) { humanControlled = new Set(); }
+  const quiet = require("./playerBotQuietTravelRuntime");
+  let docked = 0;
+  for (const [id, systemID] of inSpaceActors()) {
+    if (docked >= IDLE_DOCKS_PER_SWEEP) break;
+    if (!systemID || watched.has(systemID) || working.has(id) || humanControlled.has(id)) continue;
+    try {
+      if (require("./playerBotFleetCommandRuntime").isEnrolled(id)) continue;
+      if (require("./playerBotLocalDefenseAdapter").hasLease(id)) continue;
+      if (require("./playerBotInterruptRuntime").isBusy?.(id)) continue;
+    } catch (_) { continue; }
+    const bot = playerBots.getBotByCharacterID(id);
+    if (!bot || bot.status === "paused") continue;
+    const session = actorSessions.get(id);
+    if (!session || isDockedSession(session) || session._transitionState) continue;
+    // Read the ship where it is; never attach a detached one just to look.
+    try {
+      if (!session._space) continue;
+      const scene = spaceRuntime.getSceneForSession(session);
+      const entity = scene && scene.getShipEntityForSession(session);
+      if (!entity) continue;
+      if (Number(entity.warpScrambleStatus) > 0 || entity.mode === "WARP" || entity.pendingWarp) continue;
+      if (require("./playerBotCombatRuntime").getControlledDrones(scene, entity.itemID).length > 0) continue;
+    } catch (_) { continue; }
+    const corporationID = normalizePositiveID(session.corporationID || session.corpid || bot.corporationID);
+    const dockableID = quiet._testing.dockableIn(systemID, corporationID);
+    if (!dockableID) continue;
+    try {
+      const moved = require("../../space/transitions").jumpSessionToDockableLocation(session, dockableID);
+      if (moved && moved.success === false) continue;
+      docked += 1;
+    } catch (_) { /* flown later by the director's stranded-pilot pass */ }
+  }
+  if (docked) {
+    invalidateWorkSplit();
+    log.info(`[PlayerBots] Docked ${docked} idle pilot(s) that were in space out of sight.`);
+  }
+  return docked;
+}
+
 let arrivalTimer = null;
 let lastPlayerSystems = new Set();
 let lastSleeping = new Map();
@@ -1981,6 +2033,7 @@ function checkArrivals() {
       require("./playerBotAutonomyRuntime").wakeStep(id).catch(() => {});
     }
     lastSleeping = split.sleeping;
+    try { dockUnseenIdle(watched, split.all); } catch (error) { log.warn(`[PlayerBots] Idle docking failed: ${error.message}`); }
     const systems = playerSystemIDs();
     const arrived = [...systems].some((systemID) => !lastPlayerSystems.has(systemID));
     lastPlayerSystems = systems;

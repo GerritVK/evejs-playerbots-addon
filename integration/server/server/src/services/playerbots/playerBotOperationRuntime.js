@@ -1063,6 +1063,32 @@ function simulateLocalHop(operation, bot, stationID, systemID, store) {
   return { delayMs: 1_000 };
 }
 
+// The same hop for a ship already in space where no player can see it: it
+// leaves space at once, docked at the station, instead of warping and docking
+// for nobody. Not while warp disrupted or with drones out (they come home
+// first, flown), and never when a player could see it.
+function simulateLocalHopFromSpace(operation, bot, stationID, systemID, state, store) {
+  if (process.env.EVEJS_PLAYER_BOTS_QUIET_FROM_SPACE === "0") return null;
+  if (Number(state && state.warpScrambleStatus) > 0) return null;
+  let simulate = false;
+  try { simulate = require("./playerBotFidelityRuntime").shouldSimulate(systemID, { characterID: bot.characterID }); } catch (_) { simulate = false; }
+  if (!simulate) return null;
+  try {
+    const attached = getSpace().getActorSpace(bot);
+    if (attached && attached.scene && attached.entity &&
+        require("./playerBotCombatRuntime").getControlledDrones(attached.scene, attached.entity.itemID).length > 0) return null;
+  } catch (_) { return null; }
+  let moved = null;
+  try {
+    moved = require("../../space/transitions").jumpSessionToStation(getSpace().getActorSession(bot), Number(stationID));
+  } catch (error) { moved = { success: false, errorMsg: error.message }; }
+  if (!moved || moved.success === false) return null; // fly it instead
+  if (operation.simHop) delete operation.simHop;
+  record(operation, `Out of sight: left space and docked at ${stationID}.`);
+  store.save(operation);
+  return { delayMs: Math.round(LOCAL_HOP_MS / 2) };
+}
+
 async function travelToStation(operation, bot, stationID, store = OPERATION_STORE) {
   const character = getCharacterRecord(bot.characterID) || {};
   const dockedStationID = normalizePositiveInteger(character.stationID || character.structureID);
@@ -1115,6 +1141,10 @@ async function travelToStation(operation, bot, stationID, store = OPERATION_STOR
   }
   const state = space.getSpaceState(bot);
   if (!state.inSpace || state.busy) return { delayMs: TRAVEL_DELAY_MS };
+  if (!operation.incomingThreat && !operation.threatRetreat) {
+    const left = simulateLocalHopFromSpace(operation, bot, stationID, currentSystemID, state, store);
+    if (left) return left;
+  }
   if ((operation.incomingThreat || operation.threatRetreat) && Number(state.warpScrambleStatus) > 0) {
     if (!operation.escapeBlockedByTackle) {
       operation.escapeBlockedByTackle = true;

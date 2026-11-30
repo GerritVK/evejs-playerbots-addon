@@ -408,9 +408,11 @@ and so on; see [Roster and population](GUIDE.md#roster-and-population)).
 ### Quiet travel
 
 Bots only fly routes a real player could see. When a docked bot starts a trip
-and no player is on the route or within a jump of it, it stays docked for the
-trip time and is then moved, docked, to a station or one of its corporation's
-structures nearest the destination, and flies any last jumps from there. A
+and no player is on the route or within three jumps of it, it stays docked for
+the trip time and is then moved, docked, to a station or one of its
+corporation's structures nearest the destination, and flies any last jumps
+from there. When that station is in the destination system the trip ends
+docked there: the job's own hop to its station is done on paper as well. A
 player coming near the route cancels the quiet trip and the bot flies the
 rest. This keeps the server's space simulation for the systems players are in.
 
@@ -418,7 +420,8 @@ rest. This keeps the server's space simulation for the systems players are in.
 | --- | --- | --- |
 | `EVEJS_PLAYER_BOTS_QUIET_TRAVEL` | `1` | `0` turns quiet travel off |
 | `EVEJS_PLAYER_BOTS_QUIET_SECONDS_PER_JUMP` | `45` | Trip time per jump (5 – 600) |
-| `EVEJS_PLAYER_BOTS_QUIET_BUFFER_JUMPS` | `1` | How far from a player a route counts as watched (0 – 5) |
+| `EVEJS_PLAYER_BOTS_QUIET_BUFFER_JUMPS` | `3` | How far from a player a route counts as watched (0 – 5) |
+| `EVEJS_PLAYER_BOTS_QUIET_FROM_SPACE` | `1` | `0` keeps ships already in space flying (routes and hops within a system) |
 
 ### Industry chains
 
@@ -445,9 +448,21 @@ returns what a live trip returns, on average: ore for its hold at its lasers'
 rate, or a replay of a recent live patrol's kills, bounty and loot. Live trips
 keep calibrating it. The trip then continues through the normal docked steps.
 A player arriving ends the trip early with its share; the next one is flown
-live. PvP, anomalies, escorts, fleets, missions and sovereignty always fly
 live. `EVEJS_PLAYER_BOTS_OFFLINE_SIM=0` turns it off. "Nearby" uses
 `EVEJS_PLAYER_BOTS_QUIET_BUFFER_JUMPS`.
+
+Out of sight, bot-led fleets do not form, and one left unseen for two minutes
+stands down so its pilots work solo, on paper; a pilot with no job drifting in
+space is moved straight into a station in its system; and a docked pilot
+whose next step is 30 seconds or more away logs off until then (it is still
+shown online). Fleets a person leads always fly live.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `EVEJS_PLAYER_BOTS_FLEETS_ON_PAPER` | `1` | `0` lets bot-led fleets form and fly out of sight |
+| `EVEJS_PLAYER_BOTS_IDLE_DOCK` | `1` | `0` leaves idle pilots in space to the director's stranded-pilot pass |
+| `EVEJS_PLAYER_BOTS_NAP` | `1` | `0` keeps docked pilots online between steps unless the job itself sleeps |
+| `EVEJS_PLAYER_BOTS_HEAP_SAMPLING` | `1` | `0` turns off the sampling heap profile behind the hourly "Heap" log lines and `heap-*.json` files |
 
 ## Your data and safety
 

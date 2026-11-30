@@ -514,13 +514,24 @@ function createPlayerBotAddonApiRuntime(options = {}) {
       const worldSeed = require("./playerBotWorldSeedRuntime");
       if (request.method === "GET") {
         const only = String(url.searchParams.get("only") || "").split(",").map(Number).filter(Boolean);
-        const plan = url.searchParams.get("plan") === "1" ? worldSeed.buildPlan({ onlyCorporationIDs: only }) : null;
+        const wantPlan = url.searchParams.get("plan") === "1";
+        const seedValue = url.searchParams.has("seed") ? Number(url.searchParams.get("seed")) : (wantPlan ? worldSeed.nextSeed() : undefined);
+        const plan = wantPlan ? worldSeed.buildPlan({ onlyCorporationIDs: only, seed: seedValue }) : null;
         sendJson(response, 200, { seed: worldSeed.getStatus(), plan, confirmation: worldSeed.CONFIRMATION });
         return;
       }
       if (request.method === "POST") {
         const body = await readBody(request);
+        if (body && body.action === "reroll") {
+          const rerolled = worldSeed.rerollSeed();
+          sendJson(response, rerolled.success ? 200 : 409, rerolled.success
+            ? { seed: worldSeed.getStatus(), message: rerolled.message }
+            : { error: rerolled.message });
+          return;
+        }
         const result = worldSeed.startSeed({
+          seed: body && body.seed !== undefined ? Number(body.seed) : undefined,
+          refresh: Boolean(body && body.refresh === true),
           confirmation: body && body.confirmation,
           sovereignty: body && body.sovereignty !== false,
           moveBots: body && body.moveBots !== false,

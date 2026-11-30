@@ -36,7 +36,13 @@ function typeIDByName(name) {
 
 // "cpu", "power" or null, from a dogma error.
 function shortageOf(error) {
-  const text = `${error && (error.message || error.errorMsg || error.name) || ""} ${JSON.stringify(error && (error.args || error.payload || "")) || ""}`;
+  // Dogma refuses with a UserError whose name ("NotEnoughCpu") lives in the
+  // macho error response, not in the message.
+  let macho = "";
+  try { macho = JSON.stringify(error && error.machoErrorResponse, (key, value) => (typeof value === "bigint" ? String(value) : value)) || ""; } catch (_) { macho = ""; }
+  let detail = "";
+  try { detail = JSON.stringify(error && (error.args || error.payload || "")) || ""; } catch (_) { detail = ""; }
+  const text = `${error && (error.message || error.errorMsg || error.name) || ""} ${detail} ${macho}`;
   if (/NotEnoughCpu|NOT_ENOUGH_CPU/i.test(text)) return "cpu";
   if (/NotEnoughPower|NOT_ENOUGH_POWER/i.test(text)) return "power";
   return null;

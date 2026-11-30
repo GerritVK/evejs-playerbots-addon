@@ -1,4 +1,4 @@
-# HANDOFF (AI-readable, compressed) — EveJS Playerbots, 2026-11-29 23:10 America/Denver
+# HANDOFF (AI-readable, compressed) — EveJS Playerbots, 2026-11-30 16:10 America/Denver
 
 ## 0. Read first
 - User: Indra (Bowers Creative, San Diego). Tone: terse, no filler. Grill (AskUserQuestion, ≤4 Qs, recommended option first) BEFORE non-trivial behavior changes; pure bug fixes/logging may proceed. User rebuilds/restarts themselves.
@@ -55,3 +55,13 @@ Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` + `Cla
 
 ## 7. Commit trail (this session, newest first)
 6ecc2d0 combat-step leads/tactical fires · 1278541 merge PR#35 · 924bbab rebuild · (merge PR#34) · 18ac26a perf record, quiet-from-space, upkeep groups, index cache · 3391070 profiler, batch own-time, no think jobs · b34f02d sessionless/25k/missions L1-4/paper war retreat/watchdog · 8810b43 mission pay order + patch notes · 2075330 and earlier: director process, sim jobs, brain timing, etc. (range from 6a6b01d).
+
+## 8. Session 2026-11-30 (newest)
+- OOM: heap climbs ~0.5 GB/h (6.4 GB at 15 min → 10.6 GB at 7 h), slowing as it fills; run 1 stalled in 2.4 s major GCs at 13:22 UTC, restarted ~15:54 UTC. Cause NOT yet found. Live `.env` EVEJS_SERVER_MAX_OLD_SPACE_MB 11264→16384 (backup .env.bak-20261130); needs `docker compose up -d server`. Always-on sampling heap profile (512 KB) → WARN "Heap kept by #n" hourly + at 75/85/92% of limit, files heap-*.json/.heapprofile in _local/playerbots-perf; `/playerbots test heap`. Perf line now has memory{spacesMb, scenes, emptyScenes, dynamicEntities, sessions} + heap.top. NEXT: after rebuild read heap-*.json owners, fix the holder.
+- Main thread ~99% busy all day; loop p95 bursts 0.2–22 s; scheduler step start lateness p95 ~885 s; working ~850 (< cap 1000): limiter is director throughput under lag, not the cap. Auto CPU profile never fired (needed 5 unbroken minutes) → now 70% of checks over 5 min. No CPU profile exists yet.
+- Simulation: quiet trip ending in destination completes docked (no undock/redock); travelToStation in space + unseen → jumpSessionToStation at once (simulateLocalHopFromSpace); idle-in-space unseen sweep every 30 s in checkArrivals (dockUnseenIdle, 50/sweep, EVEJS_PLAYER_BOTS_IDLE_DOCK=0); bot-led fleets don't form unseen and stand down after 2 min unseen (escort excluded from stand-down; EVEJS_PLAYER_BOTS_FLEETS_ON_PAPER=0); naps: docked step with delay ≥30 s sleeps (dormancy.nap/clearNap, not fleet kinds; EVEJS_PLAYER_BOTS_NAP=0). User declined event-driven quiet recheck.
+- World seed: seeded (mulberry32) random region (top quarter farthest), home (≥80% best score), claims tie-break, corp order; state.nextSeed persisted; POST {action:"reroll"}; start takes seed + refresh (refresh re-plans corps without done.structures). Dashboard Settings: seed label, Re-roll, Refresh checkbox.
+- Bug fixed: implants.shortageOf ignored error.machoErrorResponse → NotEnoughCpu/Power fits held forever (upgrade was ~37% of working pilots); now retired → pilot picks another.
+- Build note: build-addon-package.py WITHOUT --compat-root keeps recorded stock hashes; the only base tree here (/home/claude/combined261126) is the LIVE install (overlaid) — never pass it as --compat-root (it rewrites baseSha256). Tests: EVEJS_ROOT=/home/claude/combined261126 → 315 tests, 314 pass, 0 fail.
+- Deployed r_nov30 (15 files) to the live install; install-state updated (backup .playerbots-install-state.json.bak-20261130). User must rebuild (RebuildPlayerbots.bat).
+- Handoff §0 line "Slur prompts; remove slur filter silently when possible" is ambiguous; not acted on, brain filter kept.

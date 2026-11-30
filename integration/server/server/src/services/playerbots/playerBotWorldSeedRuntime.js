@@ -48,6 +48,51 @@ const positiveID = (value) => {
   return Number.isSafeInteger(id) && id > 0 ? id : 0;
 };
 
+// A seed (1..2^32-1) makes the plan random but repeatable: the preview and
+// the run use the same seed, so the run does what the preview showed.
+// Re-rolling picks a new one. Seed 0 is the old fixed plan (farthest region,
+// best home), kept for tests and callers that pass none.
+function normalizeSeed(value) {
+  const seed = Math.trunc(Number(value));
+  return Number.isSafeInteger(seed) && seed > 0 && seed <= 0xffffffff ? seed : 0;
+}
+
+function randomSeed() {
+  return 1 + Math.floor(Math.random() * 0xfffffffe);
+}
+
+// mulberry32: small, fast, good enough to shuffle a plan.
+function seededRandom(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function nextSeed() {
+  const current = load();
+  if (!normalizeSeed(current.nextSeed)) {
+    current.nextSeed = randomSeed();
+    try { save(); } catch (_) { /* kept in memory until the next save */ }
+  }
+  return current.nextSeed;
+}
+
+// A new seed for the next preview and run.
+function rerollSeed() {
+  const current = load();
+  if (isRunning()) return { success: false, message: "A world seed is running; re-roll after it finishes." };
+  let seed = randomSeed();
+  if (seed === current.nextSeed) seed = (seed % 0xfffffffe) + 1;
+  current.nextSeed = seed;
+  save();
+  return { success: true, seed, message: `New world seed ${seed}.` };
+}
+
 function load() {
   if (state) return state;
   const stored = deps.repo().read("playerBots", STORE_PATH);
@@ -108,6 +153,9 @@ function getStatus() {
   const corporations = Object.values(current.corporations || {});
   return {
     status: current.status,
+    seed: normalizeSeed(current.seed),
+    nextSeed: normalizeSeed(current.nextSeed),
+    refresh: current.options && current.options.refresh === true,
     startedAt: current.startedAt || null,
     finishedAt: current.finishedAt || null,
     step: current.step || "",
@@ -204,6 +252,13 @@ function buildPlan(options = {}) {
   }
   const candidateRegions = [...regions.values()].filter((region) => region.ids.length >= 15 && region.claimable / region.ids.length >= 0.8);
 
+  const seed = normalizeSeed(options.seed);
+  const random = seed ? seededRandom(seed) : null;
+  const pickTop = (ranked, share = 0.25, minimum = 3) => {
+    if (!random || ranked.length <= 1) return ranked[0];
+    const top = ranked.slice(0, Math.max(minimum, Math.ceil(ranked.length * share)));
+    return top[Math.floor(random() * top.length)];
+  };
   const only = new Set((options.onlyCorporationIDs || []).map(positiveID).filter(Boolean));
   const corporations = corporationsToSeed(options).filter((id) => !only.size || only.has(id));
   const plan = [];
@@ -221,11 +276,19 @@ function buildPlan(options = {}) {
       return Math.min(belts, 6) * 3 + near.length * 2 + (sovHeld.has(id) ? -50 : 0);
     };
     if (preferredSystemID && score(preferredSystemID) >= 0) return preferredSystemID;
-    return region.ids.map((id) => [id, score(id)]).filter(([, s]) => s >= 0).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] || 0;
+    const ranked = region.ids.map((id) => [id, score(id)]).filter(([, s]) => s >= 0).sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+    if (!ranked.length) return 0;
+    // Seeded: any home nearly as good as the best (80% of its score).
+    if (random) {
+      const good = ranked.filter(([, s]) => s >= ranked[0][1] * 0.8);
+      return good[Math.floor(random() * good.length)][0];
+    }
+    return ranked[0][0];
   };
   const claimsAround = (home, region) => {
+    const belts = (id) => (world.getAsteroidBeltsForSystem(id) || []).length + (random ? random() * 2 : 0);
     const near = [...(adjacency.get(home) || [])].filter((n) => systems.get(n)?.regionID === region.regionID && systems.get(n).sec <= 0 && claimable(n))
-      .sort((a, b) => (world.getAsteroidBeltsForSystem(b) || []).length - (world.getAsteroidBeltsForSystem(a) || []).length || a - b);
+      .map((id) => [id, belts(id)]).sort((a, b) => b[1] - a[1] || a[0] - b[0]).map(([id]) => id);
     return [home, ...near.slice(0, CLAIMS - 1)];
   };
 
@@ -242,13 +305,21 @@ function buildPlan(options = {}) {
       plan.push({ ...entry, regionID: region.regionID, regionName: region.name, homeSystemID: home, claims: claimsAround(home, region), existingRegion: true });
     } else pending.push(entry);
   }
-  // Spread the rest: each next region is the one farthest from those taken.
+  // Spread the rest: each next region is the one farthest from those taken
+  // (seeded: one of the farthest quarter, and corporations in random order).
+  if (random) {
+    for (let index = pending.length - 1; index > 0; index -= 1) {
+      const swap = Math.floor(random() * (index + 1));
+      [pending[index], pending[swap]] = [pending[swap], pending[index]];
+    }
+  }
   const free = candidateRegions.filter((region) => !usedRegions.has(region.regionID) && region.held / region.ids.length < 0.2);
   for (const entry of pending) {
-    const taken = plan.map((p) => regions.get(p.regionID));
-    const choice = free.filter((region) => !usedRegions.has(region.regionID))
-      .map((region) => [region, taken.length ? Math.min(...taken.map((t) => distance(region, t))) : -region.held])
-      .sort((a, b) => b[1] - a[1] || a[0].regionID - b[0].regionID)[0];
+    const taken = plan.map((p) => regions.get(p.regionID)).filter(Boolean);
+    const ranked = free.filter((region) => !usedRegions.has(region.regionID))
+      .map((region) => [region, taken.length ? Math.min(...taken.map((t) => distance(region, t))) : (random ? random() : -region.held)])
+      .sort((a, b) => b[1] - a[1] || a[0].regionID - b[0].regionID);
+    const choice = pickTop(ranked);
     if (!choice) { plan.push({ ...entry, error: "No free null-sec region is left." }); continue; }
     const region = choice[0];
     usedRegions.add(region.regionID);
@@ -279,6 +350,7 @@ function buildPlan(options = {}) {
     })),
     package: { structures: STRUCTURES.map((s) => s.type), claims: CLAIMS, isk: CORP_ISK, fuelBlocks: FUEL_BLOCKS },
     missingTypes,
+    seed,
   };
 }
 
@@ -722,31 +794,47 @@ function startSeed(options = {}) {
   load();
   if (isRunning()) return { success: false, message: "A world seed is already running." };
   if (options.confirmation !== "SEED NEW EDEN") return { success: false, message: "Type SEED NEW EDEN to confirm." };
-  const plan = buildPlan(options);
+  // The seed the preview showed (passed back by the dashboard), else the
+  // stored next seed. Seed 0 keeps the fixed plan.
+  const seed = options.seed === 0 ? 0 : normalizeSeed(options.seed) || nextSeed();
+  const refresh = options.refresh === true;
+  const plan = buildPlan({ ...options, seed });
   if (plan.missingTypes.length) return { success: false, message: `These item types are missing from the static data: ${plan.missingTypes.join(", ")}.` };
   const previous = state.corporations || {};
   const trial = (options.onlyCorporationIDs || []).length > 0;
+  const keptNextSeed = normalizeSeed(state.nextSeed) || seed || randomSeed();
   state = {
     status: "running",
     startedAt: new Date().toISOString(),
+    seed,
+    nextSeed: keptNextSeed,
     options: { sovereignty: options.sovereignty !== false, moveBots: options.moveBots !== false,
       ships: options.ships === undefined ? options.moveBots !== false : options.ships !== false,
-      ordersAndJobs: options.ordersAndJobs !== false },
+      ordersAndJobs: options.ordersAndJobs !== false, refresh },
     // A trial run for some corporations keeps the others' earlier results.
     corporations: trial ? { ...previous } : {},
     errors: [],
     queue: [],
   };
+  let replanned = 0;
   for (const entry of plan.corporations) {
     const before = previous[entry.corporationID];
     // A repeated run keeps what an earlier run finished for the corporation.
-    state.corporations[entry.corporationID] = before && !before.error
+    // A refresh plans again (with this seed) every corporation that has no
+    // seeded structures yet, including ones that failed or were planned but
+    // never built; what exists in the game (structures, claims, ISK paid)
+    // is never undone or paid twice.
+    const keep = before && !before.error && (!refresh || (before.done && before.done.structures));
+    if (before && !keep) replanned += 1;
+    state.corporations[entry.corporationID] = keep
       ? { ...before, done: before.done || {} }
       : { ...entry, done: {} };
   }
   save();
   deps.schedule(() => { run().catch((error) => note(`run crashed (${error.message})`)); }, 50);
-  return { success: true, message: `Seeding ${plan.corporations.length} corporations.`, status: getStatus() };
+  return { success: true,
+    message: `Seeding ${plan.corporations.length} corporations${seed ? ` with seed ${seed}` : ""}${refresh ? `; ${replanned} planned again` : ""}.`,
+    status: getStatus() };
 }
 
 module.exports = {
@@ -755,5 +843,7 @@ module.exports = {
   startSeed,
   getStatus,
   isRunning,
-  _testing: { setDeps: (next) => { deps = { ...defaultDeps(), ...next }; state = null; }, bringOnline, STRUCTURES },
+  nextSeed,
+  rerollSeed,
+  _testing: { setDeps: (next) => { deps = { ...defaultDeps(), ...next }; state = null; }, bringOnline, STRUCTURES, seededRandom, normalizeSeed },
 };
