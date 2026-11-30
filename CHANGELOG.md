@@ -5,6 +5,12 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Provisioning no longer stalls the server.** The skill pass raised skills
+  for all 5,000 pilots in one go (46,000 grants), held the event loop past
+  the save lease and the server crashed with "database is locked". It now
+  yields every 15 ms and raises skills for at most 150 pilots a pass; the rest
+  follow on later passes.
+
 - **Fitting implants by GM assistance.** When a required module will not go
   online for lack of CPU or powergrid and GM assistance is on, the pilot gets
   the fitting implants (CPU Management EE-605 and Weapon Upgrades WU-1005, or

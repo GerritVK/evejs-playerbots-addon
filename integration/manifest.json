@@ -970,8 +970,8 @@
     },
     "server/src/services/playerbots/playerBotProvisioningRuntime.js": {
       "baseSha256": null,
-      "sourceSha256": "faeb5bbad28196d4479319893eb64194666d0939f12d470c279aace068b5a438",
-      "overlaySha256": "faeb5bbad28196d4479319893eb64194666d0939f12d470c279aace068b5a438",
+      "sourceSha256": "228a289734f20baa3e179ec3dcae493ac53041ed3393c5225f3c9af49ece904a",
+      "overlaySha256": "228a289734f20baa3e179ec3dcae493ac53041ed3393c5225f3c9af49ece904a",
       "subsystem": "playerbots-core"
     },
     "server/src/services/playerbots/playerBotQuietTravelRuntime.js": {

@@ -19,6 +19,8 @@ const PROVISIONING_PATH = "/_provisioning";
 // 21: back to what each pilot's ships and jobs need (20 granted every skill
 // at V in one pass and stalled the server).
 const SKILL_PROFILE_VERSION = 21;
+const PROVISION_SLICE_MS = 15;
+const MAX_SKILL_GRANTS_PER_PASS = 150;
 const SKILL_PROFILE_ROLL_VERSION = 3;
 const DEFAULT_STARTING_CAPITAL = 1_000_000_000;
 const DEFAULT_OPENING_WALLET_BALANCE = 100_000;
@@ -383,7 +385,16 @@ async function provisionRoster(bots = []) {
   const summary = { capitalGrants: 0, traderCapitalGrants: 0, skillProfiles: 0, skillsRaised: 0, corporationLimitsRaised: 0 };
   const traderCapital = getConfiguredTraderCapital();
   let dirty = false;
+  // Yield between pilots and raise skills for at most a few hundred per pass:
+  // one pass over 5,000 pilots held the server past its save lease and it
+  // crashed (database locked). The rest are done on later passes.
+  let sliceAt = Date.now();
+  let skillGrantsThisPass = 0;
   for (const bot of bots) {
+    if (Date.now() - sliceAt > PROVISION_SLICE_MS) {
+      await new Promise((resolve) => setImmediate(resolve));
+      sliceAt = Date.now();
+    }
     const key = String(bot.characterID);
     const entry = state.bots[key] || {};
     if (capital > 0 && !entry.startingCapitalAt) {
@@ -422,9 +433,11 @@ async function provisionRoster(bots = []) {
         log.warn(`[PlayerBots] Trader capital failed char=${bot.characterID}: ${error.message}`);
       }
     }
-    if (Number(entry.skillProfileVersion) !== SKILL_PROFILE_VERSION) {
+    if (Number(entry.skillProfileVersion) !== SKILL_PROFILE_VERSION && skillGrantsThisPass < MAX_SKILL_GRANTS_PER_PASS) {
       try {
-        summary.skillsRaised += applySkillProfile(bot);
+        const raised = applySkillProfile(bot);
+        if (raised > 0) skillGrantsThisPass += 1;
+        summary.skillsRaised += raised;
         entry.skillProfileVersion = SKILL_PROFILE_VERSION;
         summary.skillProfiles += 1;
         dirty = true;
