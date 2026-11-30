@@ -533,3 +533,22 @@ test("director planner: the cap bounds work, not sessions", () => {
     working: 100, online: 5000, idle, rosterBySpecialty: { mining: 150 }, workingBySpecialty: { mining: 100 } });
   assert.ok(ids.length > 0);
 });
+
+test("profiler: self time by function and file, idle left out, caused-by goes to the nearest playerbots frame", () => {
+  const { summarize } = require(`${root}playerBotProfilerRuntime`)._testing;
+  const profile = {
+    nodes: [
+      { id: 1, callFrame: { functionName: "(root)", url: "", lineNumber: -1 }, children: [2, 3] },
+      { id: 2, callFrame: { functionName: "(idle)", url: "", lineNumber: -1 } },
+      { id: 3, callFrame: { functionName: "runDirector", url: "file:///app/server/src/services/playerbots/playerBotDirectorRuntime.js", lineNumber: 9 }, children: [4] },
+      { id: 4, callFrame: { functionName: "clone", url: "file:///app/server/src/utils/clone.js", lineNumber: 0 } },
+    ],
+    samples: [2, 4, 4, 3],
+    timeDeltas: [0, 1000, 1000, 1000, 1000],
+  };
+  const summary = summarize(profile);
+  assert.equal(summary.busyShare, 75);
+  assert.equal(summary.functions[0].key, "clone src/utils/clone.js:1");
+  assert.equal(summary.owners[0].key, "runDirector src/services/playerbots/playerBotDirectorRuntime.js:10");
+  assert.equal(summary.owners[0].ms, 3);
+});

@@ -942,7 +942,8 @@ async function runAutonomyCycle(options = {}) {
       );
     }
     try {
-      directorThinkSummary = await ensurePendingDirectorThinkJobs(roster);
+      // The director process gives out the work: no per-pilot think jobs.
+      directorThinkSummary = directorProcessOwnsWork() ? { skipped: "director-process" } : await ensurePendingDirectorThinkJobs(roster);
     } catch (error) {
       industrySummary.failedCount += 1;
       directorError = directorError || String(error && error.message || error).slice(0, 240);

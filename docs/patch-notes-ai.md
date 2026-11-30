@@ -136,7 +136,8 @@ Purpose: the complete, factual record of this release, written for an AI to turn
 - Even mix: the specialty with the smallest share of its pilots working goes next.
 - Retry: 90 s after a failure or "nothing fits", doubling for a bot that keeps failing, at most 30 min. A bot that just finished a job is tried first.
 - Working cap follows tick lag: every 30 s it drops 10% while lag stays above the lag limit and grows 10% + 20 while lag stays under 40% of it; it never drops below the cap floor and never exceeds Work slots. It bounds running work, not sessions.
-- Up to 120 bots per 5-second tick (1,440 jobs a minute), so 25,000 pilots can be tried within 15 minutes; a slow batch halves the next.
+- Up to 120 bots per 5-second tick (1,440 jobs a minute), so 25,000 pilots can be tried within 15 minutes; a batch whose own main-thread time was over 3 s halves the next (waiting behind other work does not count).
+- No per-pilot director think jobs are scheduled while the director process gives out work.
 - With the director process, the old global work cap no longer pauses running jobs.
 - When nothing fits a bot: haul (with a hauler), rat in a combat ship (buying a first Tech I hull if it can pay), or log off.
 - If the process is down, no new jobs are given out until it restarts (about 5 s); running jobs carry on.
@@ -259,6 +260,7 @@ Bots more than 3 jumps from any player do their jobs on paper, with no ship in s
 - `/playerbots test load [n|status]`: a load test (fighting pairs) and its report.
 - `/playerbots test war`: gangs, capitals, today's war economy, fast combat slots.
 - `/playerbots test clear`: stop test bots.
+- `/playerbots test profile [seconds]`: profiles the server's main thread (default 60 s, up to 600) and writes the busy share, garbage collection and top files, functions and playerbots code to the server log. Also taken automatically once when tick lag stays above the director lag limit for 5 minutes (at most hourly; `EVEJS_PLAYER_BOTS_AUTO_PROFILE=0` turns it off).
 
 ## 11. Fixed (summary for a "Fixes" section)
 

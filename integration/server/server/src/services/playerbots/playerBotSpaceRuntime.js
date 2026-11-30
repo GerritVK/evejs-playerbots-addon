@@ -1878,6 +1878,7 @@ function start() {
   started = true;
   arrivalTimer = setInterval(checkArrivals, ARRIVAL_CHECK_MS);
   if (typeof arrivalTimer.unref === "function") arrivalTimer.unref();
+  try { require("./playerBotProfilerRuntime").startWatch(); } catch (_) { /* profiling is optional */ }
   require("./playerBotPortraitRuntime").startPortraitRepair(playerBots.listBotProfiles());
   const bots = playerBots.listBots();
   const capacity = require("./playerBotDirectorRuntime").enforceConcurrentWorkLimit();
@@ -1928,6 +1929,7 @@ async function shutdown() {
   localPresenceTimer = null;
   if (arrivalTimer) clearInterval(arrivalTimer);
   arrivalTimer = null;
+  try { require("./playerBotProfilerRuntime").stopWatch(); } catch (_) { /* profiling is optional */ }
   if (corporationBotPresenceTimer) clearInterval(corporationBotPresenceTimer);
   corporationBotPresenceTimer = null;
   await require("./playerBotPortraitRuntime").stopPortraitRepair();

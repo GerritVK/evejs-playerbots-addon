@@ -278,8 +278,9 @@ async function execute(ids) {
   const byID = new Map(all.map((bot) => [positive(bot.characterID), bot]));
   const bots = ids.map((id) => byID.get(id)).filter(Boolean);
   const reasons = new Map();
+  let pass = null;
   if (bots.length) {
-    await deps.director().runDirector(bots, {
+    pass = await deps.director().runDirector(bots, {
       allBots: all,
       skipGlobalMaintenance: true,
       plannedByProcess: true,
@@ -296,7 +297,14 @@ async function execute(ids) {
   send({ type: "results", now: Date.now(), results });
   const counts = { assigned: 0, nothing: 0, failed: 0, skipped: 0 };
   for (const result of results) counts[result.outcome] = (counts[result.outcome] || 0) + 1;
-  state.lastBatch = { at: new Date(startedAt).toISOString(), size: ids.length, ms: Date.now() - startedAt, ...counts };
+  // The batch's own main-thread time (wall time minus waiting behind other
+  // work): the next batch shrinks only when the director itself is heavy;
+  // tick lag from elsewhere is the working cap's business.
+  const wallMs = Date.now() - startedAt;
+  const ownMs = pass && Number.isFinite(Number(pass.passWallMs))
+    ? Math.max(0, Number(pass.passWallMs) - (Number(pass.passParkedMs) || 0) - (Number(pass.passExternalWaitMs) || 0))
+    : wallMs;
+  state.lastBatch = { at: new Date(startedAt).toISOString(), size: ids.length, ms: Math.round(ownMs), wallMs, ...counts };
   state.totals.batches += 1;
   state.totals.tried += ids.length;
   for (const key of Object.keys(counts)) state.totals[key] += counts[key];

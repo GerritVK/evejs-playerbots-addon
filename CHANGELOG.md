@@ -5,6 +5,19 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Main-thread profiler.** `/playerbots test profile [seconds]` (staff), and
+  once on its own when tick lag stays above the director lag limit for 5
+  minutes (at most hourly; `EVEJS_PLAYER_BOTS_AUTO_PROFILE=0` turns it off),
+  profiles the server's main thread and logs, as warnings, the busy share,
+  garbage collection, and the top files, functions and playerbots code
+  causing the time.
+- **The director's batch size follows its own work, not tick lag.** A batch
+  used to drop to 2 bots whenever it took over 8 s of wall time, which under
+  tick lag from elsewhere is mostly waiting, so the fill slowed to a crawl.
+  It now shrinks on the director's own main-thread time; lag is the working
+  cap's business. No per-pilot director think jobs are scheduled while the
+  director process gives out work.
+
 - **Built for 25,000 pilots.** A docked pilot whose job is simulated out of
   sight (patrol, mission site, mining trip, PI collection, the last hop in a
   system, a quiet trip), waiting on a build, or holding on stock logs off

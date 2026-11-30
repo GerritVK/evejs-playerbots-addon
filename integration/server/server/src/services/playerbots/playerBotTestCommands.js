@@ -455,7 +455,8 @@ async function handle(session, argumentText, chatHub, options) {
   if (sub === "war") return warStatus(session);
   if (sub === "bot") return rest.length ? botInfo(rest.join(" ")) : "Usage: /playerbots test bot <name>";
   if (sub === "stuck") return stuck(session);
-  return "Usage: /playerbots test <diag | stuck | bot <name> | say | doctrine [role] | spawn <role> | gang | capital <carrier|fax|dread|titan> | load [pairs|status] | war | clear>";
+  if (sub === "profile") return require("./playerBotProfilerRuntime").start(rest[0] || 60, "requested in game").message;
+  return "Usage: /playerbots test <diag | stuck | bot <name> | profile [seconds] | say | doctrine [role] | spawn <role> | gang | capital <carrier|fax|dread|titan> | load [pairs|status] | war | clear>";
 }
 
 module.exports = { handle, pendingIDs: () => [...pending.keys()], _testing: { fitForRole, pending, deps } };
