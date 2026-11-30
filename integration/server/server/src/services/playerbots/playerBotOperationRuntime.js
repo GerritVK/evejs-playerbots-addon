@@ -3263,7 +3263,11 @@ async function advanceUpgrade(operation, bot) {
               dogmaService.Handle_SetModuleOnline([shipID, Number(module.itemID)], session);
               retried = true;
               record(operation, `GM assistance plugged in ${shortage === "cpu" ? "CPU" : "powergrid"} implants; module ${typeID} is online.`);
-            } catch (_) { retried = false; }
+            } catch (_) {
+              // The implants may only count once the pilot's attributes are
+              // read again: try on the next step before retiring the fit.
+              return failFit("holding", `GM assistance plugged in ${shortage === "cpu" ? "CPU" : "powergrid"} implants; module ${typeID} is tried again next step.`);
+            }
           }
           if (!retried && shortage) {
             // Too much for the hull even with every skill (and implants with

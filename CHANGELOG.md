@@ -5,6 +5,11 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Review fixes.** A fit is retired only after the step following the
+  implant install also fails (implants may count only once the pilot's
+  attributes are read again). GM assistance grants an implant's own skill
+  needs (Cybernetics) before plugging it in.
+
 - **Holding jobs released.** A job holding on the same reason for 20 minutes
   is stopped (25 a tick) so the pilot can take other work. The Director page
   shows how many are holding, how many were released, and the commonest

@@ -56,6 +56,11 @@ function fitImplants(bot, kind, stationID) {
     const typeID = typeIDByName(name);
     const info = typeID && implants.getImplantTypeInfo(typeID);
     if (!info || usedSlots.has(info.slot)) continue;
+    // The implant's own skill needs (Cybernetics and the like).
+    try {
+      const needs = require("./playerBotOperationRuntime").requiredSkillsForType(typeID) || [];
+      if (needs.length) require("../skills/skillState").grantCharacterSkillLevels(id, needs.map(([typeID, level]) => ({ typeID, level })));
+    } catch (_) { /* install reports a missing skill */ }
     const granted = itemStore.grantItemsToCharacterLocation(id, positive(stationID), itemStore.ITEM_FLAGS.HANGAR,
       [{ itemType: typeID, quantity: 1, options: { singleton: 1 } }]);
     const item = granted && (granted.items || granted.data || [])[0];
