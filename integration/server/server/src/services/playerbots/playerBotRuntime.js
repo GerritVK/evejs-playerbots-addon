@@ -73,6 +73,40 @@ function readBots() {
     : {};
 }
 
+let identityDirectoryCache = null;
+function identityDirectory() {
+  if (!botProfilesCache) loadBotProfiles();
+  const store = require("../../gameStore");
+  const generation = typeof store.getTableWriteGeneration === "function"
+    ? store.getTableWriteGeneration("characters") : null;
+  const characters = typeof store.readShared === "function"
+    ? store.readShared("characters", "/")
+    : store.read("characters", "/");
+  const root = characters && characters.success ? characters.data : null;
+  if (generation !== null && identityDirectoryCache &&
+      identityDirectoryCache.profiles === botProfilesCache &&
+      identityDirectoryCache.generation === generation && identityDirectoryCache.root === root) {
+    return identityDirectoryCache;
+  }
+  const profiles = botProfilesCache;
+  const bots = hydrateBotProfiles(profiles, true);
+  const owners = new Set();
+  const byExactName = new Map();
+  for (const bot of bots) {
+    const lowerName = typeof bot.characterName === "string" ? bot.characterName.toLocaleLowerCase() : "";
+    if (lowerName) {
+      byExactName.set(lowerName, byExactName.has(lowerName) ? null : bot);
+    }
+    for (const value of [bot.characterID, bot.specialtyCorporationID, bot.corporationID]) {
+      const id = Number(value) || 0;
+      if (id > 0) owners.add(id);
+    }
+  }
+  // Capture before hydration: normalization writes must invalidate this snapshot.
+  return (identityDirectoryCache = { profiles, generation, root, bots, owners, byExactName });
+}
+function getMarketBotOwnerIDs() { return new Set(identityDirectory().owners); }
+
 function listBots() {
   if (!botProfilesCache) loadBotProfiles();
   return hydrateBotProfiles(botProfilesCache, false);
@@ -107,10 +141,17 @@ function hasBotProfile(characterID) {
   return botProfilesByCharacterID.has(Number(characterID));
 }
 
+let planningRosterCacheProfiles = null;
+let planningRosterCacheBotsGen = null;
+let planningRosterCacheCharsGen = null;
+let planningRosterCacheHasCharsRoot = false;
+let planningRosterCacheCharsRoot = null;
+
 function hydrateBotProfiles(profiles, freeze) {
-  const { readSharedCharacterRecord } = require("../character/characterState");
+  const charMod = require("../character/characterState");
+  const readLite = charMod.peekCharacterRecord || charMod.readSharedCharacterRecord || charMod.getCharacterRecord;
   return profiles.map((record) => {
-    const character = readSharedCharacterRecord(record.characterID) || {};
+    const character = (typeof readLite === "function" ? readLite(record.characterID) : null) || {};
     const bot = {
       ...record,
       characterName: character.characterName || record.characterName || `Bot ${record.characterID}`,
@@ -121,13 +162,45 @@ function hydrateBotProfiles(profiles, freeze) {
 }
 
 function getPlanningRoster() {
+  let store = null;
+  try { store = require("../../gameStore"); } catch (_) { store = null; }
+  const hasGenFn = Boolean(store && typeof store.getTableWriteGeneration === "function");
+  const botsGen = hasGenFn ? store.getTableWriteGeneration("playerBots") : null;
+  const charsGen = hasGenFn ? store.getTableWriteGeneration("characters") : null;
+  const hasWriteGen = Number.isFinite(botsGen) && Number.isFinite(charsGen);
+  const charsRead = hasWriteGen
+    ? (typeof store.readShared === "function"
+        ? store.readShared("characters", "/")
+        : typeof store.read === "function"
+          ? store.read("characters", "/")
+          : null)
+    : null;
+  const hasCharsRoot = Boolean(charsRead && charsRead.success);
+  const charsRoot = hasCharsRoot ? charsRead.data : null;
   const now = Date.now();
-  if (planningRosterCache && now - planningRosterCacheAt < PLANNING_ROSTER_CACHE_TTL_MS) {
-    return planningRosterCache;
+  if (planningRosterCache) {
+    if (hasWriteGen) {
+      if (!botProfilesCache) loadBotProfiles();
+      if (
+        planningRosterCacheProfiles === botProfilesCache &&
+        planningRosterCacheBotsGen === botsGen &&
+        planningRosterCacheCharsGen === charsGen &&
+        (!hasCharsRoot || (planningRosterCacheHasCharsRoot && planningRosterCacheCharsRoot === charsRoot))
+      ) {
+        return planningRosterCache;
+      }
+    } else if (now - planningRosterCacheAt < PLANNING_ROSTER_CACHE_TTL_MS) {
+      return planningRosterCache;
+    }
   }
   if (!botProfilesCache) loadBotProfiles();
   planningRosterCache = Object.freeze(hydrateBotProfiles(botProfilesCache, true));
   planningRosterCacheAt = now;
+  planningRosterCacheProfiles = botProfilesCache;
+  planningRosterCacheBotsGen = botsGen;
+  planningRosterCacheCharsGen = charsGen;
+  planningRosterCacheHasCharsRoot = hasCharsRoot;
+  planningRosterCacheCharsRoot = charsRoot;
   return planningRosterCache;
 }
 
@@ -142,8 +215,9 @@ function getBotByCharacterID(characterID) {
   ensureBotProfileIndex();
   const record = botProfilesByCharacterID && botProfilesByCharacterID.get(id);
   if (!record) return null;
-  const { readSharedCharacterRecord } = require("../character/characterState");
-  const character = readSharedCharacterRecord(id) || {};
+  const charMod = require("../character/characterState");
+  const readLite = charMod.peekCharacterRecord || charMod.readSharedCharacterRecord || charMod.getCharacterRecord;
+  const character = (typeof readLite === "function" ? readLite(id) : null) || {};
   return {
     ...record,
     characterName: character.characterName || record.characterName || `Bot ${id}`,
@@ -151,7 +225,14 @@ function getBotByCharacterID(characterID) {
   };
 }
 
+const noFlushBotRepo = {
+  write: (table, pth, data) => repo.write(table, pth, data),
+  flushTableSync: () => ({ success: true, flushed: false }),
+};
 function saveBot(record, options = {}) {
+  return saveBotWithRepo(record, options, options && options.flush === false ? noFlushBotRepo : repo);
+}
+function saveBotWithRepo(record, options = {}, repo) {
   const characterID = Number(record && record.characterID);
   if (!Number.isSafeInteger(characterID) || characterID <= 0) {
     throw new Error("PLAYERBOT_CHARACTER_ID_REQUIRED");
@@ -186,7 +267,7 @@ function removeBotRecord(characterID) {
   return result && result.success === false ? result : { success: true };
 }
 
-function setBotAutonomyState(characterID, state = {}) {
+function setBotAutonomyState(characterID, state = {}, options = {}) {
   const normalizedCharacterID = Number(characterID) || 0;
   if (!Number.isSafeInteger(normalizedCharacterID) || normalizedCharacterID <= 0) {
     return { success: false, message: "PLAYERBOT_CHARACTER_ID_REQUIRED" };
@@ -208,7 +289,12 @@ function setBotAutonomyState(characterID, state = {}) {
     next.lastTaskAssignedAtMs = Math.max(0, Math.trunc(Number(state.lastTaskAssignedAtMs)));
   }
   if (typeof state.lastTaskID === "string") next.lastTaskID = state.lastTaskID;
-  saveBot(next);
+  const saveOptions = options && typeof options === "object" && Object.prototype.hasOwnProperty.call(options, "flush")
+    ? options
+    : typeof state.flush === "boolean"
+      ? { ...(options && typeof options === "object" ? options : {}), flush: state.flush }
+      : options;
+  saveBot(next, saveOptions);
   return { success: true, bot: next };
 }
 
@@ -895,11 +981,16 @@ function getStatusMessage() {
 function resolveBot(query) {
   const normalized = String(query || "").trim().toLocaleLowerCase();
   if (!normalized) return null;
-  const bots = listBots();
-  const exact = bots.find((bot) => bot.characterName.toLocaleLowerCase() === normalized);
-  if (exact) return exact;
+  const directory = identityDirectory();
+  const exactHit = directory.byExactName.get(normalized);
+  if (exactHit) return { ...exactHit };
+  const bots = directory.bots;
+  if (exactHit === null) {
+    const exactDup = bots.find((bot) => bot.characterName.toLocaleLowerCase() === normalized);
+    if (exactDup) return { ...exactDup };
+  }
   const matches = bots.filter((bot) => bot.characterName.toLocaleLowerCase().includes(normalized));
-  return matches.length === 1 ? matches[0] : null;
+  return matches.length === 1 ? { ...matches[0] } : null;
 }
 
 function getSessionCharacterID(session) {
@@ -1177,6 +1268,7 @@ module.exports = {
   SPECIALTIES,
   createBotSession,
   getBotByCharacterID,
+  getMarketBotOwnerIDs,
   getPlanningRoster,
   getBotCount,
   forgetBotCorporationRoleState,
@@ -1202,3 +1294,4 @@ module.exports = {
   balancedCorporationTargets,
   findTeamCorporations,
 };
+

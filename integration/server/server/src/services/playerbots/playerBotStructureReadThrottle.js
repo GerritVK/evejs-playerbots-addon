@@ -22,42 +22,70 @@ const DOCKED_COUNT_TTL_MS = 1_000;
 let installed = false;
 let sceneInstalled = false;
 
+let gameStoreRef = undefined;
+function readTableWriteGen(table) {
+  if (gameStoreRef === undefined) {
+    try { gameStoreRef = require("../../gameStore"); } catch (_) { gameStoreRef = null; }
+  }
+  return gameStoreRef && typeof gameStoreRef.getTableWriteGeneration === "function"
+    ? gameStoreRef.getTableWriteGeneration(table)
+    : null;
+}
+
 function install(options = {}) {
   if (installed) return false;
+  const customStructureState = Boolean(options.structureState);
   const structureState = options.structureState || require("../structure/structureState");
   const original = structureState.getStructureByID;
   if (typeof original !== "function") return false;
   const now = options.now || Date.now;
+  const readStructuresGen = customStructureState
+    ? (typeof options.readStructuresGen === "function" ? options.readStructuresGen : () => null)
+    : () => readTableWriteGen("structures");
   let lastTickAtMs = 0;
+  let lastReadGen = null;
   structureState.getStructureByID = function throttledGetStructureByID(structureID, readOptions = {}) {
     const wantsRefresh = !readOptions || readOptions.refresh !== false;
     let refresh = false;
     if (wantsRefresh) {
       const at = now();
-      if (at - lastTickAtMs >= MIN_TICK_INTERVAL_MS) {
+      const currentGen = readStructuresGen();
+      const mutated = currentGen !== null && lastReadGen !== null && currentGen !== lastReadGen;
+      if (mutated || at - lastTickAtMs >= MIN_TICK_INTERVAL_MS) {
         lastTickAtMs = at;
         refresh = true;
       }
     }
-    return original.call(this, structureID, { ...(readOptions || {}), refresh });
+    const result = original.call(this, structureID, { ...(readOptions || {}), refresh });
+    if (refresh) lastReadGen = readStructuresGen();
+    return result;
   };
   installDockedCountCache(structureState, now, options.readCharacters);
-  // The space runtime ticks the structure clock every second; fuel, timers
-  // and service modules gain nothing from more than one pass per
-  // MIN_TICK_INTERVAL_MS, and each pass walks every structure. Only the space
-  // tick uses this throttled entry point (see spaceRuntime/tick.js).
-  // tickStructures() itself is left alone: other callers use the structure
-  // list it returns (the market's structure snapshot) or need the pass to run
-  // now (chat commands, sovereignty).
+  // Only the space tick uses tickStructuresForSpaceTick (see spaceRuntime/tick.js),
+  // while tickStructures() stays unthrottled for marketProxyService and chat commands.
+  // Structure write-generation bumps bypass the 2s space-tick throttle immediately.
   if (typeof structureState.tickStructures === "function" && !structureState.tickStructuresForSpaceTick) {
     let lastPassAtMs = 0;
-    let lastResult;
+    let lastTickGen = null;
+    let lastResult = null;
     structureState.tickStructuresForSpaceTick = function throttledSpaceTick(...args) {
       const at = now();
-      if (at - lastPassAtMs < MIN_TICK_INTERVAL_MS) return lastResult;
+      const currentGen = readStructuresGen();
+      const mutated = currentGen !== null && lastTickGen !== null && currentGen !== lastTickGen;
+      if (!mutated && lastPassAtMs > 0 && at - lastPassAtMs < MIN_TICK_INTERVAL_MS) {
+        if (typeof structureState.peekStructures === "function") {
+          return structureState.peekStructures({ includeDestroyed: true });
+        }
+        return Array.isArray(lastResult) ? lastResult : [];
+      }
       lastPassAtMs = at;
-      lastResult = structureState.tickStructures(...args);
-      return lastResult;
+      const result = structureState.tickStructures(...args);
+      const postGen = readStructuresGen();
+      lastTickGen = postGen;
+      lastReadGen = postGen;
+      lastTickAtMs = at;
+      if (Array.isArray(result)) lastResult = result;
+      return result;
     };
   }
   installed = true;
@@ -67,23 +95,38 @@ function install(options = {}) {
 
 function installDockedCountCache(structureState, now, readCharacters) {
   if (typeof structureState.countCharactersDockedInStructure !== "function") return;
+  const customReader = Boolean(readCharacters);
   const read = readCharacters || (() => {
-    const result = require("../../gameStore").read("characters", "/");
+    const store = gameStoreRef !== undefined ? gameStoreRef : (gameStoreRef = require("../../gameStore"));
+    const result = store.read("characters", "/");
     return result && result.success && result.data && typeof result.data === "object" ? result.data : {};
   });
   let counts = null;
   let countedAtMs = 0;
+  let countedGen = null;
   structureState.countCharactersDockedInStructure = function cachedDockedCount(structureID) {
     const id = Math.trunc(Number(structureID) || 0);
     if (id <= 0) return 0;
+    const currentGen = customReader ? null : readTableWriteGen("characters");
+    if (counts && currentGen !== null && currentGen === countedGen) {
+      return counts.get(id) || 0;
+    }
     const at = now();
     if (!counts || at - countedAtMs >= DOCKED_COUNT_TTL_MS) {
-      counts = new Map();
-      for (const record of Object.values(read())) {
-        const docked = Math.trunc(Number(record && record.structureID) || 0);
-        if (docked > 0) counts.set(docked, (counts.get(docked) || 0) + 1);
+      const nextCounts = new Map();
+      const genBefore = customReader ? null : readTableWriteGen("characters");
+      const raw = read();
+      if (raw && typeof raw === "object") {
+        for (const key in raw) {
+          if (!Object.prototype.hasOwnProperty.call(raw, key)) continue;
+          const record = raw[key];
+          const docked = Math.trunc(Number(record && record.structureID) || 0);
+          if (docked > 0) nextCounts.set(docked, (nextCounts.get(docked) || 0) + 1);
+        }
       }
+      counts = nextCounts;
       countedAtMs = at;
+      countedGen = genBefore;
     }
     return counts.get(id) || 0;
   };

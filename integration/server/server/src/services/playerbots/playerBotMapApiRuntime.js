@@ -115,6 +115,31 @@ function allianceName(id, cache) {
   return cache.get(id);
 }
 
+const LIVE_MAP_BURST_TTL_MS = 1_000;
+const LIVE_MAP_IDLE_TTL_MS = 5_000;
+let liveMapCache = null;
+let liveMapAtMs = 0;
+let liveMapProfilesRef = null;
+let liveMapCharReaderRef = null;
+let liveMapStateKey = "";
+
+function readLiveMapStateKey() {
+  try {
+    const store = require("../../gameStore");
+    if (typeof store.getTableWriteGeneration !== "function") return null;
+    const charGen = store.getTableWriteGeneration("characters");
+    const botGen = store.getTableWriteGeneration("playerBots");
+    const sovGen = store.getTableWriteGeneration("sovereignty");
+    if (!charGen && !botGen && !sovGen) return null;
+    return {
+      exact: `${charGen}:${botGen}:${sovGen}`,
+      coarse: `${botGen}:${sovGen}`,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
 // Bots by system and sovereignty by system, plus the names they refer to.
 // Jobs done on paper out of sight, by system: how many, and up to 8 of them
 // with the pilot, job, stage and when the simulated part ends.
@@ -146,10 +171,27 @@ function buildSimulatedLayer() {
 function buildLiveMap() {
   const playerBots = require("./playerBotRuntime");
   const { readSharedCharacterRecord } = require("../character/characterState");
+  const profiles = playerBots.listBotProfiles();
+  const now = Date.now();
+  const stateKey = readLiveMapStateKey();
+  if (
+    liveMapCache &&
+    stateKey &&
+    profiles === liveMapProfilesRef &&
+    readSharedCharacterRecord === liveMapCharReaderRef
+  ) {
+    const elapsed = now - liveMapAtMs;
+    if (
+      (stateKey.exact === liveMapStateKey.exact && elapsed < LIVE_MAP_IDLE_TTL_MS) ||
+      (stateKey.coarse === liveMapStateKey.coarse && elapsed < LIVE_MAP_BURST_TTL_MS)
+    ) {
+      return { ...liveMapCache, at: new Date(now).toISOString() };
+    }
+  }
   const bots = {};
   const corporations = new Map();
   const alliances = new Map();
-  for (const profile of playerBots.listBotProfiles()) {
+  for (const profile of profiles) {
     const characterID = Math.trunc(num(profile.characterID));
     const character = readSharedCharacterRecord(characterID) || {};
     const id = Math.trunc(num(character.solarSystemID ?? profile.solarSystemID));
@@ -181,8 +223,8 @@ function buildLiveMap() {
     territoryWars = territory.getTerritoryWars();
     for (const id of Object.keys(claims)) corporationName(Number(id), corporations);
   } catch (_) { /* claims unavailable */ }
-  return {
-    at: new Date().toISOString(),
+  const built = {
+    at: new Date(now).toISOString(),
     bots,
     simulated: buildSimulatedLayer(),
     sovereignty,
@@ -192,6 +234,14 @@ function buildLiveMap() {
     corporations: Object.fromEntries(corporations),
     alliances: Object.fromEntries(alliances),
   };
+  if (stateKey) {
+    liveMapCache = built;
+    liveMapAtMs = now;
+    liveMapProfilesRef = profiles;
+    liveMapCharReaderRef = readSharedCharacterRecord;
+    liveMapStateKey = stateKey;
+  }
+  return built;
 }
 
 // Corporations the operator can manage on the map: every corporation with a
@@ -223,13 +273,17 @@ function listMapCorporations(query = "") {
     if (/^\d+$/.test(text)) ids.add(Number(text));
   }
   const state = require("../corporation/corporationState");
+  let territory = null;
+  try { territory = require("./playerBotTerritoryClaimsRuntime"); } catch (_) { territory = null; }
   const out = [];
   for (const id of ids) {
     if (state.isNpcCorporationID && state.isNpcCorporationID(id)) continue;
     const record = state.getCorporationRecord(id);
     if (!record) continue;
     let hq = []; // null-sec systems with its anchored Upwell stations
-    try { hq = require("./playerBotTerritoryClaimsRuntime").anchorSystems(id); } catch (_) { hq = []; }
+    if (territory) {
+      try { hq = territory.anchorSystems(id); } catch (_) { hq = []; }
+    }
     out.push([id, String(record.corporationName || `Corporation ${id}`), botCounts.get(id) || 0, hq]);
   }
   out.sort((a, b) => a[1].localeCompare(b[1]));

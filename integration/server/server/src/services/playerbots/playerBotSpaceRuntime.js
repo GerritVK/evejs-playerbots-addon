@@ -20,7 +20,77 @@ const MIN_WARP_DISTANCE_METERS = 150_000;
 const MAX_STARGATE_ROUTE_HOPS = 64;
 // Gate topology and security are static for this process; bubble checks still
 // happen against live scene state at the actual warp step.
-const MAX_CACHED_STARGATE_ROUTES = 2_048;
+const MAX_CACHED_STARGATE_ROUTES = 8_192;
+const STARGATE_ROUTE_CACHE_MAX_ENTRIES = 32_768;
+const GATE_JUMP_SHAPER_SYMBOL = Symbol.for("evejs.playerbots.gateJumpShaper.v1");
+
+function readGateJumpShaperInt(envName, defaultValue) {
+  const raw = process.env[envName];
+  if (raw === undefined || raw === null || raw === "") return defaultValue;
+  const parsed = Math.trunc(Number(raw));
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : defaultValue;
+}
+
+function getGateJumpShaperState() {
+  let shaper = globalThis[GATE_JUMP_SHAPER_SYMBOL];
+  if (!shaper || typeof shaper !== "object" || !(shaper.arrivalsBySystem instanceof Map)) {
+    shaper = {
+      windowStartMs: 0,
+      windowJumps: 0,
+      arrivalsBySystem: new Map(),
+      totalAllowed: 0,
+      totalDeferred: 0,
+      totalDeferredGlobal: 0,
+      totalDeferredDestination: 0,
+      nowFn: null,
+    };
+    globalThis[GATE_JUMP_SHAPER_SYMBOL] = shaper;
+  }
+  return shaper;
+}
+
+function tryAcquireGateJumpToken(nextSystemID) {
+  const shaper = getGateJumpShaperState();
+  if (process.env.EVEJS_MOD_EVEJS_PLAYERBOTS_GATE_JUMP_SHAPER === "0") {
+    shaper.totalAllowed += 1;
+    return true;
+  }
+  const windowMs = readGateJumpShaperInt("EVEJS_PLAYERBOTS_GATE_JUMP_WINDOW_MS", 100);
+  const maxGlobal = readGateJumpShaperInt("EVEJS_PLAYERBOTS_MAX_GATE_JUMPS_PER_WINDOW", 4);
+  const maxPerSystem = readGateJumpShaperInt("EVEJS_PLAYERBOTS_MAX_SYSTEM_ARRIVALS_PER_WINDOW", 2);
+  const now = typeof shaper.nowFn === "function" ? Number(shaper.nowFn()) : Date.now();
+  if (shaper.windowStartMs <= 0 || now < shaper.windowStartMs || now - shaper.windowStartMs >= windowMs) {
+    shaper.windowStartMs = now;
+    shaper.windowJumps = 0;
+    shaper.arrivalsBySystem.clear();
+  }
+  if (shaper.windowJumps >= maxGlobal) {
+    shaper.totalDeferred += 1;
+    shaper.totalDeferredGlobal += 1;
+    return false;
+  }
+  const destID = normalizePositiveID(nextSystemID);
+  const destArrivals = destID ? (shaper.arrivalsBySystem.get(destID) || 0) : 0;
+  if (destID && destArrivals >= maxPerSystem) {
+    shaper.totalDeferred += 1;
+    shaper.totalDeferredDestination += 1;
+    return false;
+  }
+  shaper.windowJumps += 1;
+  if (destID) shaper.arrivalsBySystem.set(destID, destArrivals + 1);
+  shaper.totalAllowed += 1;
+  return true;
+}
+
+let spaceSessionRegistryRef = null;
+let spaceConnScheduleRef = null;
+let spacePortraitRuntimeRef = null;
+let spaceOnlineStatusRef = null;
+let spaceCapacityRuntimeRef = null;
+let spaceOpRecordsRef = null;
+let spaceOpRuntimeRef = null;
+let spaceCycleRuntimeRef = null;
+let spaceBeyonceServiceRef = null;
 const CORPORATION_BOT_RECONCILE_INTERVAL_MS = 30_000;
 const ROUTE_SECURITY_COST = Object.freeze({ highsec: 1, lowsec: 3, nullsec: 9 });
 
@@ -197,40 +267,48 @@ function compareRouteCandidates(left, right) {
   return left.cost - right.cost || left.gates.length - right.gates.length || left.sequence - right.sequence;
 }
 
-function cloneStargateRoute(route) {
-  return {
+function freezeStargateRoute(route) {
+  const frozen = {
     ...route,
-    ...(Array.isArray(route.systemIDs) ? { systemIDs: [...route.systemIDs] } : {}),
+    ...(Array.isArray(route.systemIDs) ? { systemIDs: Object.freeze([...route.systemIDs]) } : {}),
     ...(Array.isArray(route.gates)
-      ? { gates: route.gates.map((gate) => gate && typeof gate === "object" ? { ...gate } : gate) }
+      ? {
+        gates: Object.freeze(
+          route.gates.map((gate) => (gate && typeof gate === "object" ? Object.freeze({ ...gate }) : gate)),
+        ),
+      }
       : {}),
     ...(route.risk && typeof route.risk === "object"
       ? {
-        risk: {
+        risk: Object.freeze({
           ...route.risk,
-          lowsecSystemIDs: [...(route.risk.lowsecSystemIDs || [])],
-          nullsecSystemIDs: [...(route.risk.nullsecSystemIDs || [])],
-        },
+          lowsecSystemIDs: Object.freeze([...(route.risk.lowsecSystemIDs || [])]),
+          nullsecSystemIDs: Object.freeze([...(route.risk.nullsecSystemIDs || [])]),
+        }),
       }
       : {}),
   };
+  return Object.freeze(frozen);
 }
 
 function rememberStargateRoute(key, route) {
+  const frozen = freezeStargateRoute(route);
   stargateRouteCache.delete(key);
-  stargateRouteCache.set(key, cloneStargateRoute(route));
-  if (stargateRouteCache.size > MAX_CACHED_STARGATE_ROUTES) {
+  stargateRouteCache.set(key, frozen);
+  while (stargateRouteCache.size > STARGATE_ROUTE_CACHE_MAX_ENTRIES) {
     stargateRouteCache.delete(stargateRouteCache.keys().next().value);
   }
-  return route;
+  return frozen;
 }
 
 function readCachedStargateRoute(key) {
   const route = stargateRouteCache.get(key);
   if (!route) return null;
-  stargateRouteCache.delete(key);
-  stargateRouteCache.set(key, route);
-  return cloneStargateRoute(route);
+  if (stargateRouteCache.size >= (STARGATE_ROUTE_CACHE_MAX_ENTRIES >> 1)) {
+    stargateRouteCache.delete(key);
+    stargateRouteCache.set(key, route);
+  }
+  return route;
 }
 
 function pushRouteCandidate(heap, candidate) {
@@ -372,21 +450,22 @@ function getActorSession(bot) {
 function registerPresence(session, characterID) {
   const id = normalizePositiveID(characterID);
   if (!id || !desiredConnectedCharacterIDs.has(id)) return false;
-  const sessionRegistry = require("../chat/sessionRegistry");
+  const sessionRegistry = spaceSessionRegistryRef || (spaceSessionRegistryRef = require("../chat/sessionRegistry"));
   if (sessionRegistry.isRegisteredSession(session)) {
     registeredActors.set(id, session);
     return true;
   }
-  const limit = require("./playerBotConnectionScheduleRuntime").getMaxConnected();
+  const connSchedule = spaceConnScheduleRef || (spaceConnScheduleRef = require("./playerBotConnectionScheduleRuntime"));
+  const limit = connSchedule.getMaxConnected();
   if (connectedActorCount >= limit) return false;
   sessionRegistry.register(session);
   registeredActors.set(id, session);
   connectedActorCount += 1;
-  require("./playerBotPortraitRuntime").queuePortrait(id, true);
+  (spacePortraitRuntimeRef || (spacePortraitRuntimeRef = require("./playerBotPortraitRuntime"))).queuePortrait(id, true);
   // A pilot waking for the next step of its job never looked offline.
   if (!announcedOnline.has(id)) {
     announcedOnline.add(id);
-    require("../online/onlineStatusRuntime").notifyCharacterOnlineState(id, true);
+    (spaceOnlineStatusRef || (spaceOnlineStatusRef = require("../online/onlineStatusRuntime"))).notifyCharacterOnlineState(id, true);
   }
   return true;
 }
@@ -407,7 +486,7 @@ function announceOffline(characterID, force = false) {
 
 function unregisterPresence(session, characterID) {
   registeredActors.delete(characterID);
-  const sessionRegistry = require("../chat/sessionRegistry");
+  const sessionRegistry = spaceSessionRegistryRef || (spaceSessionRegistryRef = require("../chat/sessionRegistry"));
   const xmpp = require("../chat/xmppStubServer");
   if (session && session._playerBotLocalRoom) {
     xmpp.broadcastPlayerBotLocalPresence(session._playerBotLocalRoom, characterID, false);
@@ -438,7 +517,7 @@ function syncLocalPresence() {
   } catch (error) {
     return;
   }
-  const sessionRegistry = require("../chat/sessionRegistry");
+  const sessionRegistry = spaceSessionRegistryRef || (spaceSessionRegistryRef = require("../chat/sessionRegistry"));
   for (const [characterID, session] of registeredActors) {
     if (!sessionRegistry.isRegisteredSession(session)) continue;
     try {
@@ -460,7 +539,7 @@ function syncScopedChannelPresence() {
   } catch (error) {
     return;
   }
-  const sessionRegistry = require("../chat/sessionRegistry");
+  const sessionRegistry = spaceSessionRegistryRef || (spaceSessionRegistryRef = require("../chat/sessionRegistry"));
   for (const [characterID, session] of registeredActors) {
     if (!sessionRegistry.isRegisteredSession(session)) continue;
     try {
@@ -500,7 +579,7 @@ function systemActorCapacityError(bot, systemID, options = {}) {
   const characterID = normalizePositiveID(bot && bot.characterID);
   const id = normalizePositiveID(systemID);
   if (options.allowOverCapacityDeparture === true) return null;
-  const capacity = require("./playerBotCapacityRuntime");
+  const capacity = spaceCapacityRuntimeRef || (spaceCapacityRuntimeRef = require("./playerBotCapacityRuntime"));
   const humanControlledBotIDs = capacity.getHumanControlledBotIDs();
   if (!id || humanControlledBotIDs.has(characterID)) return null;
   const limit = capacity.getMaxAutonomousBotsPerSystem();
@@ -562,9 +641,13 @@ function detachBotActorFromSpace(characterID, reason = "capacity") {
 }
 
 function activeWorkCharacterIDs() {
-  const operations = require("./playerBotOperationRecords").listReadOnlyActiveOperations(require("./playerBotOperationRuntime"));
-  const cycleRuntime = require("./playerBotIndustryCycleRuntime");
-  const cycles = typeof cycleRuntime.listActiveCycleRecords === "function" ? cycleRuntime.listActiveCycleRecords() : cycleRuntime.listActiveCycles();
+  const opRecords = spaceOpRecordsRef || (spaceOpRecordsRef = require("./playerBotOperationRecords"));
+  const opRuntime = spaceOpRuntimeRef || (spaceOpRuntimeRef = require("./playerBotOperationRuntime"));
+  const operations = opRecords.listReadOnlyActiveOperations(opRuntime);
+  const cycleRuntime = spaceCycleRuntimeRef || (spaceCycleRuntimeRef = require("./playerBotIndustryCycleRuntime"));
+  const cycles = typeof cycleRuntime.listActiveCycleRecords === "function"
+    ? cycleRuntime.listActiveCycleRecords()
+    : cycleRuntime.listActiveCycles();
   return new Set([...operations, ...cycles].map((work) => normalizePositiveID(work.characterID)).filter(Boolean));
 }
 
@@ -639,8 +722,8 @@ function releaseAdmission(characterID) {
 }
 
 function getHumanConnectedCorporationIDs() {
-  const capacity = require("./playerBotCapacityRuntime");
-  const sessionRegistry = require("../chat/sessionRegistry");
+  const capacity = spaceCapacityRuntimeRef || (spaceCapacityRuntimeRef = require("./playerBotCapacityRuntime"));
+  const sessionRegistry = spaceSessionRegistryRef || (spaceSessionRegistryRef = require("../chat/sessionRegistry"));
   const corporationIDs = new Set();
   for (const session of sessionRegistry.getSessions()) {
     if (!session || capacity.isPlayerBotSession(session)) continue;
@@ -691,7 +774,7 @@ function admitForWork(characterIDs = []) {
 }
 
 function buildConnectionPlan(bots = playerBots.listBots(), options = {}) {
-  const capacity = require("./playerBotCapacityRuntime");
+  const capacity = spaceCapacityRuntimeRef || (spaceCapacityRuntimeRef = require("./playerBotCapacityRuntime"));
   const humanCorporations = options.humanCorporations || getHumanConnectedCorporationIDs();
   const humanCorpBots = bots
     .filter((bot) => humanCorporations.has(Number(bot.corporationID)))
@@ -703,7 +786,8 @@ function buildConnectionPlan(bots = playerBots.listBots(), options = {}) {
   const priorityOnly = directorProcessOwnsWork();
   // With the director process, only work that needs a session now keeps a
   // pilot online; work sleeping between steps does not.
-  const work = priorityOnly ? splitWork().live : activeWorkCharacterIDs();
+  const work = priorityOnly ? splitWork().live
+    : (options.activeWork instanceof Set ? options.activeWork : activeWorkCharacterIDs());
   const priorityGroups = [
     capacity.getHumanControlledBotIDs(bots),
     // Bots spawned by /playerbots test must stay online to reach the tester.
@@ -781,7 +865,7 @@ function playerSystemIDs() {
 }
 
 function getConnectedBotCharacterIDs() {
-  const sessionRegistry = require("../chat/sessionRegistry");
+  const sessionRegistry = spaceSessionRegistryRef || (spaceSessionRegistryRef = require("../chat/sessionRegistry"));
   return new Set(sessionRegistry.getSessions()
     .filter((session) => session && session._playerBotActor === true)
     .map((session) => normalizePositiveID(session.characterID || session.charID || session.charid))
@@ -822,7 +906,8 @@ function reconcileActorConnections(options = {}) {
   }
   const bots = Array.isArray(options.bots) ? options.bots : playerBots.listBots();
   const humanCorporations = options.humanCorporations || getHumanConnectedCorporationIDs();
-  const plan = buildConnectionPlan(bots, { ...options, humanCorporations });
+  const activeWork = options.activeWork instanceof Set ? options.activeWork : activeWorkCharacterIDs();
+  const plan = buildConnectionPlan(bots, { ...options, humanCorporations, activeWork });
   desiredConnectedCharacterIDs = new Set(plan.characterIDs);
   if (directorProcessOwnsWork() && lastRingIDs.size) {
     let budget = ringConnectBudget();
@@ -835,7 +920,7 @@ function reconcileActorConnections(options = {}) {
     }
   }
   lastConnectionPlan = plan;
-  const sessionRegistry = require("../chat/sessionRegistry");
+  const sessionRegistry = spaceSessionRegistryRef || (spaceSessionRegistryRef = require("../chat/sessionRegistry"));
   connectedActorCount = sessionRegistry.getSessions().filter((session) =>
     session && session._playerBotActor === true,
   ).length;
@@ -862,7 +947,6 @@ function reconcileActorConnections(options = {}) {
       detached += 1;
     }
   }
-  const activeWork = activeWorkCharacterIDs();
   const finish = () => {
     syncLocalPresence();
     syncScopedChannelPresence();
@@ -1192,6 +1276,34 @@ function findStargateRoute(fromSystemID, toSystemID) {
     const currentFrontier = routeFrontiersBySystem.get(current.systemID) || [];
     if (!currentFrontier.some((candidate) => candidate.sequence === current.sequence)) continue;
     if (current.systemID === destinationID) {
+      const destSelfKey = `${destinationID}:${destinationID}`;
+      if (!stargateRouteCache.has(destSelfKey)) {
+        const selfSystemIDs = [destinationID];
+        rememberStargateRoute(destSelfKey, {
+          success: true,
+          systemIDs: selfSystemIDs,
+          gates: [],
+          risk: routeRiskForSystems(selfSystemIDs),
+        });
+      }
+      if (current.systemIDs.length > 2) {
+        let suffixCost = current.cost;
+        for (let i = 1; i < current.systemIDs.length - 1; i += 1) {
+          const hopSystemID = current.systemIDs[i];
+          suffixCost -= routeSystemCost(hopSystemID);
+          const suffixKey = `${hopSystemID}:${destinationID}`;
+          if (!stargateRouteCache.has(suffixKey)) {
+            const suffixSystemIDs = current.systemIDs.slice(i);
+            rememberStargateRoute(suffixKey, {
+              success: true,
+              systemIDs: suffixSystemIDs,
+              gates: current.gates.slice(i),
+              risk: routeRiskForSystems(suffixSystemIDs),
+              routeCost: suffixCost,
+            });
+          }
+        }
+      }
       return rememberStargateRoute(cacheKey, {
         success: true,
         systemIDs: current.systemIDs,
@@ -1408,8 +1520,17 @@ function advanceSystemRoute(bot, destinationSystemID) {
     };
   }
 
+  if (typeof tryAcquireGateJumpToken === "function" && !tryAcquireGateJumpToken(progress.nextSystemID)) {
+    return {
+      success: true,
+      deferred: true,
+      delayMs: 150 + ((Math.max(0, Math.trunc(Number(bot && bot.characterID) || 0))) % 5) * 25,
+      message: `${bot.characterName} is holding briefly for stargate traffic control at gate ${sourceGate.itemID}.`,
+      progress: { ...progress, stage: "gate-traffic-control" },
+    };
+  }
   try {
-    const BeyonceService = require("../ship/beyonceService");
+    const BeyonceService = spaceBeyonceServiceRef || (spaceBeyonceServiceRef = require("../ship/beyonceService"));
     new BeyonceService().Handle_CmdStargateJump(
       [sourceGate.itemID, destinationGate.itemID, attached.entity.itemID],
       attached.session,
@@ -1784,7 +1905,7 @@ function getBotPresenceInfo(bot, characterRecord = null) {
   let connected = false;
   if (session) {
     try {
-      connected = require("../chat/sessionRegistry").isRegisteredSession(session);
+      connected = (spaceSessionRegistryRef || (spaceSessionRegistryRef = require("../chat/sessionRegistry"))).isRegisteredSession(session);
     } catch (error) {
       connected = false;
     }
@@ -1806,7 +1927,7 @@ function getBotPresenceInfo(bot, characterRecord = null) {
 
 function getStatusSummary() {
   let inSpace = 0;
-  const sessionRegistry = require("../chat/sessionRegistry");
+  const sessionRegistry = spaceSessionRegistryRef || (spaceSessionRegistryRef = require("../chat/sessionRegistry"));
   for (const session of registeredActors.values()) {
     if (!session._space || !sessionRegistry.isRegisteredSession(session)) continue;
     if (spaceRuntime.getSceneForSession(session)) {
@@ -1980,6 +2101,48 @@ module.exports = {
   checkArrivals,
   releaseActor,
   _testing: { syncActorSession },
+  _testingStargateRouteCache: {
+    cache: stargateRouteCache,
+    maxEntries: STARGATE_ROUTE_CACHE_MAX_ENTRIES,
+    clear: () => stargateRouteCache.clear(),
+    size: () => stargateRouteCache.size,
+    has: (key) => stargateRouteCache.has(key),
+    get: (key) => stargateRouteCache.get(key),
+  },
+  _testingGateJumpShaper: {
+    reset: (options = {}) => {
+      const shaper = getGateJumpShaperState();
+      shaper.windowStartMs = 0;
+      shaper.windowJumps = 0;
+      shaper.arrivalsBySystem.clear();
+      shaper.totalAllowed = 0;
+      shaper.totalDeferred = 0;
+      shaper.totalDeferredGlobal = 0;
+      shaper.totalDeferredDestination = 0;
+      shaper.nowFn = options && typeof options.nowFn === "function" ? options.nowFn : null;
+      return shaper;
+    },
+    setClock: (nowFn) => {
+      const shaper = getGateJumpShaperState();
+      shaper.nowFn = typeof nowFn === "function" ? nowFn : null;
+    },
+    getStats: () => {
+      const shaper = getGateJumpShaperState();
+      return {
+        enabled: process.env.EVEJS_MOD_EVEJS_PLAYERBOTS_GATE_JUMP_SHAPER !== "0",
+        windowMs: readGateJumpShaperInt("EVEJS_PLAYERBOTS_GATE_JUMP_WINDOW_MS", 100),
+        maxJumpsPerWindow: readGateJumpShaperInt("EVEJS_PLAYERBOTS_MAX_GATE_JUMPS_PER_WINDOW", 4),
+        maxSystemArrivalsPerWindow: readGateJumpShaperInt("EVEJS_PLAYERBOTS_MAX_SYSTEM_ARRIVALS_PER_WINDOW", 2),
+        windowStartMs: shaper.windowStartMs,
+        windowJumps: shaper.windowJumps,
+        arrivalsBySystem: Object.fromEntries(shaper.arrivalsBySystem),
+        totalAllowed: shaper.totalAllowed,
+        totalDeferred: shaper.totalDeferred,
+        totalDeferredGlobal: shaper.totalDeferredGlobal,
+        totalDeferredDestination: shaper.totalDeferredDestination,
+      };
+    },
+  },
   buildBubbleEscapePoint,
   describeError,
   dock,
