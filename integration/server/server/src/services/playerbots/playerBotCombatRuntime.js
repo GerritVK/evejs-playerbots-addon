@@ -2194,7 +2194,12 @@ async function advanceCombatInner(operation, bot, kit) {
         return { delayMs: 15_000 };
       }
       const assigned = drones.some((drone) => Number(drone.targetID) === Number(target.itemID));
-      const sustained = fitDoctrines()?.engageCombatStep(bot, { session, scene, entity, target, space, mode: operation.mode });
+      // The shared combat step leads (roles, movement, focus fire; it fires
+      // through the tactical AI when that is on); the tactical engine alone
+      // is the fallback.
+      let ownStep = false;
+      try { ownStep = require("./playerBotFightBackRuntime").gunSupport(bot, target.itemID); } catch (_) { ownStep = false; }
+      const sustained = ownStep ? { delayMs: 4_000 } : fitDoctrines()?.engageCombatStep(bot, { session, scene, entity, target, space, mode: operation.mode });
       if (sustained && (assigned || !drones.length)) return { delayMs: sustained.delayMs };
       // [ENGAGEMENT-SEAM:A] Keep the revalidated target for maneuver/cadence.
       if (assigned) {
@@ -2396,7 +2401,10 @@ async function advanceCombatInner(operation, bot, kit) {
     if (launchRuntime && !preparePatrolFlight()) return { delayMs: 15_000 };
     // [ENGAGEMENT-SEAM:A] END
     const targetDistance = state.distanceTo(activeTarget.itemID) ?? Number.POSITIVE_INFINITY;
-    const openingVolley = fitDoctrines()?.engageCombatStep(bot, { session, scene, entity, target: activeTarget, space, mode: operation.mode });
+    let openingStep = false;
+    try { openingStep = require("./playerBotFightBackRuntime").gunSupport(bot, activeTarget.itemID); } catch (_) { openingStep = false; }
+    const openingVolley = openingStep ? { delayMs: 4_000, destroyed: false }
+      : fitDoctrines()?.engageCombatStep(bot, { session, scene, entity, target: activeTarget, space, mode: operation.mode });
     if (openingVolley && (!currentDrones.length || openingVolley.destroyed)) {
       operation.targetID = Number(activeTarget.itemID);
       operation.targetLabel = String(activeTarget.itemName || activeTarget.itemID);

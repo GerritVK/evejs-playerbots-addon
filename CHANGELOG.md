@@ -5,6 +5,16 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Merged upstream PRs #34 and #35** (bigbang20061). #34: durable flushes off
+  the main thread, indexed task, roster and market hot paths, memoized
+  routes, gate-jump shaping and a compute worker pool. #35: 5-doctrine ship
+  ladders, a tactical combat AI (active tank, capacitor discipline, EWAR,
+  propulsion, laser crystals, fighters), market skill injectors, capitals
+  (off by default) and director self-healing. Combined with ours: the FitALL
+  doctrines stay first and the PR's ladders follow; the shared combat step
+  leads every fight and fires through the tactical AI when it is on (which
+  then picks charges); the tactical engine alone is the fallback.
+
 - **Performance record.** Once a minute the server appends one JSON line to
   `_local/playerbots-perf/perf-<date>.jsonl` on the host (kept 3 days):
   event-loop lag and utilization, main-thread and process CPU, memory,

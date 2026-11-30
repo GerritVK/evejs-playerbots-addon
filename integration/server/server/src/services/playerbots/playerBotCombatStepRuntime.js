@@ -411,7 +411,12 @@ function step(bot, targetEntityID, options = {}) {
     if (!Number.isFinite(distance) || !profile || !profile.lockRange || distance <= profile.lockRange) {
       try { deps.space().lockTarget(bot, targetID); } catch (_) { /* locking */ }
     }
-    if (profile && profile.weapons.length) {
+    // With the tactical AI on, firing goes through it (fleet kit fireWeapons)
+    // and it picks charges by range and damage type; picking here too would
+    // swap charges back and forth.
+    let tacticalAi = false;
+    try { tacticalAi = require("./playerBotFitDoctrines").isEnabled() === true; } catch (_) { tacticalAi = false; }
+    if (profile && profile.weapons.length && !tacticalAi) {
       try {
         if (deps.ranges().pickAmmo(bot, attached, Number.isFinite(distance) ? distance : 0)) {
           profile = deps.ranges().profile(bot, attached.entity.itemID, attached.entity) || profile;

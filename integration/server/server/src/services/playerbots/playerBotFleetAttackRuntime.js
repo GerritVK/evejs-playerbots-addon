@@ -476,7 +476,11 @@ async function advanceFleetAttack(operation, bot, dependencies = {}) {
     }
     return { delayMs: COMBAT_POLL_MS };
   }
-  const fleetVolley = fitDoctrines()?.engageCombatStep(bot, { session, scene, entity, target, space: kit.space, mode: operation.mode || "war" });
+  // The shared combat step leads; the tactical engine alone is the fallback.
+  let ownStep = false;
+  try { ownStep = require("./playerBotFightBackRuntime").gunSupport(bot, target.itemID); } catch (_) { ownStep = false; }
+  const fleetVolley = ownStep ? { delayMs: COMBAT_POLL_MS }
+    : fitDoctrines()?.engageCombatStep(bot, { session, scene, entity, target, space: kit.space, mode: operation.mode || "war" });
   if (fleetVolley && !requiredDroneTypes.length) return { delayMs: COMBAT_POLL_MS };
   let currentDrones = drones;
   if (!currentDrones.length) {
