@@ -176,6 +176,34 @@ function portion(ore, fraction) {
 
 const COMBAT_SAMPLES = 30;
 const combatSamples = new Map();
+// Live combat trips are kept in the playerBots table, so simulated trips keep
+// replaying what was learned after a restart.
+const COMBAT_ROW = "_playerBotCombatSamples";
+let combatLoaded = false;
+let combatSaveTimer = null;
+function combatRepo() {
+  return require("../../gameStore/tableRepository").createTableRepository("service:playerbots", { strict: true });
+}
+function loadCombatSamples() {
+  if (combatLoaded) return;
+  combatLoaded = true;
+  try {
+    const repo = combatRepo();
+    repo.ensureTable("playerBots");
+    const result = repo.read("playerBots", COMBAT_ROW);
+    if (result && result.success && result.data && typeof result.data === "object") {
+      for (const [key, samples] of Object.entries(result.data)) if (Array.isArray(samples)) combatSamples.set(key, samples.slice(-COMBAT_SAMPLES));
+    }
+  } catch (_) { /* start empty */ }
+}
+function saveCombatSamples() {
+  if (combatSaveTimer || typeof setTimeout !== "function") return;
+  combatSaveTimer = setTimeout(() => {
+    combatSaveTimer = null;
+    try { combatRepo().write("playerBots", COMBAT_ROW, Object.fromEntries(combatSamples)); } catch (_) { /* next trip saves */ }
+  }, 60_000);
+  if (combatSaveTimer.unref) combatSaveTimer.unref();
+}
 const COMBAT_PRIOR = Object.freeze({
   seconds: 15 * 60,
   kills: 3,
@@ -195,6 +223,7 @@ function combatKey(mode, security) {
 function observeCombatTrip(key, { seconds, kills, isk, loot }) {
   const duration = Number(seconds);
   if (!(duration > 30)) return false;
+  loadCombatSamples();
   const samples = combatSamples.get(key) || [];
   samples.push({
     seconds: duration,
@@ -204,10 +233,12 @@ function observeCombatTrip(key, { seconds, kills, isk, loot }) {
   });
   while (samples.length > COMBAT_SAMPLES) samples.shift();
   combatSamples.set(key, samples);
+  saveCombatSamples();
   return true;
 }
 
 function planCombatTrip(key, { random = Math.random } = {}) {
+  loadCombatSamples();
   const samples = combatSamples.get(key) || [];
   if (samples.length) {
     const sample = samples[Math.min(samples.length - 1, Math.floor(random() * samples.length))];
@@ -218,7 +249,8 @@ function planCombatTrip(key, { random = Math.random } = {}) {
   return {
     durationMs: COMBAT_PRIOR.seconds * 1000,
     kills: COMBAT_PRIOR.kills,
-    isk: COMBAT_PRIOR.kills * perKill,
+    // Conservative until live trips teach it: 70% of the listed bounties.
+    isk: Math.round(COMBAT_PRIOR.kills * perKill * 0.7),
     loot: {},
     prior: true,
   };

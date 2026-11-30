@@ -116,6 +116,33 @@ function allianceName(id, cache) {
 }
 
 // Bots by system and sovereignty by system, plus the names they refer to.
+// Jobs done on paper out of sight, by system: how many, and up to 8 of them
+// with the pilot, job, stage and when the simulated part ends.
+// { [systemID]: { n, jobs: [[characterID, name, kind, stage, endsAtMs]] } }
+function buildSimulatedLayer() {
+  const out = {};
+  let entries = [];
+  try { entries = require("./playerBotDirectorRuntime").listActiveWorkEntries(); } catch (_) { return out; }
+  const { readSharedCharacterRecord } = require("../character/characterState");
+  for (const entry of entries) {
+    const work = entry.work || {};
+    const sim = work.simTrip || work.simSite || work.simCollect || work.simHop || null;
+    const simulatedStage = String(entry.stage || work.stage || "").startsWith("sim-");
+    if (!sim && !simulatedStage) continue;
+    const characterID = Math.trunc(num(entry.characterID));
+    const character = readSharedCharacterRecord(characterID) || {};
+    const id = Math.trunc(num(work.targetSystemID || work.missionSystemID || character.solarSystemID));
+    if (!id) continue;
+    const row = (out[id] ||= { n: 0, jobs: [] });
+    row.n += 1;
+    if (row.jobs.length < 8) {
+      row.jobs.push([characterID, String(character.characterName || work.characterName || characterID), String(entry.kind || work.kind || ""),
+        String(work.stage || entry.stage || ""), Math.trunc(num(sim && (sim.endsAt || sim.arriveAt)))]);
+    }
+  }
+  return out;
+}
+
 function buildLiveMap() {
   const playerBots = require("./playerBotRuntime");
   const { readSharedCharacterRecord } = require("../character/characterState");
@@ -157,6 +184,7 @@ function buildLiveMap() {
   return {
     at: new Date().toISOString(),
     bots,
+    simulated: buildSimulatedLayer(),
     sovereignty,
     claims,
     contested,

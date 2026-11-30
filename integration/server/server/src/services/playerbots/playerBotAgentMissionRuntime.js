@@ -247,6 +247,62 @@ function rewardFromJournal(journal, operation) {
       ? total + (Number(row.amount) || 0) : total, 0) * 100) / 100;
 }
 
+// Out of sight a security mission's site is flown on paper: the pilot stays
+// docked for the site's learned time, earns its learned bounties, and the
+// native mission objective is marked done so the agent hand-in (and its real
+// reward and standings) happens as usual. A learned loss rate can cost the
+// ship; the pilot then withdraws as it would live.
+async function simulateSecuritySite(operation, bot, kit, native, wallet) {
+  if (!["site", "objective"].includes(operation.stage) || operation.simLiveOnly) return null;
+  let simulate = false;
+  try { simulate = require("./playerBotFidelityRuntime").shouldSimulate(operation.missionSystemID, { characterID: bot.characterID }); } catch (_) { simulate = false; }
+  if (!simulate) {
+    if (operation.simSite) { delete operation.simSite; kit.save(operation); }
+    return null;
+  }
+  const sim = require("./playerBotSimJobRuntime");
+  const now = Date.now();
+  if (!operation.simSite) {
+    const trip = sim.plan("mission-security", operation.missionSystemID);
+    operation.simSite = { startedAt: now, endsAt: now + trip.durationMs, isk: trip.isk, lost: trip.lost, durationMs: trip.durationMs };
+    kit.record(operation, `Out of sight: the mission site in system ${operation.missionSystemID} is flown on paper (${Math.round(trip.durationMs / 60_000)} min).`);
+    kit.save(operation);
+    return { delayMs: Math.min(trip.durationMs, 60_000) };
+  }
+  if (now < Number(operation.simSite.endsAt)) return { delayMs: Math.min(Number(operation.simSite.endsAt) - now, 60_000) };
+  const trip = operation.simSite;
+  delete operation.simSite;
+  sim.noteSimulated("mission-security", operation.missionSystemID, { isk: trip.lost ? 0 : trip.isk, lost: trip.lost, durationMs: trip.durationMs });
+  if (trip.lost) {
+    await sim.paperLoss(bot, { systemID: operation.missionSystemID, reason: "mission site" });
+    operation.withdrawReason = "The pilot lost its ship in the mission site (simulated).";
+    return setStage(operation, kit, "withdraw", operation.withdrawReason);
+  }
+  await sim.pay(bot, trip.isk, `Bounty prizes, mission in system ${operation.missionSystemID} (simulated)`,
+    `playerbots.sim-mission:${operation.operationID || bot.characterID}:${trip.startedAt}`);
+  const done = native.markMissionObjectiveComplete(Number(bot.characterID), { agentID: operation.agentID });
+  if (!done || done.success === false) {
+    kit.record(operation, `The simulated site could not mark the objective (${done && done.errorMsg || "unknown"}); flying it live.`);
+    operation.simLiveOnly = true;
+    kit.save(operation);
+    return null;
+  }
+  return setStage(operation, kit, "turn-in", `Mission site done on paper: ${Number(trip.isk).toLocaleString("en-US")} ISK in bounties.`);
+}
+
+function learnFromLiveSite(operation, bot, wallet) {
+  if (!operation.siteStartedAt) return;
+  try {
+    const balance = Number((wallet.getCharacterWallet(Number(bot.characterID)) || {}).balance) || 0;
+    require("./playerBotSimJobRuntime").observeLive("mission-security", operation.missionSystemID, {
+      seconds: (Date.now() - Number(operation.siteStartedAt)) / 1000,
+      isk: Math.max(0, balance - (Number(operation.siteWalletStart) || 0)),
+    });
+  } catch (_) { /* learning only */ }
+  delete operation.siteStartedAt;
+  delete operation.siteWalletStart;
+}
+
 async function advance(operation, bot, kit) {
   const { native, agents, world, inventory, space, missionState, wallet } = kit;
   const id = Number(bot.characterID);
@@ -410,6 +466,10 @@ async function advance(operation, bot, kit) {
   const travel = await kit.travelToSystem(operation, bot, operation.missionSystemID);
   if (travel) return travel;
   const state = space.getSpaceState(bot);
+  if (state.docked && operation.missionKind === "security") {
+    const simulated = await simulateSecuritySite(operation, bot, kit, native, wallet);
+    if (simulated) return simulated;
+  }
   if (state.docked) {
     const undock = space.undock(bot, { allowOverCapacityDeparture: true });
     return undock.success ? { delayMs: WAIT } : undock.capacityQueued
@@ -423,6 +483,7 @@ async function advance(operation, bot, kit) {
     return setStage(operation, kit, "withdraw", operation.withdrawReason);
   }
   if (operation.missionKind === "security" && native.evaluateMissionProgress(id, record)?.objectiveCompleted) {
+    learnFromLiveSite(operation, bot, wallet);
     return setStage(operation, kit, "turn-in", "The objective is ready for the agent's hand-in check.");
   }
   const context = currentContext(attached, operation.instanceID, id);
@@ -437,6 +498,8 @@ async function advance(operation, bot, kit) {
     return { delayMs: RETRY };
   }
   if (operation.stage === "site") {
+    operation.siteStartedAt = Date.now();
+    operation.siteWalletStart = Number((wallet.getCharacterWallet(id) || {}).balance) || 0;
     operation.lastProgressAt = Date.now();
     operation.currentRoom = null;
     operation.visitedRooms = [];

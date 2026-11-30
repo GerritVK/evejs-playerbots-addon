@@ -1208,10 +1208,13 @@ async function repairAtStation(operation, bot, kit, options = {}) {
 // and rejoins the pipeline at "return" (repair, sell loot, corp share). PvP
 // modes, anomaly sites, escorts and defensive responses always fly live: they
 // involve other pilots or shared site state.
+// Out of sight, every combat job but defending a target is simulated:
+// patrols and anomaly clears, belt piracy, mining escorts, gate camps, war
+// and null-sec conflict roams. Out of sight there is nobody for a camp or a
+// roam to catch, so those earn nothing but can still lose ships.
+const NO_BOUNTY_MODES = new Set(["gate-camp", "war", "nullsec-conflict"]);
 function isSimulatablePatrol(operation) {
-  // Anomaly clears are simulated too (out of sight they are DPS and time).
-  return ["security", "piracy"].includes(operation.mode) && (operation.mode === "security" || operation.siteInstanceID) && !operation.miningEscortBeltID &&
-    !operation.miningEscortGroupKey && !operation.defensiveTargetID;
+  return ["security", "piracy", "gate-camp", "war", "nullsec-conflict"].includes(operation.mode) && !operation.defensiveTargetID;
 }
 
 function cargoCounts(inventory, bot) {
@@ -1235,6 +1238,10 @@ function startSimulatedPatrol(operation, bot, kit, character) {
   if (!(Number(character.stationID || character.structureID) > 0) ||
       Number(character.solarSystemID) !== Number(operation.targetSystemID)) return null;
   const plan = fidelity.planCombatTrip(patrolKey(operation));
+  if (NO_BOUNTY_MODES.has(operation.mode)) { plan.kills = 0; plan.isk = 0; plan.loot = {}; }
+  const sim = require("./playerBotSimJobRuntime");
+  const risk = sim.plan(`combat-${operation.miningEscortBeltID || operation.miningEscortGroupKey ? "escort" : operation.mode}`, operation.targetSystemID);
+  plan.lost = risk.lost;
   if (operation.siteInstanceID && plan.prior) {
     // No live clear of this tier recorded yet: scale the patrol prior by tier.
     const tier = Math.max(1, Number(operation.siteDifficulty) || 1);
@@ -1244,7 +1251,7 @@ function startSimulatedPatrol(operation, bot, kit, character) {
   }
   const now = Date.now();
   operation.simTrip = { startedAt: now, endsAt: now + plan.durationMs, kills: plan.kills, isk: plan.isk, loot: plan.loot,
-    shipID: Number(character.shipID) || 0 };
+    shipID: Number(character.shipID) || 0, lost: plan.lost === true };
   operation.tripStartedAt = now;
   operation.stage = "sim-patrol";
   record(operation, kit, `Security patrol in system ${operation.targetSystemID} is simulated (no player nearby): about ${plan.kills} kill(s) over ${Math.round(plan.durationMs / 60_000)} min.`);
@@ -1258,6 +1265,15 @@ async function finishSimulatedPatrol(operation, bot, kit) {
   const promoted = !fidelity.shouldSimulate(operation.targetSystemID, { characterID: bot.characterID });
   if (sim && now < Number(sim.endsAt) && !promoted) return { delayMs: Math.min(Number(sim.endsAt) - now, 60_000) };
   delete operation.simTrip;
+  const jobs = require("./playerBotSimJobRuntime");
+  const jobKind = `combat-${operation.miningEscortBeltID || operation.miningEscortGroupKey ? "escort" : operation.mode}`;
+  if (sim && sim.lost && !promoted) {
+    jobs.noteSimulated(jobKind, operation.targetSystemID, { lost: true, durationMs: Number(sim.endsAt) - Number(sim.startedAt) });
+    await jobs.paperLoss(bot, { systemID: operation.targetSystemID, reason: `${operation.mode} patrol` });
+    operation.stage = "return";
+    record(operation, kit, "Lost the ship on a simulated patrol; the replacement is in the hangar.");
+    return { delayMs: 5_000 };
+  }
   const span = Math.max(1, Number(sim && sim.endsAt) - Number(sim && sim.startedAt));
   const fraction = sim ? Math.min(1, Math.max(0, (now - Number(sim.startedAt)) / span)) : 0;
   // An anomaly clear that a player cuts short pays nothing here: its rats are
@@ -1287,6 +1303,7 @@ async function finishSimulatedPatrol(operation, bot, kit) {
   }
   operation.kills = Number(operation.kills || 0) + kills;
   operation.simulatedTrip = true;
+  jobs.noteSimulated(jobKind, operation.targetSystemID, { isk, durationMs: Number(sim.endsAt) - Number(sim.startedAt) });
   // Cut short by a player: carry on the patrol live from here.
   operation.stage = promoted && now < Number(sim.endsAt) ? "undock" : "return";
   record(operation, kit, `Simulated patrol: ${kills} kill(s), ${isk.toLocaleString("en-US")} ISK bounty, loot ${JSON.stringify(loot)}${promoted ? " (cut short: a player came nearby)" : ""}.`);
@@ -1324,6 +1341,13 @@ function observeLivePatrol(operation, bot, kit) {
   if (operation.simulatedTrip) {
     delete operation.simulatedTrip;
     return;
+  }
+  if (baseline && isSimulatablePatrol(operation)) {
+    try {
+      require("./playerBotSimJobRuntime").observeLive(
+        `combat-${operation.miningEscortBeltID || operation.miningEscortGroupKey ? "escort" : operation.mode}`, operation.targetSystemID,
+        { seconds: (Date.now() - Number(operation.tripStartedAt || Date.now())) / 1000, lost: operation.combatHullLost === true });
+    } catch (_) { /* learning only */ }
   }
   if (!baseline || operation.combatHullLost || !isSimulatablePatrol(operation)) return;
   try {

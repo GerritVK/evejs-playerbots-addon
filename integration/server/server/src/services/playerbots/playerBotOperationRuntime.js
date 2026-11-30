@@ -4517,6 +4517,83 @@ async function advancePIExportLaunch(operation, bot, state, inventory) {
   return { delayMs: TRAVEL_DELAY_MS, launched: false };
 }
 
+// PI launch container out of sight: the pilot stays docked for the trip and
+// the container's goods are moved into its cargo; the empty container is
+// removed as on a live collection.
+async function simulatePiCollect(operation, bot, inventory) {
+  const containerID = Number(operation.containerID) || 0;
+  if (!containerID) return null;
+  const character = getCharacterRecord(bot.characterID) || {};
+  if (!Number(character.stationID || character.structureID)) return null;
+  const itemStore = require("../inventory/itemStore");
+  const container = itemStore.findItemById(containerID);
+  const systemID = Number(container && container.locationID) || 0;
+  if (!container || systemID !== Number(character.solarSystemID)) return null;
+  let simulate = false;
+  try { simulate = require("./playerBotFidelityRuntime").shouldSimulate(systemID, { characterID: bot.characterID }); } catch (_) { simulate = false; }
+  if (!simulate) {
+    if (operation.simCollect) { delete operation.simCollect; saveOperation(operation); }
+    return null;
+  }
+  const sim = require("./playerBotSimJobRuntime");
+  const now = Date.now();
+  if (!operation.simCollect) {
+    const trip = sim.plan("pi-collect", systemID);
+    operation.simCollect = { startedAt: now, endsAt: now + trip.durationMs, lost: trip.lost, durationMs: trip.durationMs };
+    record(operation, `Out of sight: collecting PI container ${containerID} on paper (${Math.round(trip.durationMs / 60_000)} min).`);
+    saveOperation(operation);
+    return { delayMs: Math.min(trip.durationMs, 60_000) };
+  }
+  if (now < Number(operation.simCollect.endsAt)) return { delayMs: Math.min(Number(operation.simCollect.endsAt) - now, 60_000) };
+  const trip = operation.simCollect;
+  delete operation.simCollect;
+  sim.noteSimulated("pi-collect", systemID, { durationMs: trip.durationMs, lost: trip.lost });
+  if (trip.lost) {
+    await sim.paperLoss(bot, { systemID, reason: "PI collection" });
+    record(operation, "Lost the ship on the way to the PI container (simulated); the corporation's replacement is in the hangar. Trying again.");
+    saveOperation(operation);
+    return { delayMs: STEP_DELAY_MS };
+  }
+  const shipID = Number(character.shipID) || 0;
+  let moved = 0;
+  for (const stack of itemStore.listContainerItems(null, containerID)) {
+    const volume = inventory.getUnitVolume(stack);
+    const free = inventory.getCargoBayFree(bot);
+    const units = Math.max(0, Number(stack.stacksize ?? stack.quantity) || 0);
+    const quantity = Math.min(units, volume > 0 ? Math.floor((free + 1e-9) / volume) : units);
+    if (quantity <= 0) break;
+    const result = itemStore.moveItemToLocation(Number(stack.itemID), shipID, inventory.FLAG_CARGO, quantity);
+    if (result && result.success === false) break;
+    moved += quantity;
+  }
+  operation.unitsCollected = (Number(operation.unitsCollected) || 0) + moved;
+  if (itemStore.listContainerItems(null, containerID).length) {
+    operation.collectAgain = true;
+    operation.stage = "to-market";
+    record(operation, `Collected ${moved} PI units (simulated); more remain and the pilot returns for them after selling.`);
+    saveOperation(operation);
+    return { delayMs: STEP_DELAY_MS };
+  }
+  let removed = null;
+  try {
+    removed = require("../../space/runtime").destroyDynamicInventoryEntity(systemID, containerID, {
+      actor: Number(bot.characterID), idempotencyKey: `playerbot-pi-collection:${operation.launchID}:${containerID}`,
+    });
+  } catch (error) { removed = { success: false, errorMsg: error.message }; }
+  if (!removed || removed.success === false) {
+    try { itemStore.removeInventoryItem(containerID); } catch (_) { /* cleared on a live visit */ }
+  }
+  require("../planet/planetRuntimeStore").deleteLaunch(Number(operation.launchID), Number(bot.characterID));
+  operation.containerID = null;
+  operation.launchID = null;
+  operation.exportAttempt = null;
+  operation.collectAgain = false;
+  operation.stage = "to-market";
+  record(operation, `Collected all PI cargo (${moved} units, simulated) and removed the empty launch container.`);
+  saveOperation(operation);
+  return { delayMs: STEP_DELAY_MS };
+}
+
 async function advancePlanetaryCollection(operation, bot) {
   if (operation.stage === "corp-deposit") return require("./playerBotCorpDepositRuntime").advance(operation, bot, corpDepositKit());
   const inventory = getInventory();
@@ -4535,8 +4612,11 @@ async function advancePlanetaryCollection(operation, bot) {
     return { delayMs: STEP_DELAY_MS };
   }
   if (operation.stage === "collect") {
+    const simulated = await simulatePiCollect(operation, bot, inventory);
+    if (simulated) return simulated;
     const state = space.getSpaceState(bot);
     if (state.docked) {
+      if (!operation.collectStartedAt) operation.collectStartedAt = Date.now();
       const result = space.undock(bot, { allowOverCapacityDeparture: true });
       if (!result.success) return result.capacityQueued
         ? { delayMs: TRAVEL_DELAY_MS, capacityQueued: true, capacityReason: result.message }
@@ -4642,6 +4722,10 @@ async function advancePlanetaryCollection(operation, bot) {
         operation.containerID + ": " + (destroyed && destroyed.errorMsg || "UNKNOWN") + ".");
     }
     require("../planet/planetRuntimeStore").deleteLaunch(Number(operation.launchID), Number(bot.characterID));
+    if (operation.collectStartedAt) {
+      try { require("./playerBotSimJobRuntime").observeLive("pi-collect", Number(state.systemID), { seconds: (Date.now() - Number(operation.collectStartedAt)) / 1000 }); } catch (_) { /* learning only */ }
+      delete operation.collectStartedAt;
+    }
     operation.containerID = null;
     operation.launchID = null;
     operation.exportAttempt = null;

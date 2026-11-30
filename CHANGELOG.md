@@ -5,6 +5,21 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **More work simulated out of sight, with risk.** Security mission sites,
+  PI container collections, belt piracy, mining escorts, gate camps and war
+  and null-sec roams are done on paper when no player is within range (camps
+  and roams earn nothing there). Each job kind and security band learns its
+  time, pay and loss rate from live runs (kept across restarts; combat trips
+  too); until 5 live runs it pays 70% of the listed value. A simulated loss
+  makes a killmail (grudges, chat and war economy see it) and the pilot pays
+  for the replacement that stays in its hangar. A player coming into range
+  switches the job to live from where it is. Fleet attacks and fleet follows
+  are always led by a human and stay live; sovereignty captures and structure
+  anchoring still run live.
+- **Director page: Simulated vs live** (per job kind and band: live runs,
+  time, pay and loss rate against simulated runs). The live map API carries a
+  `simulated` layer per system for the territory map's new Simulated mode.
+
 - **Fewer ships in space out of sight.** A hop to a station in the same
   system, with no player in range, is done on paper (60 s, then the pilot is
   moved docked); with quiet travel between systems, station-to-station jobs

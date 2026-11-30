@@ -445,3 +445,25 @@ test("director process runtime: runs the planned bots and reports each outcome",
   assert.deepEqual(admitted, [1]);
   runtime._testing.state.child = null;
 });
+
+test("simulated jobs: 70% prior, calibration after 5 live runs, loss roll", () => {
+  const sim = require(`${root}playerBotSimJobRuntime`);
+  const d = sim._testing.deps;
+  d.world = () => ({ getSolarSystemByID: () => ({ security: 0.9 }) });
+  d.repo = () => ({ ensureTable() {}, read: () => ({ success: false }), write() {} });
+  d.random = () => 0.5;
+  sim._testing.reset();
+  const first = sim.numbers("mission-security", 1);
+  assert.equal(first.calibrated, false);
+  assert.equal(Math.round(first.isk), Math.round(1_500_000 * 0.7));
+  for (let i = 0; i < 5; i += 1) sim.observeLive("mission-security", 1, { seconds: 600, isk: 2_000_000 });
+  const learned = sim.numbers("mission-security", 1);
+  assert.equal(learned.calibrated, true);
+  assert.equal(Math.round(learned.minutes), 10);
+  assert.equal(Math.round(learned.isk), 2_000_000);
+  d.random = () => 0; // always below the loss rate
+  sim.observeLive("pi-collect", 1, { seconds: 60, lost: true });
+  assert.equal(sim.plan("pi-collect", 1).lost, true);
+  const rows = sim.status();
+  assert.ok(rows.some((r) => r.kind === "mission-security" && r.band === "high" && r.liveRuns === 5));
+});

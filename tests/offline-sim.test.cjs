@@ -71,7 +71,7 @@ test("a simulated patrol replays a live one of the same kind, or a modest prior"
   assert.equal(fidelity.combatKey("security", -0.2), "security:null");
   const prior = fidelity.planCombatTrip(fidelity.combatKey("security", -0.5));
   assert.equal(prior.prior, true);
-  assert.equal(prior.isk, 3 * 400_000);
+  assert.equal(prior.isk, Math.round(3 * 400_000 * 0.7)); // conservative until calibrated
   fidelity.observeCombatTrip(key, { seconds: 900, kills: 5, isk: 250_000, loot: { 2048: 3 } });
   const replay = fidelity.planCombatTrip(key, { random: () => 0 });
   assert.equal(replay.prior, false);

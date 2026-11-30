@@ -328,6 +328,7 @@ function status() {
     worker: state.worker,
     lastBatch: state.lastBatch,
     totals: state.totals,
+    calibration: (() => { try { return require("./playerBotSimJobRuntime").status().slice(0, 40); } catch (_) { return []; } })(),
   };
 }
 
