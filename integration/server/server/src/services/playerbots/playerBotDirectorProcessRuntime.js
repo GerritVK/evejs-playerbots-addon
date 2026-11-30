@@ -14,6 +14,11 @@
 const path = require("path");
 
 const TICK_MS = 5_000;
+// A job holding (waiting on something) this long with the same reason is
+// stopped so the pilot can take other work; at most RELEASE_PER_TICK a tick.
+const HOLD_LIMIT_MS = 20 * 60_000;
+const RELEASE_PER_TICK = 25;
+const holding = new Map(); // characterID -> { since, reason }
 const RESTART_MS = 5_000;
 const WORKER = path.join(__dirname, "playerBotDirectorProcess.worker.js");
 
@@ -118,6 +123,22 @@ function buildSnapshot(now = Date.now()) {
   }
   const kinds = {};
   let simulated = 0;
+  const holdReasons = {};
+  const seen = new Set();
+  const release = [];
+  for (const entry of entries) {
+    const work = entry.work || {};
+    if (work.status !== "holding") continue;
+    const id = positive(entry.characterID);
+    const reason = String(work.lastError || work.lastAction || "no reason").replace(/\d{3,}/g, "#").slice(0, 110);
+    seen.add(id);
+    const key = `${entry.kind}: ${reason}`;
+    holdReasons[key] = (holdReasons[key] || 0) + 1;
+    const row = holding.get(id);
+    if (!row || row.reason !== reason) holding.set(id, { since: now, reason });
+    else if (now - row.since > HOLD_LIMIT_MS && release.length < RELEASE_PER_TICK) release.push(id);
+  }
+  for (const id of holding.keys()) if (!seen.has(id)) holding.delete(id);
   for (const entry of entries) {
     kinds[entry.kind] = (kinds[entry.kind] || 0) + 1;
     if (String(entry.stage || "").startsWith("sim-")) simulated += 1;
@@ -139,7 +160,9 @@ function buildSnapshot(now = Date.now()) {
     idle: autowork ? idle : [],
     rosterBySpecialty,
     workingBySpecialty,
-    _summary: { roster: bots.length, idle: idle.length, working: working.size, simulated, kinds, autowork },
+    _summary: { roster: bots.length, idle: idle.length, working: working.size, simulated, kinds, autowork,
+      holding: seen.size, holdReasons: Object.fromEntries(Object.entries(holdReasons).sort((a, b) => b[1] - a[1]).slice(0, 8)) },
+    _release: release,
   };
 }
 
@@ -149,8 +172,21 @@ function tick() {
   if (!state.ready || state.executing) return;
   let snapshot;
   try { snapshot = buildSnapshot(); } catch (error) { state.lastError = `snapshot: ${error.message}`; return; }
-  const { _summary, ...payload } = snapshot;
-  state.snapshot = { at: snapshot.now, ..._summary };
+  const { _summary, _release, ...payload } = snapshot;
+  state.snapshot = { at: snapshot.now, ..._summary, released: (state.snapshot && state.snapshot.released) || 0 };
+  // Jobs stuck holding on one reason for 20 minutes are stopped.
+  if (_release.length) {
+    const byID = new Map(roster().map((bot) => [positive(bot.characterID), bot]));
+    const operations = require("./playerBotOperationRuntime");
+    for (const id of _release) {
+      const bot = byID.get(id);
+      if (!bot) continue;
+      try {
+        const result = operations.stopOperation(bot.characterName);
+        if (result && result.success) { state.snapshot.released += 1; holding.delete(id); noteIdleLocal(id); }
+      } catch (_) { /* retried next tick */ }
+    }
+  }
   state.seq += 1;
   send({ type: "snapshot", seq: state.seq, snapshot: payload });
 }
@@ -227,6 +263,8 @@ async function execute(ids) {
   state.totals.tried += ids.length;
   for (const key of Object.keys(counts)) state.totals[key] += counts[key];
 }
+
+function noteIdleLocal(id) { send({ type: "idle", characterIDs: [id] }); }
 
 // A bot that just finished a job is tried first in the next plan.
 function noteIdle(characterID) {

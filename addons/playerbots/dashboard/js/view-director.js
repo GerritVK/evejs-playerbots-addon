@@ -49,6 +49,7 @@ export async function render(ctx) {
       ${stat("Tried per tick", num(worker.perTick || 0), `every ${data.tickSeconds || 5} s`, "", "refresh")}
       ${stat("Jobs, last minute", num(minute.assigned || 0), `${num(minute.nothing || 0)} nothing fits · ${num(minute.failed || 0)} failed`, "", "check")}
       ${stat("Jobs, 10 minutes", num(ten.assigned || 0), `${num(ten.skipped || 0)} skipped`, "", "check")}
+      ${stat("Holding", num(snapshot.holding || 0), `${num(snapshot.released || 0)} released after 20 min stuck`, "", "pause")}
     </div>
     ${panel("activity", "Last batch", "The last set of bots the process sent and what came of them.", batch.at ? table(["When", "Bots", "Got a job", "Nothing fits", "Failed", "Skipped", "Took"],
       [`<tr><td>${esc(ago(batch.at))}</td><td>${num(batch.size)}</td><td>${num(batch.assigned)}</td><td>${num(batch.nothing)}</td><td>${num(batch.failed)}</td><td>${num(batch.skipped)}</td><td>${num(batch.ms)} ms</td></tr>`])
@@ -57,6 +58,8 @@ export async function render(ctx) {
       : emptyState("briefcase", "No jobs running", ""))}
     ${panel("check", "Jobs given, 10 minutes", "What the process handed out.", assignedKinds.length ? table(["Kind", "Jobs"], assignedKinds.map(([kind, n]) => `<tr><td>${esc(kind || "?")}</td><td>${num(n)}</td></tr>`))
       : emptyState("check", "None yet", ""))}
+    ${panel("pause", "Why jobs are holding", "Jobs waiting on something, by kind and reason. One stuck on the same reason for 20 minutes is stopped so the pilot can take other work.", Object.keys(snapshot.holdReasons || {}).length ? table(["Kind: reason", "Jobs"], Object.entries(snapshot.holdReasons).map(([reason, n]) => `<tr><td>${esc(reason)}</td><td>${num(n)}</td></tr>`))
+      : emptyState("pause", "Nothing holding", ""))}
     ${panel("alert", "Why bots got nothing", "Most common reasons, last 10 minutes.", (worker.topReasons || []).length ? table(["Reason", "Times"], worker.topReasons.map((r) => `<tr><td>${esc(r.reason)}</td><td>${num(r.n)}</td></tr>`))
       : emptyState("alert", "No misses", ""))}`;
   const button = document.getElementById("director-toggle");

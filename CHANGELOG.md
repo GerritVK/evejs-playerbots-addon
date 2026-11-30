@@ -5,6 +5,11 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Holding jobs released.** A job holding on the same reason for 20 minutes
+  is stopped (25 a tick) so the pilot can take other work. The Director page
+  shows how many are holding, how many were released, and the commonest
+  holding reasons by job kind.
+
 - **Director lag limit and cap floor are settings** (Settings > Work;
   `EVEJS_PLAYER_BOTS_DIRECTOR_LAG_LIMIT_MS`, `EVEJS_PLAYER_BOTS_DIRECTOR_CAP_FLOOR`).
   Defaults: the cap shrinks above 1,000 ms tick lag, grows below 400 ms, and
