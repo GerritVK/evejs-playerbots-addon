@@ -18,9 +18,13 @@ const PROVISIONING_PATH = "/_provisioning";
 // raise skills.
 // 21: back to what each pilot's ships and jobs need (20 granted every skill
 // at V in one pass and stalled the server).
-const SKILL_PROFILE_VERSION = 21;
+// 22: pilots still holding that full set are trimmed back to their profile
+// plus what their current ship and fit need; the bloated skills table made
+// every startup too slow to keep the save lease.
+const SKILL_PROFILE_VERSION = 22;
+const TRIM_ABOVE_SKILLS = 300;
 const PROVISION_SLICE_MS = 15;
-const MAX_SKILL_GRANTS_PER_PASS = 150;
+const MAX_SKILL_GRANTS_PER_PASS = 200;
 const SKILL_PROFILE_ROLL_VERSION = 3;
 const DEFAULT_STARTING_CAPITAL = 1_000_000_000;
 const DEFAULT_OPENING_WALLET_BALANCE = 100_000;
@@ -276,8 +280,40 @@ function buildSkillProfile(bot) {
   return levels;
 }
 
+// Drops skills the pilot does not need when it holds the full set from
+// profile 20. Returns how many were removed.
+function trimSkills(bot, skills, profile) {
+  const current = skills.getCharacterSkillMap(bot.characterID);
+  const size = current ? (typeof current.size === "number" ? current.size : Object.keys(current).length) : 0;
+  if (size <= TRIM_ABOVE_SKILLS || typeof skills.removeCharacterSkillTypes !== "function") return 0;
+  const keep = new Set([...profile.keys()].map(Number));
+  const record = require("../character/characterState").getCharacterRecord(bot.characterID) || {};
+  const types = [Number(record.shipTypeID) || 0];
+  try {
+    for (const item of require("../fitting/liveFittingState").getFittedModuleItems(bot.characterID, Number(record.shipID) || 0) || []) types.push(Number(item.typeID) || 0);
+  } catch (_) { /* docked without a fit */ }
+  const operations = require("./playerBotOperationRuntime");
+  const visit = (typeID, depth) => {
+    if (!typeID || depth > 6) return;
+    let required = [];
+    try { required = operations.requiredSkillsForType(typeID) || []; } catch (_) { required = []; }
+    for (const [skillTypeID] of required) {
+      if (keep.has(Number(skillTypeID))) continue;
+      keep.add(Number(skillTypeID));
+      visit(Number(skillTypeID), depth + 1);
+    }
+  };
+  for (const typeID of types) visit(typeID, 0);
+  for (const typeID of [...keep]) visit(typeID, 0); // prerequisites of the profile
+  const ids = current.keys ? [...current.keys()] : Object.keys(current);
+  const drop = ids.map(Number).filter((typeID) => typeID && !keep.has(typeID));
+  if (drop.length) skills.removeCharacterSkillTypes(bot.characterID, drop);
+  return drop.length;
+}
+
 function applySkillProfile(bot) {
   const skills = require("../skills/skillState");
+  try { trimSkills(bot, skills, buildSkillProfile(bot)); } catch (_) { /* trimmed next pass */ }
   const current = skills.getCharacterSkillMap(bot.characterID);
   const grants = [];
   for (const [typeID, level] of buildSkillProfile(bot)) {
@@ -436,7 +472,7 @@ async function provisionRoster(bots = []) {
     if (Number(entry.skillProfileVersion) !== SKILL_PROFILE_VERSION && skillGrantsThisPass < MAX_SKILL_GRANTS_PER_PASS) {
       try {
         const raised = applySkillProfile(bot);
-        if (raised > 0) skillGrantsThisPass += 1;
+        skillGrantsThisPass += 1;
         summary.skillsRaised += raised;
         entry.skillProfileVersion = SKILL_PROFILE_VERSION;
         summary.skillProfiles += 1;

@@ -970,8 +970,8 @@
     },
     "server/src/services/playerbots/playerBotProvisioningRuntime.js": {
       "baseSha256": null,
-      "sourceSha256": "228a289734f20baa3e179ec3dcae493ac53041ed3393c5225f3c9af49ece904a",
-      "overlaySha256": "228a289734f20baa3e179ec3dcae493ac53041ed3393c5225f3c9af49ece904a",
+      "sourceSha256": "fde873a570476334f8ac29cab9a448422aabdb13f3468b32691309700bf072d7",
+      "overlaySha256": "fde873a570476334f8ac29cab9a448422aabdb13f3468b32691309700bf072d7",
       "subsystem": "playerbots-core"
     },
     "server/src/services/playerbots/playerBotQuietTravelRuntime.js": {
@@ -1326,7 +1326,7 @@
     "addons/playerbots/brain/index.js": "e33a436db013607642c749d9441daf67eb6b1167138bc3ad29a347e7f39eac43",
     "addons/playerbots/brain/memory.js": "082c6a2fbf15331dc16fba7297ae0a0fe1d28b759767b097f1462614584be2b6",
     "addons/playerbots/brain/prompts.js": "726c3562f3645d480b40f65a412e0b72d9c8e38b7fb9c9d5fa7fdf5cf53751ab",
-    "addons/playerbots/compose.override.yaml": "09e914e15910afde35ba6147caaa9f10421bf2b3da10c7cfbf0244b8381dfe06",
+    "addons/playerbots/compose.override.yaml": "7e213d47f82feff3fc5b45fbd5969af6209ae292a944a6f54045bd6af577bb8d",
     "addons/playerbots/dashboard/favicon.svg": "87ae4cb756791688a6df31e27db6d30b01930f6f87748f79a25f5d65c8986252",
     "addons/playerbots/dashboard/index.html": "ae63d23ce6ebb564d4c98942bb6e9c917041daf46a934a442a90fe7d2637b11e",
     "addons/playerbots/dashboard/js/api.js": "fb43df2a86b62d62c98e9e876d8e4a6c744565c7a9ae43925b162be7712e3763",

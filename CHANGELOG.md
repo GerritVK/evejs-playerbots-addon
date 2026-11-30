@@ -5,6 +5,13 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Startup crash loop fixed.** Profile 20 left every bot with every skill on
+  disk (about 2.5 million rows). Each startup's journal recovery then ran past
+  the 30 s save lease and the server crashed. The save lease is now 5 minutes
+  (`EVEJS_PERSISTENCE_OWNER_LEASE_MS`), and skill profile 22 trims bots holding
+  more than 300 skills back to their profile plus what their ship and fit
+  need, 200 pilots a pass.
+
 - **Provisioning no longer stalls the server.** The skill pass raised skills
   for all 5,000 pilots in one go (46,000 grants), held the event loop past
   the save lease and the server crashed with "database is locked". It now
