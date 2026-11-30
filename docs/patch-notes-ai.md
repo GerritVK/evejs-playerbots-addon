@@ -295,3 +295,8 @@ Bots more than 3 jumps from any player do their jobs on paper, with no ship in s
 - Retired fits are kept in the `playerBots` table row `_playerBotFitRejects`; calibration in `_playerBotSimCalibration` and `_playerBotCombatSamples`.
 - Diagnostics: `PlayerbotsLogs.bat` in the EveJS folder saves recent server, brain and add-on logs to `_local\playerbots-logs.txt`.
 - Performance record: `_local\playerbots-perf\perf-<date>.jsonl`, one JSON line a minute (lag, CPU, memory, GC, scheduler, sessions, work, director, job steps by kind and stage, upkeep parts, director assignment times), plus main-thread profiles (summary and raw V8 profile). Kept 3 days; `EVEJS_PLAYER_BOTS_PERF_LOG=0` turns it off.
+
+## 13. Upstream PRs merged (credit bigbang20061)
+
+- PR #34, performance: disk saves off the main thread, indexed task/roster/market lookups, cached stargate routes, gate jumps shaped (4 per 100 ms, 2 arrivals per system), a compute worker pool (`EVEJS_PLAYERBOTS_COMPUTE_WORKERS=0` off), routes stuck an hour are released.
+- PR #35, ships and combat: 5-doctrine ship ladders (drone, missile, projectile, hybrid, laser) as a fallback after the FitALL doctrines; tactical combat AI (active tank, capacitor discipline, EWAR, propulsion, laser crystals, fighters) that the shared combat step fires through; Tech II to Tech I module substitution when out of stock; market Skill Injectors (pilots with surplus ISK buy and use them; on by default); low/null-sec capitals (off by default); director self-healing. New Settings switches: "Multi-doctrine combat AI & progression", "Market Skill Injector progression", "Lowsec/Nullsec capital ships".
