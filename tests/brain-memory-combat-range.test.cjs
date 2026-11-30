@@ -401,7 +401,7 @@ test("director planner: paces, mixes specialties, backs off and follows load", (
   planner.noteIdle(77);
   assert.ok(planner.plan(snap({ now: 1_010_000 })).includes(77)); // just finished: first in line
   // Lag shrinks the cap, and the cap limits new work.
-  for (let i = 0; i < 40; i += 1) planner.plan(snap({ now: 1_020_000 + i, load: { eventLoopP95Ms: 900 }, working: 0 }));
+  for (let i = 0; i < 120; i += 1) planner.plan(snap({ now: 1_020_000 + i, load: { eventLoopP95Ms: 900 }, working: 0 }));
   const capped = planner.status(1_030_000).cap;
   assert.ok(capped < 5000);
   assert.equal(planner.plan(snap({ now: 1_040_000, working: 6000, load: { eventLoopP95Ms: 900 } })).length, 0);

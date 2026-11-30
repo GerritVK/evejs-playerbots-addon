@@ -19,11 +19,13 @@ const MAX_PER_TICK = 30;
 const BASE_RETRY_MS = 90_000;
 const MAX_RETRY_MS = 30 * 60_000;
 const SKIP_RETRY_MS = 30_000;
-const MIN_CAP = 50;
-const LAG_HIGH_MS = 250;
-const LAG_LOW_MS = 100;
-const CPU_HIGH = 85;
-const CPU_LOW = 70;
+// The cap moves once every CAP_EVERY ticks (30 s) on tick lag alone: process
+// CPU counts every core and sat above any fixed line, so the cap fell to its
+// floor and stayed there.
+const MIN_CAP = 200;
+const LAG_HIGH_MS = 500;
+const LAG_LOW_MS = 200;
+const CAP_EVERY = 6;
 const HISTORY_MS = 10 * 60_000;
 
 function positive(value) {
@@ -56,13 +58,14 @@ function createPlanner(options = {}) {
     if (cap === null) cap = maxOnline;
     const load = snapshot.load || {};
     const lag = Number(load.eventLoopP95Ms) || 0;
-    const cpu = Number(load.processCpuPercent) || 0;
-    if (load.pauseLowPriorityWork === true || lag > LAG_HIGH_MS || cpu > CPU_HIGH) {
-      cap = Math.max(Math.min(MIN_CAP, maxOnline), Math.floor(cap * 0.95));
-    } else if (lag < LAG_LOW_MS && cpu < CPU_LOW) {
-      cap = Math.ceil(cap * 1.02) + 5;
+    if (ticks % CAP_EVERY === 0) {
+      if (load.pauseLowPriorityWork === true || lag > LAG_HIGH_MS) {
+        cap = Math.max(Math.min(MIN_CAP, maxOnline), Math.floor(cap * 0.9));
+      } else if (lag < LAG_LOW_MS) {
+        cap = Math.ceil(cap * 1.1) + 20;
+      }
     }
-    cap = Math.min(maxOnline, cap);
+    cap = Math.max(Math.min(MIN_CAP, maxOnline), Math.min(maxOnline, cap));
     return cap;
   }
 

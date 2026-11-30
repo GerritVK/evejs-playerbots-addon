@@ -5,6 +5,11 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Working cap no longer sticks at its floor.** It followed process CPU,
+  which counts every core and never fell below the line, so it shrank to 50
+  and stayed. It now moves every 30 s on tick lag only (down 10% above
+  500 ms, up 10% + 20 below 200 ms), with a floor of 200.
+
 - **Startup crash loop fixed.** Profile 20 left every bot with every skill on
   disk (about 2.5 million rows). Each startup's journal recovery then ran past
   the 30 s save lease and the server crashed. The save lease is now 5 minutes
