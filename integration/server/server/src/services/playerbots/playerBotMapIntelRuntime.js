@@ -267,8 +267,9 @@ function buildCorporation(global, corporationID, players) {
 
   // Pilots: bots in the corporation, and online players.
   const { readSharedCharacterRecord } = require("../character/characterState");
+  const rosterProfiles = require("./playerBotRuntime").listBotProfiles();
   const bots = [];
-  for (const profile of require("./playerBotRuntime").listBotProfiles()) {
+  for (const profile of rosterProfiles) {
     const character = readSharedCharacterRecord(Number(profile.characterID)) || {};
     if (positiveID(character.corporationID ?? profile.corporationID) !== corporationID) continue;
     bots.push(Number(profile.characterID));
@@ -317,7 +318,7 @@ function buildCorporation(global, corporationID, players) {
       if (!corpEnemy.has(corpID)) corpEnemy.set(corpID, isEnemy(corpID));
       return corpEnemy.get(corpID);
     };
-    for (const profile of require("./playerBotRuntime").listBotProfiles()) {
+    for (const profile of rosterProfiles) {
       const character = readSharedCharacterRecord(Number(profile.characterID)) || {};
       const systemID = positiveID(character.solarSystemID);
       if (!watched.has(systemID)) continue;
@@ -456,15 +457,26 @@ function commandBots(corporationIDValue, systemIDValue, actionValue, countValue)
   const keep = new Set(["combat", "structure-procurement", "structure-deployment", "structure-core-install",
     "structure-service-provision", "sovereignty", "alliance-founding", "colony"]);
   const candidates = [];
-  for (const bot of playerBots.listBots()) {
-    const characterID = Number(bot.characterID);
+  const rosterEntries = typeof playerBots.listBotProfiles === "function"
+    ? playerBots.listBotProfiles()
+    : playerBots.listBots();
+  const readOp = typeof operations.peekOperation === "function"
+    ? operations.peekOperation
+    : operations.getOperation;
+  for (const profile of rosterEntries) {
+    const characterID = Number(profile.characterID);
     if (pendingDispatch.has(characterID) || controlled.has(characterID)) continue;
-    if (bot.status === "paused" || bot.autonomyPaused === true) continue;
+    if (profile.status === "paused" || profile.autonomyPaused === true) continue;
     const character = readSharedCharacterRecord(characterID) || {};
-    if (positiveID(character.corporationID ?? bot.corporationID) !== corporationID) continue;
-    const current = operations.getOperation(characterID);
+    if (positiveID(character.corporationID ?? profile.corporationID) !== corporationID) continue;
+    const current = readOp(characterID);
     const busy = Boolean(current && ["active", "holding", "review"].includes(current.status));
     if (busy && keep.has(current.kind) && !(action === "mine" && current.kind === "combat")) continue;
+    const bot = {
+      ...profile,
+      characterName: character.characterName || profile.characterName || `Bot ${characterID}`,
+      corporationID,
+    };
     const score = (busy ? 0 : 4) + (bot.specialty === wantedSpecialty ? 2 : 0) +
       (positiveID(character.solarSystemID) === systemID ? 1 : 0);
     candidates.push({ bot, characterID, busy, score });

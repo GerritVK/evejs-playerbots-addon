@@ -51,13 +51,53 @@ function load() {
   return cache;
 }
 
-function save(state) {
-  const r = repo();
+function writeClaimsRecord(r, state) {
   r.ensureTable("playerBots");
   const result = r.write("playerBots", STORE_PATH, { claims: state.claims, updatedAt: new Date().toISOString() });
   if (!result.success) throw new Error(result.errorMsg || "TERRITORY_WRITE_FAILED");
-  r.flushTableSync("playerBots");
   cache = state;
+  reachCache.clear();
+}
+
+function save(state) {
+  const r = repo();
+  writeClaimsRecord(r, state);
+  r.flushTableSync("playerBots");
+}
+
+async function saveDurable(state) {
+  const r = repo();
+  writeClaimsRecord(r, state);
+  if (process.env.EVEJS_MOD_EVEJS_PLAYERBOTS_DURABLE_ASYNC_FLUSH !== "0") {
+    let durableFlush = null;
+    if (r && typeof r.flushTableDurable === "function") {
+      durableFlush = (table) => r.flushTableDurable(table);
+    } else if (r && r.domain === "service:playerbots") {
+      try {
+        const persistenceWorker = require("../../gameStore/persistenceWorker");
+        const gameStore = require("../../gameStore");
+        if (
+          persistenceWorker &&
+          typeof persistenceWorker.isEnabled === "function" &&
+          persistenceWorker.isEnabled() === true &&
+          gameStore &&
+          typeof gameStore.flushTableDurable === "function"
+        ) {
+          durableFlush = (table) => gameStore.flushTableDurable(table);
+        }
+      } catch (_) {
+        durableFlush = null;
+      }
+    }
+    if (durableFlush) {
+      const flush = await durableFlush("playerBots");
+      if (!flush || flush.success !== true) {
+        throw new Error((flush && flush.errorMsg) || "TERRITORY_FLUSH_FAILED");
+      }
+      return;
+    }
+  }
+  r.flushTableSync("playerBots");
 }
 
 let adjacency = null;
@@ -88,12 +128,22 @@ function isNullsec(systemID) {
   return systemID < KSPACE_MAX_SYSTEM_ID && security !== null && security <= 0;
 }
 
+const dockableTypeCache = new Map();
+let cachedAnchorRows = null;
+let cachedAnchorGen = null;
+let cachedAnchorsMap = null;
+
 function isAnchoredUpwellStation(structure) {
   if (!structure || structure.destroyedAt || structure.unanchoring) return false;
   if (Number(structure.state) < STRUCTURE_STATE_ANCHORED_MIN) return false;
+  const typeID = positiveID(structure.typeID);
+  if (!typeID) return false;
+  if (dockableTypeCache.has(typeID)) return dockableTypeCache.get(typeID);
   try {
-    const type = require("../structure/structureState").getStructureTypeByID(positiveID(structure.typeID));
-    return Boolean(type && type.dockable);
+    const type = require("../structure/structureState").getStructureTypeByID(typeID);
+    const dockable = Boolean(type && type.dockable);
+    dockableTypeCache.set(typeID, dockable);
+    return dockable;
   } catch (_) { return false; }
 }
 
@@ -104,13 +154,27 @@ function listStructures() {
 
 // corporationID -> Set of null-sec systems with its anchored Upwell stations.
 function anchorsByCorporation() {
+  const rows = listStructures();
+  let gen = null;
+  try {
+    const gameStore = require("../../gameStore");
+    if (typeof gameStore.getTableWriteGeneration === "function") gen = gameStore.getTableWriteGeneration("structures");
+  } catch (_) { gen = null; }
+  if (cachedAnchorsMap && rows === cachedAnchorRows && gen !== null && gen === cachedAnchorGen) {
+    return cachedAnchorsMap;
+  }
   const anchors = new Map();
-  for (const structure of listStructures()) {
+  for (const structure of rows) {
     const corporationID = positiveID(structure && (structure.ownerCorpID || structure.ownerID));
     const systemID = positiveID(structure && structure.solarSystemID);
     if (!corporationID || !systemID || !isNullsec(systemID) || !isAnchoredUpwellStation(structure)) continue;
     if (!anchors.has(corporationID)) anchors.set(corporationID, new Set());
     anchors.get(corporationID).add(systemID);
+  }
+  if (gen !== null) {
+    cachedAnchorRows = rows;
+    cachedAnchorGen = gen;
+    cachedAnchorsMap = anchors;
   }
   return anchors;
 }
@@ -365,8 +429,27 @@ function reconcileClaims(bots = [], options = {}) {
       summary.claimed += 1;
     }
   }
-  if (JSON.stringify(claims) !== JSON.stringify(state.claims)) save({ claims });
+  const claimsChanged = JSON.stringify(claims) !== JSON.stringify(state.claims);
+  if (options && options._deferSave === true) {
+    return { summary, claims, owners, claimsChanged };
+  }
+  if (claimsChanged) save({ claims });
   // A few capture targets per pass for claimed systems that need one.
+  let placed = 0;
+  for (const systems of Object.values(claims)) {
+    for (const systemID of systems) {
+      if (placed >= 5) break;
+      if (!owners.has(systemID) && ensureCaptureTarget(systemID)) placed += 1;
+    }
+  }
+  summary.captureTargets = placed;
+  return summary;
+}
+
+async function reconcileClaimsDurable(bots = [], options = {}) {
+  const prepared = reconcileClaims(bots, { ...(options || {}), _deferSave: true });
+  const { summary, claims, owners, claimsChanged } = prepared;
+  if (claimsChanged) await saveDurable({ claims });
   let placed = 0;
   for (const systems of Object.values(claims)) {
     for (const systemID of systems) {
@@ -436,7 +519,8 @@ module.exports = {
   getTerritoryWars,
   declareTerritoryWars,
   reconcileClaims,
+  reconcileClaimsDurable,
   anchorSystems: (id) => [...anchorSystems(positiveID(id))],
   ownedSystems: (id) => [...ownedSystems(positiveID(id))],
-  _testing: { reset: () => { cache = null; adjacency = null; reachCache.clear(); lastWarAttempt.clear(); lastExpansionAtMs.clear(); } },
+  _testing: { reset: () => { cache = null; adjacency = null; cachedAnchorRows = null; cachedAnchorGen = null; cachedAnchorsMap = null; dockableTypeCache.clear(); reachCache.clear(); lastWarAttempt.clear(); lastExpansionAtMs.clear(); } },
 };
