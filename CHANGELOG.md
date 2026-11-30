@@ -5,6 +5,11 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Director lag limit and cap floor are settings** (Settings > Work;
+  `EVEJS_PLAYER_BOTS_DIRECTOR_LAG_LIMIT_MS`, `EVEJS_PLAYER_BOTS_DIRECTOR_CAP_FLOOR`).
+  Defaults: the cap shrinks above 1,000 ms tick lag, grows below 400 ms, and
+  never drops under 1,000 pilots.
+
 - **Sized for 5,000 online.** Max online defaults to 5,000 in Compose. The
   director counts every online pilot (working or near players) against its
   cap, so the total stays under Max online. When more pilots qualify to be

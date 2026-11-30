@@ -24,7 +24,6 @@ const SKIP_RETRY_MS = 30_000;
 // floor and stayed there.
 const MIN_CAP = 200;
 const LAG_HIGH_MS = 500;
-const LAG_LOW_MS = 200;
 const CAP_EVERY = 6;
 const HISTORY_MS = 10 * 60_000;
 
@@ -58,14 +57,18 @@ function createPlanner(options = {}) {
     if (cap === null) cap = maxOnline;
     const load = snapshot.load || {};
     const lag = Number(load.eventLoopP95Ms) || 0;
+    // Dashboard settings: Lag limit and Cap floor.
+    const lagHigh = positive(snapshot.lagLimitMs) || LAG_HIGH_MS;
+    const lagLow = Math.round(lagHigh * 0.4);
+    const floor = Math.min(maxOnline, positive(snapshot.capFloor) || MIN_CAP);
     if (ticks % CAP_EVERY === 0) {
-      if (load.pauseLowPriorityWork === true || lag > LAG_HIGH_MS) {
-        cap = Math.max(Math.min(MIN_CAP, maxOnline), Math.floor(cap * 0.9));
-      } else if (lag < LAG_LOW_MS) {
+      if (load.pauseLowPriorityWork === true || lag > lagHigh) {
+        cap = Math.max(floor, Math.floor(cap * 0.9));
+      } else if (lag < lagLow) {
         cap = Math.ceil(cap * 1.1) + 20;
       }
     }
-    cap = Math.max(Math.min(MIN_CAP, maxOnline), Math.min(maxOnline, cap));
+    cap = Math.max(floor, Math.min(maxOnline, cap));
     return cap;
   }
 

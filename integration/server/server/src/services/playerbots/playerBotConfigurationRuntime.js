@@ -74,6 +74,10 @@ function defaults() {
     // On: a separate director process gives out jobs and only pilots with work
     // (or near players) are online. Off: the in-server director and rotation.
     directorProcessEnabled: process.env.EVEJS_PLAYER_BOTS_DIRECTOR_PROCESS !== "0",
+    // The director's working cap shrinks while tick lag stays above this and
+    // grows while it stays under 40% of it, never below the floor.
+    directorLagLimitMs: envInteger("EVEJS_PLAYER_BOTS_DIRECTOR_LAG_LIMIT_MS", 1000, 100, 10_000),
+    directorCapFloor: envInteger("EVEJS_PLAYER_BOTS_DIRECTOR_CAP_FLOOR", 1000, 1, MAX_ONLINE),
     maxBotFleets: envInteger("EVEJS_PLAYER_BOTS_MAX_BOT_FLEETS", 20, 0, 1_000),
     botFleetSize: envInteger("EVEJS_PLAYER_BOTS_BOT_FLEET_SIZE", 5, 2, 10),
     // Bots work within this many jumps of their corporation's headquarters; 0 lets them roam.
@@ -87,6 +91,8 @@ const BOUNDS = Object.freeze({
   rosterTarget: [30, MAX_ROSTER],
   rosterCeiling: [30, MAX_ROSTER],
   maxOnline: [1, MAX_ONLINE],
+  directorLagLimitMs: [100, 10_000],
+  directorCapFloor: [1, MAX_ONLINE],
   rosterSeedBatchSize: [1, ROSTER_SEED_SAFETY_LIMITS.batchSize],
   rosterSeedIntervalMs: [5_000, 5 * 60 * 1000],
   rosterSeedMaxEventLoopP95Ms: [25, ROSTER_SEED_SAFETY_LIMITS.eventLoopP95Ms],

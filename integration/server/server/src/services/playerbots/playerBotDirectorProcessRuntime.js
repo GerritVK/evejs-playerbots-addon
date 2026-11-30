@@ -130,6 +130,8 @@ function buildSnapshot(now = Date.now()) {
     now,
     tickSeconds: TICK_MS / 1000,
     maxOnline: positive(config.maxOnline) || 300,
+    lagLimitMs: positive(config.directorLagLimitMs) || 1000,
+    capFloor: positive(config.directorCapFloor) || 1000,
     load: { eventLoopP95Ms: Number(load.eventLoopP95Ms) || 0, processCpuPercent: Number(load.processCpuPercent) || 0, pauseLowPriorityWork: load.pauseLowPriorityWork === true },
     working: working.size,
     online: (() => { try { return deps.space().getConnectedBotCharacterIDs().size; } catch (_) { return 0; } })(),
