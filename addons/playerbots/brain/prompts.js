@@ -63,6 +63,8 @@ function chatPrompt(event, memory) {
     TONE[relationKind] || TONE.neutral,
     c.job ? `You were busy with: ${c.job}.` : "",
     memoryLines(memory.relation, memory.conversation, memory.intel),
+    Array.isArray(c.local) && c.local.length
+      ? "Recent local chat in this system:\n" + c.local.map((line) => `${line.from}: ${line.text}`).join("\n") : "",
     fill(KIND[event.kind] || KIND.taunt, c),
     "Reply with ONE line of EVE Online chat, under 140 characters. No quotes, no emojis, no hashtags. Never use slurs.",
   ].filter(Boolean).join("\n");

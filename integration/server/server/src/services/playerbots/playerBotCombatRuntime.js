@@ -1254,6 +1254,8 @@ function startSimulatedPatrol(operation, bot, kit, character) {
     shipID: Number(character.shipID) || 0, lost: plan.lost === true };
   operation.tripStartedAt = now;
   operation.stage = "sim-patrol";
+  // Enemy war roams already here on paper: the fight is resolved on paper.
+  try { require("./playerBotPaperFightRuntime").engage(bot, operation).catch(() => {}); } catch (_) { /* no fight */ }
   record(operation, kit, `Security patrol in system ${operation.targetSystemID} is simulated (no player nearby): about ${plan.kills} kill(s) over ${Math.round(plan.durationMs / 60_000)} min.`);
   return { delayMs: Math.min(plan.durationMs, 60_000) };
 }

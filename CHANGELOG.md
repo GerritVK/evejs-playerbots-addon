@@ -5,6 +5,22 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Chat from the brain arrives.** The server dropped its request to the
+  brain after 8 s, the same time the brain gives the model for a line, so
+  slow lines and their whole batch were lost ("fetch failed"). Requests now
+  wait 20 s; the brain writes lines in the background and answers each as
+  soon as it is ready; the server polls every 2 s and waits up to 30 s for a
+  line before a built-in one. Replies see the system's last 8 local lines.
+  Finding the bots in a system uses an index (rebuilt every 5 s) instead of
+  searching the roster on every local message.
+- **Bot wars out of sight are fought on paper**: war and null-sec roams of
+  corporations at war in the same system fight in 10 s rounds from each fit's
+  DPS and hit points, with killmails naming the enemy pilot. Other paper
+  losses name the system's rats. Simulated mining can lose ships by the
+  learned rate (priors 0.2% high-sec, 2% low-sec, 4% null-sec).
+- **PI upkeep reaches colony owners**: owners of queued upkeep tasks join the
+  add-on cycle whatever their specialty and are put online to do it.
+
 - **More work simulated out of sight, with risk.** Security mission sites,
   PI container collections, belt piracy, mining escorts, gate camps and war
   and null-sec roams are done on paper when no player is within range (camps

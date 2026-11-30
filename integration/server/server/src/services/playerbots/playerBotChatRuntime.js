@@ -172,7 +172,8 @@ function onIntruder(bot, details = {}) {
 
 // A player spoke in local where this bot is.
 function onPlayerLocal(bot, details = {}) {
-  return say(bot, "reply", { ...context(bot, { attackerCharacterID: details.authorCharacterID }), heard: String(details.message || "").slice(0, 200) });
+  return say(bot, "reply", { ...context(bot, { attackerCharacterID: details.authorCharacterID }), heard: String(details.message || "").slice(0, 200),
+    local: Array.isArray(details.local) ? details.local.slice(-8) : [] });
 }
 
 // A private conversation opened by a player.
@@ -184,7 +185,8 @@ function onPrivateMessage(bot, details = {}) {
 // A player named this bot in local: it answers even outside the reply limit.
 function onMentioned(bot, details = {}) {
   said.delete(positive(bot.characterID));
-  return say(bot, "mention", { ...context(bot, { attackerCharacterID: details.authorCharacterID }), heard: String(details.message || "").slice(0, 200) });
+  return say(bot, "mention", { ...context(bot, { attackerCharacterID: details.authorCharacterID }), heard: String(details.message || "").slice(0, 200),
+    local: Array.isArray(details.local) ? details.local.slice(-8) : [] });
 }
 
 // After a fight: gloat in local on a kill; salt in local and mourn in corp on a loss.

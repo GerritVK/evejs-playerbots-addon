@@ -28,6 +28,7 @@ const PRIORS = Object.freeze({
   "combat-nullsec-conflict": { minutes: 25, isk: 0, lossRate: 0.03 },
   "combat-piracy": { minutes: 25, isk: 400_000, lossRate: 0.02 },
   "fleet-follow": { minutes: 10, isk: 0, lossRate: 0.002 },
+  mining: { minutes: 15, isk: 0, lossRate: 0.002, lossByBand: { low: 0.02, null: 0.04 } },
   default: { minutes: 15, isk: 0, lossRate: 0.005 },
 });
 
@@ -93,7 +94,9 @@ function row(key) {
 // The job's numbers now: learned when calibrated, else the prior (pay at 70%,
 // or the listed pay given as `listedIsk`) blended with what live runs taught.
 function numbers(kind, systemID, { listedIsk = null, minutes = null } = {}) {
-  const prior = PRIORS[kind] || PRIORS.default;
+  const base = PRIORS[kind] || PRIORS.default;
+  const securityBand = band(systemID);
+  const prior = base.lossByBand && base.lossByBand[securityBand] !== undefined ? { ...base, lossRate: base.lossByBand[securityBand] } : base;
   const learned = row(keyOf(kind, systemID));
   const priorMinutes = Number(minutes) > 0 ? Number(minutes) : prior.minutes;
   const priorIsk = (Number(listedIsk) >= 0 && listedIsk !== null ? Number(listedIsk) : prior.isk) * PRIOR_SHARE;
@@ -124,17 +127,20 @@ function plan(kind, systemID, options = {}) {
 }
 
 // A live run of the same job, to learn from.
-function observeLive(kind, systemID, { seconds = 0, isk = 0, lost = false } = {}) {
+// `lost` is learned only where the caller knows whether a live run lost its
+// ship (lost: true/false); otherwise the loss rate keeps its prior.
+function observeLive(kind, systemID, { seconds = 0, isk = 0, lost = null } = {}) {
   if (!(Number(seconds) > 0)) return;
   const entry = row(keyOf(kind, systemID));
   const minutes = Number(seconds) / 60;
   const pay = Math.max(0, Number(isk) || 0);
-  const loss = lost ? 1 : 0;
-  if (!entry.liveRuns) Object.assign(entry, { minutes, isk: pay, lossRate: loss });
+  const prior = PRIORS[kind] || PRIORS.default;
+  const priorLoss = prior.lossByBand && prior.lossByBand[band(systemID)] !== undefined ? prior.lossByBand[band(systemID)] : prior.lossRate;
+  if (!entry.liveRuns) Object.assign(entry, { minutes, isk: pay, lossRate: lost === null ? priorLoss : (lost ? 1 : 0) });
   else {
     entry.minutes += ALPHA * (minutes - entry.minutes);
     entry.isk += ALPHA * (pay - entry.isk);
-    entry.lossRate += ALPHA * (loss - entry.lossRate);
+    if (lost !== null) entry.lossRate += ALPHA * ((lost ? 1 : 0) - entry.lossRate);
   }
   entry.liveRuns += 1;
   entry.lastLiveAt = new Date().toISOString();
@@ -158,8 +164,21 @@ function shipValue(typeID) {
   try { return Number(require("./playerBotGmOutfitRuntime").priceOf(positive(typeID))) || 0; } catch (_) { return 0; }
 }
 
-// A loss on paper: a killmail, and the pilot pays for the replacement.
-async function paperLoss(bot, { systemID, reason = "simulated loss", attackerCorporationID = 0, attackerShipTypeID = 0 } = {}) {
+// NPC pirate corporations by the faction that owns a system's rats.
+const PIRATE_CORPS = Object.freeze({ guristas: 1000127, serpentis: 1000135, angel: 1000124, angels: 1000124,
+  "angel cartel": 1000124, blood: 1000134, "blood raiders": 1000134, sansha: 1000162, "sanshas nation": 1000162 });
+function ratCorporation(systemID) {
+  try {
+    const key = String(require("../../space/npc/pirateFactionPolicy").resolvePirateFactionKeyForSystem(positive(systemID)) || "").toLowerCase();
+    return PIRATE_CORPS[key] || PIRATE_CORPS[key.split(/[^a-z]/)[0]] || 0;
+  } catch (_) { return 0; }
+}
+
+// A loss on paper: a killmail, and the pilot pays for the replacement. The
+// killer is the enemy pilot when there is one (bot-vs-bot), else the
+// system's rats.
+async function paperLoss(bot, { systemID, reason = "simulated loss", attackerCharacterID = 0, attackerCorporationID = 0, attackerShipTypeID = 0 } = {}) {
+  if (!positive(attackerCharacterID) && !positive(attackerCorporationID)) attackerCorporationID = ratCorporation(systemID);
   const id = positive(bot && bot.characterID);
   const record = deps.characters().getCharacterRecord(id) || {};
   const shipTypeID = positive(record.shipTypeID);
@@ -175,11 +194,11 @@ async function paperLoss(bot, { systemID, reason = "simulated loss", attackerCor
       victimAllianceID: positive(record.allianceID) || null,
       victimShipTypeID: shipTypeID,
       victimDamageTaken: 0,
-      finalCharacterID: null,
+      finalCharacterID: positive(attackerCharacterID) || null,
       finalCorporationID: positive(attackerCorporationID) || null,
       finalShipTypeID: positive(attackerShipTypeID) || null,
       iskLost: value,
-      attackers: [{ characterID: null, corporationID: positive(attackerCorporationID) || null, shipTypeID: positive(attackerShipTypeID) || null, damageDone: 0, finalBlow: true }],
+      attackers: [{ characterID: positive(attackerCharacterID) || null, corporationID: positive(attackerCorporationID) || null, shipTypeID: positive(attackerShipTypeID) || null, damageDone: 0, finalBlow: true }],
       items: [],
     });
   } catch (_) { killmail = null; }

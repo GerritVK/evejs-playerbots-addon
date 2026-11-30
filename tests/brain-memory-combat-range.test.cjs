@@ -467,3 +467,15 @@ test("simulated jobs: 70% prior, calibration after 5 live runs, loss roll", () =
   const rows = sim.status();
   assert.ok(rows.some((r) => r.kind === "mission-security" && r.band === "high" && r.liveRuns === 5));
 });
+
+test("paper fight: the stronger side wins, each loss names its killer", () => {
+  const { resolve } = require(`${root}playerBotPaperFightRuntime`)._testing;
+  const pilot = (id, dps, hp) => ({ bot: { characterID: id }, dps, hp, alive: true, shipTypeID: 1 });
+  const strong = [pilot(1, 300, 6_000), pilot(2, 300, 6_000)];
+  const weak = [pilot(3, 100, 3_000)];
+  const losses = resolve(strong, weak);
+  assert.equal(losses.length, 1);
+  assert.equal(losses[0].victim.bot.characterID, 3);
+  assert.ok([1, 2].includes(losses[0].killer.bot.characterID));
+  assert.ok(strong.every((p) => p.alive));
+});

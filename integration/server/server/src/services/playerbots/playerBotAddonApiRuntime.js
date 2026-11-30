@@ -726,13 +726,23 @@ function createPlayerBotAddonApiRuntime(options = {}) {
       }
       const roster = playerBots.listBots();
       const connectedIDs = getConnectedCharacterIDs();
-      const connectedSet = connectedIDs instanceof Set ? connectedIDs : new Set(connectedIDs || []);
+      const connectedSet = new Set(connectedIDs || []); // a copy: owners are added below
       // Upkeep (PI, market orders, industry tasks) only for pilots whose
       // specialty has any; the first pilot also carries the roster-wide
       // maintenance step. The add-on process spreads the steps over
       // UPKEEP_SPREAD_MS instead of running them back to back.
       const online = roster.filter((bot) => connectedSet.has(Math.trunc(Number(bot.characterID) || 0)));
-      const upkeep = online.filter((bot) => UPKEEP_SPECIALTIES.has(String(bot.specialty || "")));
+      // Owners of queued upkeep (their own PI colonies) join whatever their
+      // specialty, and are put online for it if they are not.
+      let owners = new Set();
+      try { owners = require("./playerBotTaskRuntime").listQueuedResourceOwners(); } catch (_) { owners = new Set(); }
+      const offlineOwners = [...owners].filter((id) => !connectedSet.has(id) && playerBots.getBotByCharacterID(id));
+      if (offlineOwners.length) {
+        try { require("./playerBotSpaceRuntime").admitForWork(offlineOwners.slice(0, 500)); } catch (_) { /* next cycle */ }
+        for (const id of offlineOwners.slice(0, 500)) connectedSet.add(id);
+      }
+      const upkeep = roster.filter((bot) => connectedSet.has(Math.trunc(Number(bot.characterID) || 0)) &&
+        (UPKEEP_SPECIALTIES.has(String(bot.specialty || "")) || owners.has(Math.trunc(Number(bot.characterID) || 0))));
       const carrier = upkeep[0] || online[0];
       const characterIDs = [...new Set([carrier, ...upkeep].filter(Boolean)
         .map((bot) => Math.trunc(Number(bot.characterID) || 0)))].filter((id) => id > 0);

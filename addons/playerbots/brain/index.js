@@ -167,6 +167,33 @@ function learn(events) {
 }
 
 // Run at most CONCURRENCY generations at once.
+const LINE_BUDGET_MS = Number(process.env.BRAIN_LINE_BUDGET_MS) || 6_000;
+const lineJobs = new Map(); // eventID -> promise
+const finishedLines = []; // { eventID, text, at }
+let linesRunning = 0;
+const lineWaiters = [];
+async function lineSlot() {
+  if (linesRunning < CONCURRENCY) { linesRunning += 1; return; }
+  await new Promise((resolve) => lineWaiters.push(resolve));
+  linesRunning += 1;
+}
+function releaseLineSlot() {
+  linesRunning -= 1;
+  const next = lineWaiters.shift();
+  if (next) next();
+}
+function startLine(event) {
+  if (lineJobs.has(event.id)) return;
+  const job = (async () => {
+    await lineSlot();
+    try {
+      const text = await writeLine(event);
+      if (text) finishedLines.push({ eventID: event.id, text, at: Date.now() });
+    } catch (_) { state.failed += 1; } finally { releaseLineSlot(); lineJobs.delete(event.id); }
+  })();
+  lineJobs.set(event.id, job);
+}
+
 async function mapLimited(items, worker) {
   const out = [];
   let index = 0;
@@ -353,12 +380,15 @@ async function handleEvents(body) {
     state.lastSnapshot = body.snapshot;
     think(body.snapshot).catch(() => {});
   }
-  const lines = state.modelReady && !isPaused()
-    ? await mapLimited(events.filter((event) => event.type === "line"), async (event) => {
-      const text = await writeLine(event);
-      return text ? { eventID: event.id, text } : null;
-    })
-    : [];
+  // Lines are written in the background, CONCURRENCY at a time. A request
+  // waits up to LINE_BUDGET_MS for its own; lines that take longer are sent
+  // with the next request (the server polls while it waits for one).
+  if (state.modelReady && !isPaused()) {
+    for (const event of events.filter((item) => item.type === "line")) startLine(event);
+  }
+  const own = events.filter((item) => item.type === "line").map((item) => lineJobs.get(item.id)).filter(Boolean);
+  if (own.length) await Promise.race([Promise.allSettled(own), new Promise((resolve) => setTimeout(resolve, LINE_BUDGET_MS))]);
+  const lines = finishedLines.splice(0).filter((line) => Date.now() - line.at < 60_000).map(({ eventID, text }) => ({ eventID, text }));
   state.served += lines.length;
   const commands = [...decide(events, state.lastSnapshot), ...state.pending.splice(0, 400)];
   return { lines, commands, brain: { online: state.modelReady && !isPaused(), pausedBy: state.manualPause ? "dashboard" : state.pausedBy } };

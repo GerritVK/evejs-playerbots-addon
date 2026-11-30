@@ -171,6 +171,15 @@ function listQueuedTasksOfKind(kind) {
     .map(cloneTask);
 }
 
+// Pilots that alone can do a queued task (the owner of a PI colony, say).
+function listQueuedResourceOwners() {
+  const owners = new Set();
+  for (const task of Object.values(readQueue().tasks)) {
+    if (task && task.status === "queued" && Number(task.resourceOwnerCharacterID) > 0) owners.add(Number(task.resourceOwnerCharacterID));
+  }
+  return owners;
+}
+
 function listTasks(options = {}) {
   const status = String(options.status || "").trim().toLowerCase();
   const limit = Math.max(1, Math.min(100, Math.trunc(Number(options.limit) || 25)));
@@ -730,6 +739,7 @@ function requestExtractorMaintenanceBatch(bots = []) {
 
 module.exports = {
   listQueuedTasksOfKind,
+  listQueuedResourceOwners,
   hasBlockingLease(characterID) {
     return Object.values(readQueue().tasks).some(task => task?.status === "leased" &&
       Number(task.providerCharacterID) === Number(characterID) && task.kind !== "playerbot.space.route");

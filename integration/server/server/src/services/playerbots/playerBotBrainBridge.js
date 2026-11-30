@@ -24,8 +24,13 @@
 
 const FLUSH_MS = 1_000;
 const SNAPSHOT_MS = 30_000;
-const LINE_WAIT_MS = () => Math.max(250, Number(process.env.EVEJS_PLAYER_BOTS_BRAIN_CHAT_WAIT_MS) || 3_000);
-const REQUEST_TIMEOUT_MS = 8_000;
+// A line may take the model a while: the server waits up to 30 s for it
+// (polling the brain every POLL_MS) before a bot falls back to a built-in
+// line. A request itself never times out before the brain's own budget.
+const LINE_WAIT_MS = () => Math.max(250, Number(process.env.EVEJS_PLAYER_BOTS_BRAIN_CHAT_WAIT_MS) || 30_000);
+const REQUEST_TIMEOUT_MS = 20_000;
+const POLL_MS = 2_000;
+const LOCAL_LOG = 8;
 const MAX_BATCH = 64;
 
 const state = {
@@ -37,6 +42,7 @@ const state = {
   nextID: 1,
   failures: 0,
   disabledUntil: 0,
+  localLog: new Map(), // systemID -> [{ from, text }]
   stats: { sent: 0, lines: 0, commands: 0, errors: 0, heard: 0, rawLocal: 0, rawChannel: 0, pms: 0, lastLocal: "" },
   lastError: null,
   brainOnline: null, // null until the first answer
@@ -127,17 +133,20 @@ function onLocalMessage(event) {
   }
   state.stats.lastLocal = `${String(event && event.roomName || "?")} sys ${systemID} author ${authorID}`;
   if (!authorID || !systemID) return;
+  // The system's recent local (players and bots), for the model's context.
+  let authorName = String(event.entry && (event.entry.characterName || event.entry.name) || "");
+  if (!authorName) { try { authorName = String((require("../character/characterState").getCharacterRecord(authorID) || {}).characterName || authorID); } catch (_) { authorName = String(authorID); } }
+  const log = state.localLog.get(systemID) || [];
+  log.push({ from: authorName, text: String(event.message || "").slice(0, 200) });
+  while (log.length > LOCAL_LOG) log.shift();
+  state.localLog.set(systemID, log);
+  if (state.localLog.size > 2_000) state.localLog.delete(state.localLog.keys().next().value);
   const bots = require("./playerBotRuntime");
   if (bots.getBotByCharacterID(authorID)) return; // bots do not answer bots here
   state.stats.heard += 1;
-  const space = require("./playerBotSpaceRuntime");
-  const roster = typeof bots.getPlanningRoster === "function" ? bots.getPlanningRoster() : bots.listBots();
-  // Bots in local: docked or in space, by their presence or their character record.
-  const characters = require("../character/characterState");
-  const inSystem = (bot) => positive((space.getBotPresenceInfo(bot) || {}).solarSystemID) === systemID ||
-    positive((characters.getCharacterRecord(positive(bot.characterID)) || {}).solarSystemID) === systemID;
-  const candidates = roster.filter(inSystem);
+  const candidates = botsInSystem(systemID);
   if (!candidates.length) return;
+  const local = log.slice(0, -1);
   // A bot named in the message answers, outside the per-system limit.
   const text = String(event.message || "").toLowerCase();
   const named = text.length >= 3 && candidates.find((bot) => {
@@ -146,14 +155,35 @@ function onLocalMessage(event) {
     return (name.length >= 3 && text.includes(name)) || (first.length >= 4 && new RegExp(`\\b${first}\\b`).test(text));
   });
   if (named) {
-    require("./playerBotChatRuntime").onMentioned(named, { authorCharacterID: authorID, message: event.message }).catch(() => {});
+    require("./playerBotChatRuntime").onMentioned(named, { authorCharacterID: authorID, message: event.message, local }).catch(() => {});
     return;
   }
   if (Date.now() - Number(state.lastReplyBySystem.get(systemID) || 0) < REPLY_EVERY_MS) return;
   state.lastReplyBySystem.set(systemID, Date.now());
   const bot = candidates[Math.floor(Math.random() * candidates.length)];
   require("./playerBotChatRuntime")._testing.said.delete(positive(bot.characterID));
-  require("./playerBotChatRuntime").onPlayerLocal(bot, { authorCharacterID: authorID, message: event.message }).catch(() => {});
+  require("./playerBotChatRuntime").onPlayerLocal(bot, { authorCharacterID: authorID, message: event.message, local }).catch(() => {});
+}
+
+// Bots in each system, docked or in space, rebuilt at most every 5 s instead
+// of searching the whole roster on every local message.
+const SYSTEM_INDEX_MS = 5_000;
+let systemIndex = { at: 0, bySystem: new Map() };
+function botsInSystem(systemID) {
+  if (Date.now() - systemIndex.at > SYSTEM_INDEX_MS) {
+    const bots = require("./playerBotRuntime");
+    const characters = require("../character/characterState");
+    const roster = typeof bots.getPlanningRoster === "function" ? bots.getPlanningRoster() : bots.listBots();
+    const bySystem = new Map();
+    for (const bot of roster) {
+      const where = positive((characters.getCharacterRecord(positive(bot.characterID)) || {}).solarSystemID);
+      if (!where) continue;
+      if (!bySystem.has(where)) bySystem.set(where, []);
+      bySystem.get(where).push(bot);
+    }
+    systemIndex = { at: Date.now(), bySystem };
+  }
+  return systemIndex.bySystem.get(positive(systemID)) || [];
 }
 
 // A player wrote to a bot in a private conversation.
@@ -296,8 +326,14 @@ async function flush() {
       setBrainOnline(false);
     }
   } finally {
-    for (const event of batch) settle(event.id, null);
+    // Lines still being written stay waiting (until LINE_WAIT_MS); the rest
+    // of the batch is done.
+    for (const event of batch) if (event.type !== "line" || state.brainOnline === false || state.failures) settle(event.id, null);
     state.inFlight = false;
+    if (state.waiting.size && enabled()) {
+      if (!state.queue.some((event) => event.type === "poll")) state.queue.push({ id: state.nextID++, type: "poll", at: Date.now() });
+      if (!state.timer) { state.timer = setTimeout(() => { state.timer = null; flush().catch(() => {}); }, POLL_MS); if (state.timer.unref) state.timer.unref(); }
+    }
     if (state.queue.length) schedule();
   }
 }

@@ -74,7 +74,7 @@ services:
       EVEJS_SCHEDULER_MAX_CONCURRENT_DISPATCH: ${EVEJS_SCHEDULER_MAX_CONCURRENT_DISPATCH:-24}
       # Playerbots brain (addons/playerbots/brain): empty URL turns it off.
       EVEJS_PLAYER_BOTS_BRAIN_URL: ${EVEJS_PLAYER_BOTS_BRAIN_URL:-}
-      EVEJS_PLAYER_BOTS_BRAIN_CHAT_WAIT_MS: ${EVEJS_PLAYER_BOTS_BRAIN_CHAT_WAIT_MS:-9000}
+      EVEJS_PLAYER_BOTS_BRAIN_CHAT_WAIT_MS: ${EVEJS_PLAYER_BOTS_BRAIN_CHAT_WAIT_MS:-30000}
 
   # The bots' brain: talks to an Ollama model (local or on another machine,
   # e.g. Open WebUI's /ollama proxy) so chat and decisions run off-server.

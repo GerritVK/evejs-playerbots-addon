@@ -950,7 +950,8 @@ function oreVolume(typeID) {
   return Number(type && type.volume) || 0;
 }
 
-function observeLiveMiningTrip(bot, delivered, elapsedMs) {
+function observeLiveMiningTrip(bot, delivered, elapsedMs, systemID = 0) {
+  try { if (systemID) require("./playerBotSimJobRuntime").observeLive("mining", systemID, { seconds: elapsedMs / 1000 }); } catch (_) { /* learning only */ }
   try {
     const m3 = Object.entries(delivered).reduce((sum, [typeID, units]) => sum + oreVolume(typeID) * Number(units), 0);
     const fidelity = require("./playerBotFidelityRuntime");
@@ -973,7 +974,9 @@ function startSimulatedMiningTrip(operation, bot, belt) {
   if (!plan) return null;
   const now = Date.now();
   operation.beltID = Number(belt.itemID);
-  operation.simTrip = { startedAt: now, endsAt: now + plan.durationMs, ore: plan.ore, shipID: Number(character.shipID) || 0 };
+  let lost = false;
+  try { lost = require("./playerBotSimJobRuntime").plan("mining", stationSystemID(operation.homeStationID)).lost; } catch (_) { lost = false; }
+  operation.simTrip = { startedAt: now, endsAt: now + plan.durationMs, ore: plan.ore, shipID: Number(character.shipID) || 0, lost };
   operation.stage = "sim-mining";
   record(operation, `Trip ${operation.trips + 1} to asteroid belt ${operation.beltID} is simulated (no player nearby): about ${Math.round(plan.m3)} m³ over ${Math.round(plan.durationMs / 60_000)} min.`);
   saveOperation(operation);
@@ -990,6 +993,17 @@ function finishSimulatedMiningTrip(operation, bot) {
     return { delayMs: Math.min(Number(sim.endsAt) - now, 60_000) };
   }
   delete operation.simTrip;
+  const jobs = require("./playerBotSimJobRuntime");
+  if (sim && sim.lost && !promoted) {
+    jobs.noteSimulated("mining", systemID, { lost: true, durationMs: Number(sim.endsAt) - Number(sim.startedAt) });
+    // Paper losses settle in the background; the pilot starts a new trip.
+    jobs.paperLoss(bot, { systemID, reason: "mining" }).catch(() => {});
+    operation.stage = "undock";
+    record(operation, "Lost the ship while mining (simulated); the replacement is in the hangar. Starting a new trip.");
+    saveOperation(operation);
+    return { delayMs: STEP_DELAY_MS };
+  }
+  if (sim) jobs.noteSimulated("mining", systemID, { durationMs: Number(sim.endsAt) - Number(sim.startedAt) });
   const span = Math.max(1, Number(sim && sim.endsAt) - Number(sim && sim.startedAt));
   const ore = sim ? fidelity.portion(sim.ore, (now - Number(sim.startedAt)) / span) : {};
   const character = getCharacterRecord(bot.characterID) || {};
@@ -1455,7 +1469,7 @@ async function advanceMining(operation, bot) {
     if (operation.simulatedTrip) {
       delete operation.simulatedTrip;
     } else if (!operation.shipLost && Number(operation.tripStartedAt) > 0) {
-      observeLiveMiningTrip(bot, delivered, Date.now() - Number(operation.tripStartedAt));
+      observeLiveMiningTrip(bot, delivered, Date.now() - Number(operation.tripStartedAt), stationSystemID(operation.homeStationID));
     }
     operation.trips += 1;
     operation.miningCargoSnapshot = {};
