@@ -1,5 +1,14 @@
 "use strict";
 
+let fitDoctrinesMod;
+function fitDoctrines() {
+  if (fitDoctrinesMod === undefined) {
+    try { fitDoctrinesMod = require("./playerBotFitDoctrines") || null; }
+    catch (_) { fitDoctrinesMod = null; }
+  }
+  return fitDoctrinesMod;
+}
+
 // Called only at the ENGAGEMENT-SEAM markers. Set EVEJS_PLAYER_BOTS_ENGAGEMENT=0
 // to use the original host paths, including the independent surface-distance fix.
 const REQUIRED = {
@@ -344,6 +353,12 @@ function createRuntime({ dependencies, now = Date.now, env = process.env } = {})
     }
   }
   function handles(seam, operation, bot, playerTarget = false) {
+    if (!dependencies && fitDoctrines()) {
+      try {
+        const attached = require("./playerBotSpaceRuntime").getActorSpace(bot);
+        if (fitDoctrines().isArmedOrCarrier(bot, attached?.entity)) return false;
+      } catch (_) {}
+    }
     if (seam === "C" || seam === "D") {
       return operation?.kind === "combat" && !operation.siteInstanceID && !operation.miningEscortGroupKey &&
         (operation.mode === "war" || operation.mode === "nullsec-conflict" ||

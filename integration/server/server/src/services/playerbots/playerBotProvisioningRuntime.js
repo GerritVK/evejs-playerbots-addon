@@ -14,9 +14,10 @@ const TABLE = "playerBots";
 const PROVISIONING_PATH = "/_provisioning";
 // v16 also trains bot corporation founders for 300 member slots per shard.
 // v17 trains trade specialists to fly their race's hauler line up to the Jump
-// Freighter. The v3 random profile roll stays stable and migrations only
-// raise skills.
-const SKILL_PROFILE_VERSION = 17;
+// Freighter. v18 adds subcapital hull and weapon skills across all five combat
+// doctrines. The v3 random profile roll stays stable and migrations only raise
+// skills.
+const SKILL_PROFILE_VERSION = 18;
 const SKILL_PROFILE_ROLL_VERSION = 3;
 const DEFAULT_STARTING_CAPITAL = 1_000_000_000;
 const DEFAULT_OPENING_WALLET_BALANCE = 100_000;
@@ -295,11 +296,13 @@ function getConfiguredCapital() {
 }
 
 async function provisionRoster(bots = []) {
+  const { yieldToEventLoop } = require("./playerBotWorkBudget");
   const state = readState();
   const capital = getConfiguredCapital();
   const summary = { capitalGrants: 0, traderCapitalGrants: 0, skillProfiles: 0, skillsRaised: 0, corporationLimitsRaised: 0 };
   const traderCapital = getConfiguredTraderCapital();
   let dirty = false;
+  let provisionedCount = 0;
   for (const bot of bots) {
     const key = String(bot.characterID);
     const entry = state.bots[key] || {};
@@ -350,7 +353,9 @@ async function provisionRoster(bots = []) {
       }
     }
     state.bots[key] = entry;
+    if (++provisionedCount % 16 === 0) await yieldToEventLoop();
   }
+  await yieldToEventLoop();
   try {
     summary.corporationLimitsRaised = reconcileManagedCorporationMemberLimits(bots);
   } catch (error) {

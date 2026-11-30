@@ -1,5 +1,14 @@
 "use strict";
 
+let fitDoctrinesMod;
+function fitDoctrines() {
+  if (fitDoctrinesMod === undefined) {
+    try { fitDoctrinesMod = require("./playerBotFitDoctrines") || null; }
+    catch (_) { fitDoctrinesMod = null; }
+  }
+  return fitDoctrinesMod;
+}
+
 // Autonomous work assignment. Connected pilots receive durable jobs, with
 // capacity-paused work and new assignments processed in bounded waves.
 
@@ -161,7 +170,7 @@ function listQueuedColonySetupAssignments(characterIDs = null) {
   return result;
 }
 
-function saveState(state) {
+function saveState(state, options = {}) {
   // Migrate any legacy map into independent rows before replacing the old
   // director record. This keeps status across upgrades while making future
   // per-pilot saves constant-size.
@@ -179,8 +188,51 @@ function saveState(state) {
   delete state.bots;
   const result = repo.write(TABLE, DIRECTOR_PATH, state);
   if (!result.success) throw new Error(result.errorMsg || "PLAYERBOT_DIRECTOR_WRITE_FAILED");
+  if (options && options.flush === false) return state;
   const flush = repo.flushTableSync(TABLE);
   if (!flush || flush.success !== true) throw new Error(flush && flush.errorMsg || "PLAYERBOT_DIRECTOR_FLUSH_FAILED");
+  return state;
+}
+
+async function flushDirectorTableDurable() {
+  if (typeof process === "undefined" || !process.env || process.env.EVEJS_MOD_EVEJS_PLAYERBOTS_DURABLE_ASYNC_FLUSH !== "0") {
+    let durableFlush = null;
+    if (repo && typeof repo.flushTableDurable === "function") {
+      durableFlush = (table) => repo.flushTableDurable(table);
+    } else if (repo && repo.domain === "service:playerbots") {
+      try {
+        const persistenceWorker = require("../../gameStore/persistenceWorker");
+        const gameStore = require("../../gameStore");
+        if (
+          persistenceWorker &&
+          typeof persistenceWorker.isEnabled === "function" &&
+          persistenceWorker.isEnabled() === true &&
+          gameStore &&
+          typeof gameStore.flushTableDurable === "function"
+        ) {
+          durableFlush = (table) => gameStore.flushTableDurable(table);
+        }
+      } catch (_) {
+        durableFlush = null;
+      }
+    }
+    if (durableFlush) {
+      const flush = await durableFlush(TABLE);
+      if (!flush || flush.success !== true) {
+        throw new Error((flush && flush.errorMsg) || "PLAYERBOT_DIRECTOR_FLUSH_FAILED");
+      }
+      return;
+    }
+  }
+  const flush = repo.flushTableSync(TABLE);
+  if (!flush || flush.success !== true) {
+    throw new Error((flush && flush.errorMsg) || "PLAYERBOT_DIRECTOR_FLUSH_FAILED");
+  }
+}
+
+async function saveStateDurable(state) {
+  saveState(state, { flush: false });
+  await flushDirectorTableDurable();
   return state;
 }
 
@@ -211,6 +263,46 @@ function setEnabled(enabled) {
   return state;
 }
 
+function peekDirectorOperation(operationRuntime, characterID) {
+  if (!operationRuntime) return null;
+  if (typeof operationRuntime.peekOperation === "function") {
+    return operationRuntime.peekOperation(characterID);
+  }
+  return typeof operationRuntime.getOperation === "function"
+    ? operationRuntime.getOperation(characterID)
+    : null;
+}
+
+function getDirectorUpgradeMinBalance(operationRuntime, bot, rung) {
+  if (operationRuntime && typeof operationRuntime.getRequiredUpgradeBalance === "function") {
+    return operationRuntime.getRequiredUpgradeBalance(rung, bot);
+  }
+  return Math.max(0, Number(rung && rung.minBalance) || 0);
+}
+
+function peekDirectorCycle(cycleRuntime, characterID) {
+  if (!cycleRuntime) return null;
+  if (typeof cycleRuntime.peekCycle === "function") {
+    return cycleRuntime.peekCycle(characterID);
+  }
+  return typeof cycleRuntime.getCycle === "function"
+    ? cycleRuntime.getCycle(characterID)
+    : null;
+}
+
+function prewarmDirectorWorkerCaches() {
+  try {
+    const pool = typeof globalThis !== "undefined" ? globalThis[Symbol.for("evejs.playerbots.computePool.v1")] : null;
+    if (!pool || typeof pool.isEnabled !== "function" || !pool.isEnabled()) return;
+    const tradeRun = require("./playerBotTradeRunRuntime");
+    if (tradeRun && typeof tradeRun.prewarmHubPlans === "function") {
+      tradeRun.prewarmHubPlans();
+    }
+  } catch (_) {
+    // Best-effort worker prewarm; synchronous planning stays intact.
+  }
+}
+
 function isBusy(characterID) {
   if (require("./playerBotLocalDefenseAdapter").hasLease(characterID)) return true;
   // A bot a fleet commander has put on fleet duty takes no director work,
@@ -221,7 +313,7 @@ function isBusy(characterID) {
   const interruptions = require("./playerBotInterruptRuntime");
   if (interruptions.isBusy(characterID) || interruptions.hasPending(characterID)) return true;
   const operations = require("./playerBotOperationRuntime");
-  const operation = operations.getOperation(characterID);
+  const operation = typeof operations.peekOperation === "function" ? operations.peekOperation(characterID) : operations.getOperation(characterID);
   const retryableColonyReview = operation && operation.kind === "colony" &&
     operation.status === "review" && operation.stage === "planting" &&
     !operation.pending && Number(operation.automaticRecoveryCount || 0) < 1 &&
@@ -243,12 +335,14 @@ function isBusy(characterID) {
     !["combat", "sovereignty", "alliance-courier", "fleet-attack", "fleet-duty"].includes(operation?.kind) &&
     !(operation?.kind === "pi-collect" && (Number(operation.containerID) > 0 || operation.exportAttempt));
   if (headquartersNeeded) return false;
-  const cycle = require("./playerBotIndustryCycleRuntime").getCycle(characterID);
+  const cycles = require("./playerBotIndustryCycleRuntime");
+  const cycle = typeof cycles.peekCycle === "function" ? cycles.peekCycle(characterID) : cycles.getCycle(characterID);
   // A review cycle is frozen for financial reconciliation, but it must not
   // freeze the pilot itself. The director may assign a different safe job;
   // startCycle still refuses to overwrite the unresolved review.
   return Boolean(cycle && (["active", "holding"].includes(cycle.status) || cycle.pending ||
-    cycle.loadSheddingPaused === true));
+    cycle.loadSheddingPaused === true ||
+    (String(cycle.status || "").toLowerCase() === "review" && Number(cycle.jobID) > 0)));
 }
 
 function industryCycleNeedsManualReview(cycle) {
@@ -281,16 +375,16 @@ function shouldResetLegacyWarSpecialtyCooldown(bot, assignment) {
 
 function shouldResetStaleNoWorkCooldown(bot, assignment, cycle) {
   if (!bot || !assignment || Number(assignment.cooldownUntil || 0) <= Date.now()) return false;
-  if (bot.specialty === "industry" && cycle && cycle.status === "review" && !cycle.pending) return true;
   const message = String(assignment.lastMessage || "");
   if ((bot.specialty === "security" || bot.specialty === "piracy") &&
       assignment.lastAssignment === "combat" &&
       /no suitable local patrol site|no local asteroid belt is available|no reachable (?:null-sec pirate region|online legal war opponent|combat anomaly)/i.test(message)) {
     return true;
   }
-  return bot.specialty === "industry" && assignment.lastAssignment === "sell" &&
+  return bot.specialty === "industry" &&
     cycle && ["review", "blocked"].includes(String(cycle.status || "").toLowerCase()) &&
-    !cycle.pending && /is in industry cycle .*; stop it first\./i.test(message);
+    !cycle.pending && !Number(cycle.jobID) &&
+    /is in industry cycle .*; stop it first\./i.test(message);
 }
 
 function isCombatOpportunityUnavailable(result) {
@@ -685,12 +779,10 @@ function shouldQueueUpgradeForMarketCapacity(operation, residentCount, incomingC
 }
 
 function shouldRetargetUpgradeMarket(operation) {
-  // A capsule-recovery purchase can discover regional hull stock only after
-  // querying the live market at its first destination. Keep that verified
-  // source station sticky; the package planner can otherwise send the pilot
-  // back to an empty hub before the finite recovery trip reaches the offer.
-  return !(operation && operation.capsuleRecovery === true &&
-    Number(operation.sourceStationID) > 0);
+  // A live purchase has identified the hull source. All upgrades must
+  // retain it, including ordinary pilots already carrying their kit.
+  return !(operation && (operation.modulesInTransit ||
+    Number(operation.sourceStationID) > 0));
 }
 
 function countUpgradeMarketArrivals(entries, botSystemIDs, humanControlledBotIDs = new Set()) {
@@ -731,7 +823,23 @@ function enforceUpgradeMarketArrivalLimit(options = {}) {
   const botsByID = new Map(playerBots.map((bot) => [Number(bot.characterID), bot]));
   const botSystemIDs = new Map(playerBots.map((bot) => [Number(bot.characterID), BOT_CAPACITY.getBotSystemID(bot)]));
   const humanControlledBotIDs = BOT_CAPACITY.getHumanControlledBotIDs(playerBots);
-  const residentCounts = countBotRosterBySystem(botSystemIDs, humanControlledBotIDs);
+  let isConnectedForMarket = null;
+  try {
+    const spaceRuntime = require("./playerBotSpaceRuntime");
+    if (spaceRuntime && typeof spaceRuntime.isBotConnectedForWork === "function") {
+      isConnectedForMarket = (id) => spaceRuntime.isBotConnectedForWork(id, playerBots);
+    }
+  } catch (_) {
+    isConnectedForMarket = null;
+  }
+  const marketBotSystemIDs = new Map();
+  for (const [id, sysID] of botSystemIDs) {
+    const rosterBot = botsByID.get(Number(id));
+    if (rosterBot && rosterBot.connected === false) continue;
+    if (isConnectedForMarket && !isConnectedForMarket(Number(id))) continue;
+    marketBotSystemIDs.set(id, sysID);
+  }
+  const residentCounts = countBotRosterBySystem(marketBotSystemIDs, humanControlledBotIDs);
   const incoming = new Map();
   const limit = BOT_CAPACITY.getMaxAutonomousBotsPerSystem();
   const upgrades = (typeof operationRuntime.listActiveOperationRecords === "function"
@@ -745,10 +853,16 @@ function enforceUpgradeMarketArrivalLimit(options = {}) {
     const characterID = Number(operation.characterID) || 0;
     const bot = botsByID.get(characterID);
     if (!bot) continue;
-    if (options.skipRetarget !== true && shouldRetargetUpgradeMarket(operation) &&
+    const sourceStationID = Number(operation.sourceStationID) || 0;
+    const restoreSource = Number.isSafeInteger(sourceStationID) && sourceStationID > 0 &&
+      sourceStationID !== Number(operation.marketStationID);
+    if (options.skipRetarget !== true && (restoreSource || shouldRetargetUpgradeMarket(operation)) &&
         Number(operation.spent) <= 0 && !operation.pending && !Number(operation.newShipID) &&
         ["to-market", "buy"].includes(operation.stage)) {
-      const destinationStationID = operationRuntime.findUpgradeMarketStation(bot, operation);
+      // Repair a destination overwritten by the old global pass once.
+      // The next normal navigation step resumes toward the real source.
+      const destinationStationID = restoreSource ? sourceStationID :
+        operationRuntime.findUpgradeMarketStation(bot, operation);
       if (destinationStationID && Number(destinationStationID) !== Number(operation.marketStationID)) {
         const change = operationRuntime.retargetUnpurchasedUpgrade(characterID, destinationStationID);
         if (change.success && !change.unchanged) {
@@ -933,7 +1047,10 @@ function isColonySetupEntry(entry) {
   const work = entry.work || {};
   const planetID = Number(work.planetID) || 0;
   if (!planetID) return true;
-  return !require("../planet/planetRuntimeStore").getColony(planetID, Number(entry.characterID));
+  const planets = require("../planet/planetRuntimeStore");
+  return !(typeof planets.hasColony === "function"
+    ? planets.hasColony(planetID, Number(entry.characterID))
+    : planets.getColony(planetID, Number(entry.characterID)));
 }
 
 function countActiveColonySetups(entries) {
@@ -1031,7 +1148,7 @@ function resumeCapacityQueuedWork(options = {}) {
 function hasActiveWork(characterID) {
   const operation = require("./playerBotOperationRuntime").getOperation(characterID);
   if (operation && ["active", "holding"].includes(operation.status)) return true;
-  const cycle = require("./playerBotIndustryCycleRuntime").getCycle(characterID);
+  const cycle = peekDirectorCycle(require("./playerBotIndustryCycleRuntime"), characterID);
   return Boolean(cycle && ["active", "holding"].includes(cycle.status));
 }
 
@@ -1192,9 +1309,9 @@ function chooseMiningEscortAssignment(bot) {
   const earnedProfit = require("./playerBotCorpEconomyRuntime").getCumulativeNetProfit(bot).reinvestableProfit;
   const upgradeReady = upgrade &&
     Number(upgrade.maxSiteDifficulty) >= Number(request.requiredTier) &&
-    balance >= Number(upgrade.minBalance) &&
+    balance >= getDirectorUpgradeMinBalance(operations, bot, upgrade) &&
     (upgrade.replenishOnly === true || earnedProfit >= (Number(upgrade.minEarnedProfit) || 0)) &&
-    !upgradeCoolingDown(operations.getOperation(bot.characterID));
+    !upgradeCoolingDown(peekDirectorOperation(operations, bot.characterID));
   if (!upgradeReady) return null;
   return {
     kind: "upgrade",
@@ -1239,8 +1356,15 @@ function gateCampWanted(bot, operations) {
 const TRADE_RUN_COOLDOWN_MS = 30 * 60 * 1000;
 function chooseTradeAssignment(bot, options, balance, operations) {
   const upgrade = typeof operations.nextShipUpgrade === "function" ? operations.nextShipUpgrade(bot, "trade") : null;
-  const lastOperation = typeof operations.getOperation === "function" ? operations.getOperation(bot.characterID) : null;
-  if (options.skipUpgrade !== true && upgrade && balance >= Number(upgrade.minBalance) &&
+  const lastOperation = typeof operations.peekOperation === "function"
+    ? operations.peekOperation(bot.characterID)
+    : (typeof operations.getOperation === "function" ? operations.getOperation(bot.characterID) : null);
+  const minUpgradeBalance = upgrade
+    ? (typeof operations.getRequiredUpgradeBalance === "function"
+      ? operations.getRequiredUpgradeBalance(upgrade, bot)
+      : (Number(upgrade.minBalance) || 0))
+    : 0;
+  if (options.skipUpgrade !== true && upgrade && balance >= minUpgradeBalance &&
       !upgradeCoolingDown(lastOperation)) {
     return {
       kind: "upgrade",
@@ -1270,9 +1394,7 @@ function chooseMiningAssignment(bot, options = {}) {
     if (options.prioritizeProductiveWork === true &&
         ["security", "piracy"].includes(bot.specialty) &&
         operations.hasRoleShipFit(bot, bot.specialty)) {
-      const current = typeof operations.getOperation === "function"
-        ? operations.getOperation(bot.characterID)
-        : null;
+      const current = peekDirectorOperation(operations, bot.characterID);
       return combatCoolingDown(current)
         ? null
         : { kind: "combat", mode: bot.specialty };
@@ -1291,10 +1413,8 @@ function chooseMiningAssignment(bot, options = {}) {
       ? Number(require("./playerBotCorpEconomyRuntime").getCumulativeNetProfit(bot).reinvestableProfit) || 0
       : 0;
     const hasEarnedProfit = upgrade && (upgrade.replenishOnly === true || earnedProfit >= minimumProfit);
-    if (upgrade && hasEarnedProfit && balance >= (Number(upgrade.minBalance) || 0) &&
-        !upgradeCoolingDown(typeof operations.getOperation === "function"
-          ? operations.getOperation(bot.characterID)
-          : null)) {
+    if (upgrade && hasEarnedProfit && balance >= getDirectorUpgradeMinBalance(operations, bot, upgrade) &&
+        !upgradeCoolingDown(peekDirectorOperation(operations, bot.characterID))) {
       return {
         kind: "upgrade",
         role: "mining",
@@ -1320,13 +1440,13 @@ function chooseStructureMaintenanceAssignment(bot, plan, operations, options = {
   }
   if (options.skipUpgrade === true) return null;
   const upgrade = operations.nextShipUpgrade(bot, "logistics");
-  if (!upgrade || upgradeCoolingDown(operations.getOperation(bot.characterID))) return null;
+  if (!upgrade || upgradeCoolingDown(peekDirectorOperation(operations, bot.characterID))) return null;
   const balance = Number(getCharacterWallet(bot.characterID)?.balance) || 0;
   const earnedProfit = Number(require("./playerBotCorpEconomyRuntime")
     .getCumulativeNetProfit(bot).reinvestableProfit) || 0;
   const canUseSeed = typeof structureRuntime.canFundStructureLogisticsUpgradeWithSeedCapital === "function" &&
     structureRuntime.canFundStructureLogisticsUpgradeWithSeedCapital(bot, upgrade.minBalance);
-  if (balance < Number(upgrade.minBalance) ||
+  if (balance < getDirectorUpgradeMinBalance(operations, bot, upgrade) ||
       (earnedProfit < Number(upgrade.minBalance) && !canUseSeed)) return null;
   return {
     kind: "upgrade",
@@ -1337,8 +1457,11 @@ function chooseStructureMaintenanceAssignment(bot, plan, operations, options = {
 }
 
 function chooseAssignment(bot, options = {}) {
+  try { fitDoctrines()?.tickDirectorPilot(bot); } catch (_) {}
   const balance = Number(getCharacterWallet(bot.characterID)?.balance) || 0;
   const operations = require("./playerBotOperationRuntime");
+  const peekDirectorOperation = (rt, id) => !rt ? null : (typeof rt.peekOperation === "function" ? rt.peekOperation(id) : (typeof rt.getOperation === "function" ? rt.getOperation(id) : null));
+  const peekDirectorCycle = (rt, id) => !rt ? null : (typeof rt.peekCycle === "function" ? rt.peekCycle(id) : (typeof rt.getCycle === "function" ? rt.getCycle(id) : null));
   const escortAssignment = chooseMiningEscortAssignment(bot);
   if (escortAssignment) return escortAssignment;
   const structureRuntime = require("./playerBotStructureRuntime");
@@ -1364,10 +1487,10 @@ function chooseAssignment(bot, options = {}) {
     const earnedProfit = logisticsUpgrade
       ? Number(require("./playerBotCorpEconomyRuntime").getCumulativeNetProfit(bot).reinvestableProfit) || 0
       : 0;
-    const canFundLogistics = logisticsUpgrade && balance >= Number(logisticsUpgrade.minBalance) &&
+    const canFundLogistics = logisticsUpgrade && balance >= getDirectorUpgradeMinBalance(operations, bot, logisticsUpgrade) &&
       (earnedProfit >= Number(logisticsUpgrade.minBalance) ||
         structureRuntime.canFundStructureLogisticsUpgradeWithSeedCapital?.(bot, logisticsUpgrade.minBalance)) &&
-      !upgradeCoolingDown(operations.getOperation(bot.characterID));
+      !upgradeCoolingDown(peekDirectorOperation(operations, bot.characterID));
     const headquartersAssignment = chooseHeadquartersAssignment({
       hasOwnedStructure: false,
       structurePackage: packageItem,
@@ -1413,7 +1536,7 @@ function chooseAssignment(bot, options = {}) {
         balanceOverride: Math.min(balanceLimit, balance + Number(warSupport && warSupport.availableBudget || 0)),
       });
       if (warSupport && upgrade && balance >= Number(upgrade.minBalance) &&
-          !upgradeCoolingDown(operations.getOperation(bot.characterID))) {
+          !upgradeCoolingDown(peekDirectorOperation(operations, bot.characterID))) {
         return {
           kind: "upgrade",
           role: "security",
@@ -1425,7 +1548,7 @@ function chooseAssignment(bot, options = {}) {
       // Mobilization also covers the declaration wait. Training/fitting may
       // proceed then, but patrols require a live war and the normal cooldown.
       if (require("../corporation/warRuntimeState").hasActiveWarForCharacter(bot.characterID) &&
-          !combatCoolingDown(operations.getOperation(bot.characterID)) &&
+          !combatCoolingDown(peekDirectorOperation(operations, bot.characterID)) &&
           operations.hasRoleShipFit(bot, "security")) return { kind: "combat", mode: "war" };
     }
   }
@@ -1451,9 +1574,9 @@ function chooseAssignment(bot, options = {}) {
       typeof structureRuntime.canFundStructureLogisticsUpgradeWithSeedCapital === "function" &&
       structureRuntime.canFundStructureLogisticsUpgradeWithSeedCapital(bot, logisticsUpgrade.minBalance);
     if (options.skipUpgrade !== true && logisticsUpgrade &&
-        balance >= Number(logisticsUpgrade.minBalance) &&
+        balance >= getDirectorUpgradeMinBalance(operations, bot, logisticsUpgrade) &&
         (earnedProfit >= Number(logisticsUpgrade.minBalance) || seedCapitalAvailable) &&
-        !upgradeCoolingDown(operations.getOperation(bot.characterID))) {
+        !upgradeCoolingDown(peekDirectorOperation(operations, bot.characterID))) {
       return {
         kind: "upgrade",
         role: "logistics",
@@ -1470,9 +1593,9 @@ function chooseAssignment(bot, options = {}) {
       const logisticsUpgrade = operations.nextShipUpgrade(bot, "logistics");
       const earnedProfit = require("./playerBotCorpEconomyRuntime").getCumulativeNetProfit(bot).reinvestableProfit;
       if (options.skipUpgrade !== true && logisticsUpgrade &&
-          balance >= Number(logisticsUpgrade.minBalance) &&
+          balance >= getDirectorUpgradeMinBalance(operations, bot, logisticsUpgrade) &&
           earnedProfit >= Number(logisticsUpgrade.minBalance) &&
-          !upgradeCoolingDown(operations.getOperation(bot.characterID))) {
+          !upgradeCoolingDown(peekDirectorOperation(operations, bot.characterID))) {
         return { kind: "upgrade", role: "logistics", marketStationID: operations.findUpgradeMarketStation(bot, logisticsUpgrade) };
       }
     } else {
@@ -1482,13 +1605,9 @@ function chooseAssignment(bot, options = {}) {
   // Expired sell orders return their unsold items to the source hangar. Scan
   // every owned station so a bot that has since undocked will bring the stock
   // back to the regional hub and relist it at the current market price.
-  const lastOperation = typeof operations.getOperation === "function"
-    ? operations.getOperation(bot.characterID)
-    : null;
+  const lastOperation = peekDirectorOperation(operations, bot.characterID);
   const cycleRuntime = require("./playerBotIndustryCycleRuntime");
-  const lastCycle = typeof cycleRuntime.getCycle === "function"
-    ? cycleRuntime.getCycle(bot.characterID)
-    : null;
+  const lastCycle = peekDirectorCycle(cycleRuntime, bot.characterID);
   const marketCapacityRetryCoolingDown = marketOrderCapacityCoolingDown(lastOperation) ||
     marketOrderCapacityCoolingDown(lastCycle && {
       status: lastCycle.status,
@@ -1501,7 +1620,8 @@ function chooseAssignment(bot, options = {}) {
   if (returnedStockStationID && !marketCapacityRetryCoolingDown) {
     return { kind: "sell", originStationID: returnedStockStationID };
   }
-  const expiredCorporateOutput = typeof cycleRuntime.findExpiredCorporateOutput === "function"
+  const expiredCorporateOutput = !industryCycleNeedsManualReview(lastCycle) &&
+    typeof cycleRuntime.findExpiredCorporateOutput === "function"
     ? cycleRuntime.findExpiredCorporateOutput(bot)
     : null;
   if (expiredCorporateOutput && !marketCapacityRetryCoolingDown) {
@@ -1545,8 +1665,8 @@ function chooseAssignment(bot, options = {}) {
     : 0;
   const combatUpgradeEarned = upgrade && (upgrade.replenishOnly === true ||
     earnedProfit >= (Number(upgrade.minEarnedProfit) || 0) || Boolean(warShipSupport));
-  if (options.skipUpgrade !== true && upgrade && balance >= upgrade.minBalance && combatUpgradeEarned &&
-      !upgradeCoolingDown(operations.getOperation(bot.characterID))) {
+  if (options.skipUpgrade !== true && upgrade && balance >= getDirectorUpgradeMinBalance(operationRuntime, bot, upgrade) && combatUpgradeEarned &&
+      !upgradeCoolingDown(peekDirectorOperation(operations, bot.characterID))) {
     return {
       kind: "upgrade",
       role,
@@ -1566,16 +1686,16 @@ function chooseAssignment(bot, options = {}) {
     if (bot.specialty === "security" && !atWar) {
       const conflicts = require("./playerBotNullsecConflictRuntime");
       const conflict = conflicts.findNearestConflictBase(bot);
-      if (conflict.success && (!combatCoolingDown(operations.getOperation(bot.characterID)) ||
+      if (conflict.success && (!combatCoolingDown(peekDirectorOperation(operations, bot.characterID)) ||
           conflicts.hasOnlineConflictOpponent(bot, conflict.systemID))) {
         return { kind: "combat", mode: "nullsec-conflict" };
       }
     }
     if (bot.specialty === "security" && gateCampWanted(bot, operations) &&
-        !combatCoolingDown(operations.getOperation(bot.characterID))) {
+        !combatCoolingDown(peekDirectorOperation(operations, bot.characterID))) {
       return { kind: "combat", mode: "gate-camp" };
     }
-    if (combatCoolingDown(operations.getOperation(bot.characterID))) return chooseMiningAssignment(bot, options);
+    if (combatCoolingDown(peekDirectorOperation(operations, bot.characterID))) return chooseMiningAssignment(bot, options);
     return { kind: "combat", mode: atWar ? "war" : bot.specialty };
   }
   if (bot.specialty === "sovereignty") {
@@ -1637,6 +1757,13 @@ function isProductiveAssignment(assignment) {
 }
 
 async function runDirectorInternal(bots = [], options = {}) {
+  let flushOperations = null;
+  let flushCycles = null;
+  try { flushOperations = require("./playerBotOperationRuntime"); } catch (_) { flushOperations = null; }
+  try { flushCycles = require("./playerBotIndustryCycleRuntime"); } catch (_) { flushCycles = null; }
+  if (flushOperations && typeof flushOperations.beginFlushBatch === "function") flushOperations.beginFlushBatch();
+  if (flushCycles && typeof flushCycles.beginFlushBatch === "function") flushCycles.beginFlushBatch();
+  try {
   const summary = { enabled: isEnabled(), active: 0, assigned: 0, mine: 0, industry: 0, upgrade: 0,
     sell: 0, "trade-run": 0, "order-courier": 0, "order-build": 0, "alliance-courier": 0, "structure-procurement": 0, "structure-deployment": 0, "structure-core-install": 0, "structure-service-provision": 0, colony: 0,
     "alliance-founding": 0, combat: 0, "agent-mission": 0, sovereignty: 0, relocate: 0, activeRelocations: 0,
@@ -1688,7 +1815,17 @@ async function runDirectorInternal(bots = [], options = {}) {
         `[PlayerBots] Released ${releasedUpgradeWaiters} unavailable ship-upgrade waits so those bots can resume productive work.`,
       );
     }
+    if (flushCycles && typeof flushCycles.reconcileCompletedDoneCycles === "function") {
+      const repairedCycles = flushCycles.reconcileCompletedDoneCycles();
+      if (Number(repairedCycles && repairedCycles.repaired) > 0) {
+        summary.reconciledDoneIndustryCycles = Number(repairedCycles.repaired);
+        require("../../utils/logger").info(
+          `[PlayerBots] Reconciled ${repairedCycles.repaired} industry cycle(s) stuck at stage done to completed.`,
+        );
+      }
+    }
   }
+  await budget.checkpoint();
   budget.switchStage("capacity");
   if (skipGlobalMaintenance) {
     humanCorporations = onlineHumanCorporationIDs();
@@ -1713,6 +1850,7 @@ async function runDirectorInternal(bots = [], options = {}) {
   } else {
     capacityState = enforceConcurrentWorkLimit();
   }
+  await budget.checkpoint();
   summary.active = capacityState.active;
   summary.capacityLimit = capacityState.limit;
   summary.perSystemCapacityLimit = capacityState.perSystemLimit;
@@ -1734,6 +1872,7 @@ async function runDirectorInternal(bots = [], options = {}) {
   }
   const resumedCapacityWork = resumeCapacityQueuedWork({ maxResumes: MAX_CAPACITY_RESUMES_PER_PASS });
   if (resumedCapacityWork.resumed > 0) activeWorkEntries = listActiveWorkEntries();
+  await budget.checkpoint();
   summary.active = resumedCapacityWork.active;
   summary.resumedForCapacity = resumedCapacityWork.resumed;
   summary.capacityQueued = resumedCapacityWork.queued;
@@ -1781,6 +1920,7 @@ async function runDirectorInternal(bots = [], options = {}) {
         `[PlayerBots] First-war mobilization reconciliation will retry: ${String(error && error.message || error).slice(0, 180)}.`,
       );
     }
+    await budget.checkpoint();
     try {
       const conflictWar = await require("./playerBotStructureConflictWarRuntime")
         .declareStructureConflictWar(allRosterBots, { humanControlledBotIDs });
@@ -1795,16 +1935,24 @@ async function runDirectorInternal(bots = [], options = {}) {
         `[PlayerBots] Structure-conflict war planning was skipped: ${String(error && error.message || error).slice(0, 180)}.`,
       );
     }
+    await budget.checkpoint();
     try {
       require("./playerBotWildfireRuntime").noteHumanPresence(require("../chat/sessionRegistry").getSessions());
     } catch (error) {
       require("../../utils/logger").debug(`[PlayerBots] Presence note skipped: ${error.message}`);
+    }
+    try {
+      const history = await require("./playerBotOperationRuntime").pruneOperationHistory();
+      if (history.removed) summary.operationHistoryPruned = history.removed;
+    } catch (error) {
+      require("../../utils/logger").warn(`[PlayerBots] Operation history upkeep will retry: ${error.message}`);
     }
     const siteUpkeep = require("./playerBotSiteUpkeepRuntime").runSiteUpkeepPass();
     if (siteUpkeep.purged) summary.universeSitesPruned = siteUpkeep.purged;
     if (siteUpkeep.error) {
       require("../../utils/logger").warn(`[PlayerBots] Universe site upkeep will retry: ${siteUpkeep.error}.`);
     }
+    await budget.checkpoint();
     try {
       const rivalryWar = await require("./playerBotStructureConflictWarRuntime")
         .declareRivalryWar(allRosterBots, { humanControlledBotIDs });
@@ -1819,6 +1967,7 @@ async function runDirectorInternal(bots = [], options = {}) {
         `[PlayerBots] Bot rivalry war planning was skipped: ${String(error && error.message || error).slice(0, 180)}.`,
       );
     }
+    await budget.checkpoint();
     // Old "EVEJS <specialty>" bot corporations get generated names (once).
     if (!legacyCorporationNamesChecked) {
       legacyCorporationNamesChecked = true;
@@ -1833,7 +1982,9 @@ async function runDirectorInternal(bots = [], options = {}) {
     // Upwell stations, and contested systems lead to a normal corporation war.
     try {
       const territory = require("./playerBotTerritoryClaimsRuntime");
-      const claimPass = territory.reconcileClaims(allRosterBots);
+      const claimPass = typeof territory.reconcileClaimsDurable === "function"
+        ? await territory.reconcileClaimsDurable(allRosterBots)
+        : territory.reconcileClaims(allRosterBots);
       if (claimPass.claimed) summary.territoryClaimsMade = claimPass.claimed;
       if (claimPass.dropped) summary.territoryClaimsDropped = claimPass.dropped;
       const territoryWar = await territory.declareTerritoryWars(allRosterBots, { humanControlledBotIDs });
@@ -1848,6 +1999,7 @@ async function runDirectorInternal(bots = [], options = {}) {
         `[PlayerBots] Territory war planning was skipped: ${String(error && error.message || error).slice(0, 180)}.`,
       );
     }
+    await budget.checkpoint();
     // Corporations attacked again and again declare war on the aggressor.
     try {
       const grievanceWar = await require("./playerBotGrievanceRuntime")
@@ -1858,12 +2010,19 @@ async function runDirectorInternal(bots = [], options = {}) {
         `[PlayerBots] Grievance war planning was skipped: ${String(error && error.message || error).slice(0, 180)}.`,
       );
     }
+    await budget.checkpoint();
     // Every bot may use its corporation's hangars 1-5 (bot and player corps).
     try {
-      require("./playerBotCorpHangarRuntime").grantRolesToRoster(allRosterBots);
+      const hangarRuntime = require("./playerBotCorpHangarRuntime");
+      if (typeof hangarRuntime.grantRolesToRosterAsync === "function") {
+        await hangarRuntime.grantRolesToRosterAsync(allRosterBots, () => budget.checkpoint());
+      } else {
+        hangarRuntime.grantRolesToRoster(allRosterBots);
+      }
     } catch (error) {
       require("../../utils/logger").warn(`[PlayerBots] Hangar roles were skipped: ${String(error && error.message || error).slice(0, 180)}.`);
     }
+    await budget.checkpoint();
     // Corporations band together into alliances (dashboard plans, shared
     // enemies, or by empire at population, per the alliance mode setting).
     try {
@@ -1873,6 +2032,7 @@ async function runDirectorInternal(bots = [], options = {}) {
         `[PlayerBots] Alliance formation was skipped: ${String(error && error.message || error).slice(0, 180)}.`,
       );
     }
+    await budget.checkpoint();
   }
   budget.switchStage("roster-indexes");
   await budget.checkpoint();
@@ -1882,6 +2042,19 @@ async function runDirectorInternal(bots = [], options = {}) {
   const activeSystemCounts = countActiveEntriesBySystem(capacityWorkEntries, botSystemIDs, humanControlledBotIDs);
   const rosterSystemCounts = applyRelocationReservations(
     countBotRosterBySystem(botSystemIDs, humanControlledBotIDs), activeWorkEntries, botSystemIDs,
+  );
+  let spaceForMarketCap = null;
+  try { spaceForMarketCap = require("./playerBotSpaceRuntime"); } catch (_) { spaceForMarketCap = null; }
+  const canCheckConnectedForMarket = Boolean(spaceForMarketCap && typeof spaceForMarketCap.isBotConnectedForWork === "function");
+  const marketBotSystemIDs = new Map();
+  for (const rosterBot of allRosterBots) {
+    const rosterBotID = Number(rosterBot && rosterBot.characterID) || 0;
+    if (!rosterBotID || rosterBot.connected === false) continue;
+    if (canCheckConnectedForMarket && !spaceForMarketCap.isBotConnectedForWork(rosterBotID, allRosterBots)) continue;
+    marketBotSystemIDs.set(rosterBotID, botSystemIDs.get(rosterBotID) || 0);
+  }
+  const marketResidentSystemCounts = applyRelocationReservations(
+    countBotRosterBySystem(marketBotSystemIDs, humanControlledBotIDs), activeWorkEntries, marketBotSystemIDs,
   );
   const upgradeIncomingBySystem = countUpgradeMarketArrivals(activeWorkEntries, botSystemIDs, humanControlledBotIDs);
   const jitaStationID = Number(require("./playerBotEconomyRuntime").JITA_BUY_STATION_ID) || 0;
@@ -1911,7 +2084,7 @@ async function runDirectorInternal(bots = [], options = {}) {
         humanControlledBotIDs.has(Number(bot.characterID))) return null;
     const character = readSharedCharacterRecord(bot.characterID) || {};
     if (Number(character.shipTypeID) !== 670) return null;
-    const current = operationRuntime.getOperation(bot.characterID);
+    const current = peekDirectorOperation(operationRuntime, bot.characterID);
     return {
       bot,
       hasActiveSlot: Boolean(current && ["active", "holding"].includes(current.status)),
@@ -1942,7 +2115,7 @@ async function runDirectorInternal(bots = [], options = {}) {
   for (const bot of bots) {
     await budget.checkpoint();
     if (!bot || bot.status === "paused" || bot.autonomyPaused === true) continue;
-    const operation = operationRuntime.getOperation(bot.characterID);
+    const operation = peekDirectorOperation(operationRuntime, bot.characterID);
     if (!operation || operation.kind !== "colony" || operation.status !== "review" ||
         operation.stage !== "planting" || operation.pending ||
         Number(operation.automaticRecoveryCount || 0) >= 1 ||
@@ -1973,7 +2146,7 @@ async function runDirectorInternal(bots = [], options = {}) {
   for (const bot of bots) {
     await budget.checkpoint();
     if (!bot || humanControlledBotIDs.has(Number(bot.characterID))) continue;
-    const operation = operationRuntime.getOperation(bot.characterID);
+    const operation = peekDirectorOperation(operationRuntime, bot.characterID);
     if (!operation) continue;
     const character = readSharedCharacterRecord(bot.characterID) || {};
     if (!canYieldDockedWorkForCoreInstall(operation, character)) continue;
@@ -2019,7 +2192,7 @@ async function runDirectorInternal(bots = [], options = {}) {
     .filter((bot) => !isBusy(bot.characterID))
     .filter((bot) => {
       const assignment = getBotDirectorAssignment(bot.characterID);
-      const cycle = require("./playerBotIndustryCycleRuntime").getCycle(bot.characterID);
+      const cycle = peekDirectorCycle(require("./playerBotIndustryCycleRuntime"), bot.characterID);
       if (Number(assignment.cooldownUntil || 0) > now &&
           ((shouldResetLegacyWarSpecialtyCooldown(bot, assignment) &&
             operationRuntime.hasRoleShipFit(bot, "security")) ||
@@ -2077,6 +2250,7 @@ async function runDirectorInternal(bots = [], options = {}) {
   };
   let assignmentAttempts = 0;
   const maxCapacityRelocations = getMaxConcurrentCapacityRelocations();
+  if (typeof prewarmDirectorWorkerCaches === "function") prewarmDirectorWorkerCaches();
   budget.switchStage("assignment");
   for (const bot of candidates) {
     if (assignmentAttempts >= MAX_DIRECTOR_ASSIGNMENT_ATTEMPTS_PER_PASS) break;
@@ -2094,8 +2268,10 @@ async function runDirectorInternal(bots = [], options = {}) {
     const autonomousSystemLimit = BOT_CAPACITY.getMaxAutonomousBotsPerSystem();
     const humanControlled = humanControlledBotIDs.has(Number(bot.characterID));
     const residentCount = systemID ? rosterSystemCounts.get(systemID) || 0 : 0;
-    const overSystemLimit = Boolean(systemID && residentCount > autonomousSystemLimit && !humanControlled &&
-      (workingBySystem.get(systemID) || 0) >= autonomousSystemLimit);
+    const residentOverLimit = Boolean(systemID && residentCount > autonomousSystemLimit && !humanControlled);
+    const overSystemLimit = Boolean(residentOverLimit &&
+      ((jitaSystemID > 0 && systemID === jitaSystemID) ||
+       (workingBySystem.get(systemID) || 0) >= autonomousSystemLimit));
     // Over the per-system cap a pilot's only work is a relocation trip. While
     // every relocation slot is taken, skip the costly planning below: with
     // thousands of pilots in crowded starter systems it made each pass take so
@@ -2119,7 +2295,7 @@ async function runDirectorInternal(bots = [], options = {}) {
         escortNeeded: Boolean(humanControlled || escortAssignment || coreInstallPlan),
       });
     const corporationHeadquarters = corporationHeadquartersFor(corporationID).structure;
-    const headquartersOperation = operationRuntime.getOperation(bot.characterID);
+    const headquartersOperation = peekDirectorOperation(operationRuntime, bot.characterID);
     const headquartersWorkCanStart = headquartersStructure &&
       !headquartersOperation?.pending &&
       !["combat", "sovereignty", "alliance-courier", "fleet-attack", "fleet-duty"].includes(headquartersOperation?.kind) &&
@@ -2158,12 +2334,19 @@ async function runDirectorInternal(bots = [], options = {}) {
     // A small deterministic cohort handles PI launches automatically; other
     // pilots collect their own launches only once they near decay, so they
     // can take player orders, mining, or combat work first.
-    const hasLaunch = headquartersWorkCanStart || escortAssignment || coreInstallPlan
-      ? false : shouldCollectLaunch(bot, operationRuntime.nextPlanetaryLaunch(bot));
-    const courier = headquartersWorkCanStart || escortAssignment || coreInstallPlan || hasLaunch
-      ? null : require("./playerBotAllianceLogisticsRuntime").findAssignedCourier(bot);
+    const directorIndustryCycle = bot.specialty === "industry"
+      ? peekDirectorCycle(require("./playerBotIndustryCycleRuntime"), bot.characterID)
+      : null;
     const industryCycleReview = bot.specialty === "industry" &&
-      industryCycleNeedsManualReview(require("./playerBotIndustryCycleRuntime").getCycle(bot.characterID));
+      industryCycleNeedsManualReview(directorIndustryCycle);
+    const canBypassIndustryReview = Boolean(industryCycleReview &&
+      !directorIndustryCycle.pending && !Number(directorIndustryCycle.jobID));
+    const hasReviewCycleLock = Boolean(directorIndustryCycle &&
+      String(directorIndustryCycle.status || "").toLowerCase() === "review");
+    const hasLaunch = headquartersWorkCanStart || escortAssignment || coreInstallPlan || hasReviewCycleLock
+      ? false : shouldCollectLaunch(bot, operationRuntime.nextPlanetaryLaunch(bot));
+    const courier = headquartersWorkCanStart || escortAssignment || coreInstallPlan || hasLaunch || hasReviewCycleLock
+      ? null : require("./playerBotAllianceLogisticsRuntime").findAssignedCourier(bot);
     let order = headquartersWorkCanStart || escortAssignment || coreInstallPlan || hasLaunch || courier
       ? null : nextPlayerOrder(state, bot);
     let assignment = escortAssignment || (coreInstallPlan
@@ -2194,7 +2377,7 @@ async function runDirectorInternal(bots = [], options = {}) {
       // guarded against replacement and ambiguous market actions are not retried.
       order = null;
       assignment = chooseIndustryReviewFallback(bot, { skipColony: true });
-      industryReviewFallback = Boolean(assignment && ["mine", "upgrade"].includes(assignment.kind));
+      industryReviewFallback = canBypassIndustryReview;
     }
     if (order && !assignment) {
       state.skippedOrders[String(order.order_id)] = now;
@@ -2210,7 +2393,7 @@ async function runDirectorInternal(bots = [], options = {}) {
       clearColonySetupAssignment(bot.characterID);
       queuedColonySetup = false;
     }
-    if (!assignment && !(headquartersWorkCanStart && structureRuntime.isMissingCorporationHeadquarters?.(bot)) &&
+    if (!assignment && !hasReviewCycleLock && !(headquartersWorkCanStart && structureRuntime.isMissingCorporationHeadquarters?.(bot)) &&
         isPiWorkCohort(bot, PI_SETUP_COHORT_SIZE) &&
         shouldResumeQueuedColonySetup(queuedColonySetup, activeColonySetups)) {
       assignment = { kind: "colony" };
@@ -2225,7 +2408,7 @@ async function runDirectorInternal(bots = [], options = {}) {
     if (!assignment) assignment = chooseAssignment(bot, {
       prioritizeProductiveWork: needsMinimumProductiveWork,
       prioritizeCorporationStructure: headquartersWorkCanStart && !structureRuntime.isMissingCorporationHeadquarters?.(bot),
-      skipColony: !canResumeColonySetup(activeColonySetups),
+      skipColony: hasReviewCycleLock || !canResumeColonySetup(activeColonySetups),
       allowTerritorialMining: true,
     });
     const colonySetupLimit = getMaxConcurrentColonySetups();
@@ -2278,7 +2461,7 @@ async function runDirectorInternal(bots = [], options = {}) {
     let reservedColonyDestinationSystemID = 0;
     if (assignment && assignment.kind === "colony" && !humanControlled &&
         jitaSystemID && jitaSystemID !== systemID) {
-      const residents = Number(rosterSystemCounts.get(jitaSystemID)) || 0;
+      const residents = Number(marketResidentSystemCounts.get(jitaSystemID)) || 0;
       const upgradeArrivals = Number(upgradeIncomingBySystem.get(jitaSystemID)) || 0;
       const colonyArrivals = Number(colonyIncomingBySystem.get(jitaSystemID)) || 0;
       const miningArrivals = Number(miningIncomingBySystem.get(jitaSystemID)) || 0;
@@ -2304,7 +2487,7 @@ async function runDirectorInternal(bots = [], options = {}) {
     if (assignment && assignment.kind === "upgrade" && !humanControlled) {
       const destinationSystemID = stationSystemID(assignment.marketStationID);
       if (destinationSystemID && destinationSystemID !== systemID) {
-        const residents = Number(rosterSystemCounts.get(destinationSystemID)) || 0;
+        const residents = Number(marketResidentSystemCounts.get(destinationSystemID)) || 0;
         const arrivals = Number(upgradeIncomingBySystem.get(destinationSystemID)) || 0;
         if (!canReserveSystemArrival(residents, arrivals, marketArrivalLimit(destinationSystemID, autonomousSystemLimit))) {
           if (assignment.headquarters === true || assignment.headquartersStructureUpgrade === true) continue;
@@ -2319,9 +2502,10 @@ async function runDirectorInternal(bots = [], options = {}) {
         }
       }
     }
+    const postCapacitySystemCount = overSystemLimit || !assignment ? residentCount : 0;
     const desiredAssignment = choosePostCapacityAssignment(
       assignment,
-      residentCount,
+      postCapacitySystemCount,
       autonomousSystemLimit,
       humanControlled,
       () => findRelocationStation(bot, rosterSystemCounts, { limit: autonomousSystemLimit }),
@@ -2358,7 +2542,7 @@ async function runDirectorInternal(bots = [], options = {}) {
       }),
       structureMaintenance: assignment.structureMaintenanceUpgrade === true ||
         (assignment.kind === "structure-service-provision" && assignment.plan?.purpose === "maintenance"),
-      overSystemLimit,
+      overSystemLimit: residentOverLimit,
       humanControlled,
       activeRelocations,
     })) continue;
@@ -2412,18 +2596,25 @@ async function runDirectorInternal(bots = [], options = {}) {
       : assignment.kind === "sell"
       ? assignment.corporateListing
         ? require("./playerBotIndustryCycleRuntime").startExpiredCorporateResale(bot.characterName)
-        : require("./playerBotOperationRuntime").startSell(bot.characterName, hubStationFor(bot), assignment.originStationID, { optimizeMarketDestination: true })
+        : require("./playerBotOperationRuntime").startSell(bot.characterName, hubStationFor(bot), assignment.originStationID, {
+          optimizeMarketDestination: true,
+          ...(canBypassIndustryReview ? { autonomous: true, industryReviewFallback: true } : {}),
+        })
       : assignment.kind === "upgrade"
       ? require("./playerBotOperationRuntime").startShipUpgrade(bot.characterName,
         assignment.role || (["security", "piracy", "sovereignty"].includes(bot.specialty) ? bot.specialty : "mining"),
         { autonomous: true, marketStationID: assignment.marketStationID,
-          ...(industryReviewFallback ? { industryReviewFallback: true } : {}),
+          ...((industryReviewFallback || canBypassIndustryReview) ? { industryReviewFallback: true } : {}),
           ...(assignment.warMobilizationSupportID ? {
             maxSpend: assignment.maxSpend,
             warMobilizationSupportID: assignment.warMobilizationSupportID,
           } : {}) })
       : assignment.kind === "agent-mission"
-      ? operationRuntime.startAgentMission(bot.characterName, assignment.plan)
+      ? operationRuntime.startAgentMission(
+        bot.characterName,
+        assignment.plan,
+        canBypassIndustryReview ? { autonomous: true, industryReviewFallback: true } : {},
+      )
       : assignment.kind === "trade-run"
       ? operationRuntime.startTradeRun(bot.characterName, assignment.plan)
       : assignment.kind === "combat"
@@ -2436,11 +2627,14 @@ async function runDirectorInternal(bots = [], options = {}) {
       : assignment.kind === "sovereignty"
       ? require("./playerBotSovereigntyRuntime").startOperation(bot.characterName, assignment.objective, { autonomous: true })
       : assignment.kind === "relocate"
-      ? operationRuntime.startRelocation(bot.characterName, assignment.stationID, assignment.home === true ? { home: true } : {})
+      ? operationRuntime.startRelocation(bot.characterName, assignment.stationID, {
+        ...(assignment.home === true ? { home: true } : {}),
+        ...(canBypassIndustryReview ? { autonomous: true, industryReviewFallback: true } : {}),
+      })
       : assignment.kind === "mine" && assignment.territorialBase
       ? operationRuntime.startMining(bot.characterName, MINING_TRIPS_PER_ASSIGNMENT, {
         autonomous: true,
-        ...(industryReviewFallback ? { industryReviewFallback: true } : {}),
+        ...((industryReviewFallback || canBypassIndustryReview) ? { industryReviewFallback: true } : {}),
         stationID: Number(assignment.territorialBase.stationID),
         marketStationID: hubStationFor(bot),
         optimizeMarketDestination: true,
@@ -2456,7 +2650,7 @@ async function runDirectorInternal(bots = [], options = {}) {
       )
       : require("./playerBotOperationRuntime").startMining(bot.characterName, MINING_TRIPS_PER_ASSIGNMENT, {
         autonomous: true,
-        ...(industryReviewFallback ? { industryReviewFallback: true } : {}),
+        ...((industryReviewFallback || canBypassIndustryReview) ? { industryReviewFallback: true } : {}),
       });
     let combatFallbackFailed = false;
     if (assignment.kind === "combat" && isCombatOpportunityUnavailable(result)) {
@@ -2576,8 +2770,38 @@ async function runDirectorInternal(bots = [], options = {}) {
   if (latestState.updatedAt) state.updatedAt = latestState.updatedAt;
   state.lastRunAt = new Date(now).toISOString();
   state.lastSummary = summary;
-  saveState(state);
+  if (typeof saveStateDurable === "function") {
+    await saveStateDurable(state);
+  } else {
+    saveState(state);
+  }
   return summary;
+  } finally {
+    let flushError = null;
+    try {
+      if (flushOperations) {
+        if (typeof flushOperations.endFlushBatchDurable === "function") {
+          await flushOperations.endFlushBatchDurable();
+        } else if (typeof flushOperations.endFlushBatch === "function") {
+          flushOperations.endFlushBatch();
+        }
+      }
+    } catch (error) {
+      flushError = error;
+    }
+    try {
+      if (flushCycles) {
+        if (typeof flushCycles.endFlushBatchDurable === "function") {
+          await flushCycles.endFlushBatchDurable();
+        } else if (typeof flushCycles.endFlushBatch === "function") {
+          flushCycles.endFlushBatch();
+        }
+      }
+    } catch (error) {
+      if (!flushError) flushError = error;
+    }
+    if (flushError) throw flushError;
+  }
 }
 
 function queueDirectorRun(run) {
@@ -2734,7 +2958,7 @@ function formatPlayerOrders() {
 }
 
 module.exports = {
-  _testing: { industryCoolingDown, marketOrderCapacityCoolingDown, emptySaleCoolingDown, upgradeCoolingDown, combatCoolingDown, countProductiveBots, onlineHumanCorporationIDs,
+  _testing: { saveState, saveStateDurable, flushDirectorTableDurable, industryCoolingDown, marketOrderCapacityCoolingDown, emptySaleCoolingDown, upgradeCoolingDown, combatCoolingDown, countProductiveBots, onlineHumanCorporationIDs,
     chooseAssignment, chooseMiningAssignment, isFiniteDestinationWork, countBotRosterBySystem, applyRelocationReservations,
     chooseStructureMaintenanceAssignment,
     choosePostCapacityAssignment, findRelocationStation, selectWorkToPause, getCapacityWorkEntries,

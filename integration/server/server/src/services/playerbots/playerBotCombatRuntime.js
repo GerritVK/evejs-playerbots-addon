@@ -1,5 +1,14 @@
 "use strict";
 
+let fitDoctrinesMod;
+function fitDoctrines() {
+  if (fitDoctrinesMod === undefined) {
+    try { fitDoctrinesMod = require("./playerBotFitDoctrines") || null; }
+    catch (_) { fitDoctrinesMod = null; }
+  }
+  return fitDoctrinesMod;
+}
+
 const worldData = require("../../space/worldData");
 const combatPolicy = require("./playerBotCombatPolicy");
 const combatDecision = require("./playerBotCombatDecisionRuntime");
@@ -74,13 +83,15 @@ function getCurrentSystemID(bot) {
   return normalizeID(character.solarSystemID);
 }
 
-function getCombatBaseLocations(bot, systemID) {
+function getCombatBaseLocations(bot, systemID, actorSession) {
   const locations = worldData.getStationsForSystem(systemID)
     .map((station) => ({ ...station, stationID: normalizeID(station.stationID || station.itemID), kind: "station" }))
     .filter((station) => station.stationID > 0);
   const space = require("./playerBotSpaceRuntime");
-  let session;
-  try { session = space.getActorSession(bot); } catch (_) { session = null; }
+  let session = actorSession;
+  if (session === undefined) {
+    try { session = space.getActorSession(bot); } catch (_) { session = null; }
+  }
   if (session) {
     const structureState = require("../structure/structureState");
     for (const structure of worldData.getStructuresForSystem(systemID)) {
@@ -535,7 +546,7 @@ function listCombatAnomaliesInSystem(systemID) {
   if (cached && cached.expiresAt > Date.now()) return cached.sites;
   const runtime = require("../dungeon/dungeonRuntime");
   const authority = require("../dungeon/dungeonAuthority");
-  const sites = runtime.listActiveInstancesBySystem(numericSystemID, { full: true })
+  const sites = runtime.listActiveInstancesBySystem(numericSystemID, { full: true, readOnly: true })
     .map((instance) => {
       const template = authority.getTemplateByIDReadOnly(instance.templateID) || null;
       return { instance, template };
@@ -596,10 +607,13 @@ function findNearestCombatAnomalyBase(bot, fitProfile, maxHops = 20, options = {
   const queue = [{ systemID: startSystemID, hops: 0 }];
   const seen = new Set([startSystemID]);
   const candidates = [];
+  // Sync the pilot's actor session once before scanning candidate systems.
+  let searchSession;
+  try { searchSession = require("./playerBotSpaceRuntime").getActorSession(bot); } catch (_) { searchSession = null; }
   for (let index = 0; index < queue.length; index += 1) {
     const current = queue[index];
     const system = worldData.getSolarSystemByID(current.systemID);
-    const stations = getCombatBaseLocations(bot, current.systemID);
+    const stations = getCombatBaseLocations(bot, current.systemID, searchSession);
     if (stations.length) {
       for (const site of listCombatAnomaliesInSystem(current.systemID)) {
         const eligibility = combatDecision.siteEligibility({
@@ -672,7 +686,8 @@ function getControlledDrones(scene, shipID) {
   if (!(entities instanceof Map)) return [];
   const owner = Number(shipID);
   const drones = [];
-  if (scene.droneEntityIDs instanceof Set && scene.droneEntityIDs.size > 0) {
+  if (scene.droneEntityIDs instanceof Set) {
+    if (scene.droneEntityIDs.size === 0) return [];
     for (const id of scene.droneEntityIDs) {
       const entity = entities.get(id);
       if (entity?.kind === "drone" && Number(entity.controllerID) === owner) drones.push(entity);
@@ -937,7 +952,7 @@ function findWarpTackler(scene, shipEntity, bot, operation) {
     ? [...shipEntity.hostileModuleState.incomingEffects.values()]
     : [];
   const sources = records
-    .filter((record) => record && ["scram", "disrupt"].includes(String(record.family || "").toLowerCase()))
+    .filter((record) => record && (["scram", "disrupt"].includes(String(record.family || "").toLowerCase()) || Boolean(fitDoctrines()?.isTackle(bot, shipEntity, record))))
     .map((record) => scene.getEntityByID(Number(record.sourceBallID)))
     .filter((entity) => entity && (
       eligibleDefensiveTarget(bot,entity,scene,shipEntity,operation) ||
@@ -1193,7 +1208,174 @@ async function repairAtStation(operation, bot, kit, options = {}) {
   return { success: true, repaired: true, amount };
 }
 
-async function advanceCombat(operation, bot, kit) {
+async function advanceCombat(operation, bot, rawKit) {
+  if (
+    !rawKit ||
+    (typeof rawKit.saveDurable !== "function" &&
+      typeof rawKit.flushDurable !== "function" &&
+      typeof rawKit.blockDurable !== "function" &&
+      typeof rawKit.finishDurable !== "function")
+  ) {
+    return advanceCombatInner(operation, bot, rawKit);
+  }
+  const hasCoalescedHooks =
+    typeof rawKit.saveNoFlush === "function" &&
+    typeof rawKit.flushDurable === "function";
+  let dirtyOp = null;
+  let tableDirty = false;
+  let historyDirty = false;
+  const markSaved = (entity, saved) => {
+    dirtyOp = entity;
+    tableDirty = true;
+    if (saved && saved.historyDirty) historyDirty = true;
+  };
+  const flushPending = async () => {
+    if (!tableDirty && !historyDirty) return;
+    const opToFlush = dirtyOp || operation;
+    const shouldFlushTable = tableDirty;
+    const shouldFlushHistory = historyDirty;
+    dirtyOp = null;
+    tableDirty = false;
+    historyDirty = false;
+    if (hasCoalescedHooks) {
+      await rawKit.flushDurable({
+        operation: opToFlush,
+        tableDirty: shouldFlushTable,
+        historyDirty: shouldFlushHistory,
+      });
+    } else if (shouldFlushTable && typeof rawKit.saveDurable === "function") {
+      await rawKit.saveDurable(opToFlush);
+    } else if (shouldFlushTable && typeof rawKit.save === "function") {
+      rawKit.save(opToFlush);
+    }
+  };
+  const combatStore = hasCoalescedHooks
+    ? {
+        save: (entity) => {
+          markSaved(entity, rawKit.saveNoFlush(entity));
+          return entity;
+        },
+        saveAsync: (entity) => {
+          markSaved(entity, rawKit.saveNoFlush(entity));
+          return entity;
+        },
+        block: (entity, status, reason) => {
+          if (typeof rawKit.blockNoFlush === "function") {
+            const out = rawKit.blockNoFlush(entity, status, reason);
+            markSaved(entity, out);
+            return out.result;
+          }
+          return rawKit.block(entity, status, reason);
+        },
+        blockAsync: (entity, status, reason) => {
+          if (typeof rawKit.blockNoFlush === "function") {
+            const out = rawKit.blockNoFlush(entity, status, reason);
+            markSaved(entity, out);
+            return out.result;
+          }
+          return rawKit.block(entity, status, reason);
+        },
+      }
+    : undefined;
+  const kit = {
+    ...rawKit,
+    save: (entity) => {
+      if (hasCoalescedHooks) {
+        markSaved(entity, rawKit.saveNoFlush(entity));
+        return entity;
+      }
+      dirtyOp = entity;
+      tableDirty = true;
+      return entity;
+    },
+    block: (entity, status, reason) => {
+      if (hasCoalescedHooks && typeof rawKit.blockNoFlush === "function") {
+        const out = rawKit.blockNoFlush(entity, status, reason);
+        markSaved(entity, out);
+        return out.result;
+      }
+      if (typeof rawKit.blockDurable === "function") {
+        tableDirty = false;
+        historyDirty = false;
+        dirtyOp = null;
+        return rawKit.blockDurable(entity, status, reason);
+      }
+      return rawKit.block(entity, status, reason);
+    },
+    finish: (entity, message) => {
+      if (hasCoalescedHooks && typeof rawKit.finishNoFlush === "function") {
+        const out = rawKit.finishNoFlush(entity, message);
+        markSaved(entity, out);
+        return out.result;
+      }
+      if (typeof rawKit.finishDurable === "function") {
+        tableDirty = false;
+        historyDirty = false;
+        dirtyOp = null;
+        return rawKit.finishDurable(entity, message);
+      }
+      return rawKit.finish(entity, message);
+    },
+    ...(typeof rawKit.travelToStation === "function"
+      ? {
+          travelToStation: async (current, actor, stationID) => {
+            await flushPending();
+            return rawKit.travelToStation(current, actor, stationID);
+          },
+        }
+      : {}),
+    ...(typeof rawKit.travelToSystem === "function"
+      ? {
+          travelToSystem: (current, actor, systemID) =>
+            combatStore && rawKit.travelToSystem.length >= 4
+              ? rawKit.travelToSystem(current, actor, systemID, combatStore)
+              : rawKit.travelToSystem(current, actor, systemID),
+        }
+      : {}),
+    ...(typeof rawKit.maybeBeginRegionalSaleRoute === "function"
+      ? {
+          maybeBeginRegionalSaleRoute: async (current, actor, stationID) => {
+            await flushPending();
+            return rawKit.maybeBeginRegionalSaleRoute(current, actor, stationID);
+          },
+        }
+      : {}),
+    ...(typeof rawKit.sellMiningOutput === "function"
+      ? {
+          sellMiningOutput: async (current, actor, stationID) => {
+            await flushPending();
+            return rawKit.sellMiningOutput(current, actor, stationID);
+          },
+        }
+      : {}),
+    ...(typeof rawKit.startCombatReplenishment === "function"
+      ? {
+          startCombatReplenishment: (current, actor) => {
+            const upgrade = rawKit.startCombatReplenishment(current, actor);
+            if (upgrade) {
+              dirtyOp = null;
+              tableDirty = false;
+            }
+            return upgrade;
+          },
+        }
+      : {}),
+  };
+  try {
+    const outcome = await advanceCombatInner(operation, bot, kit);
+    await flushPending();
+    return outcome;
+  } catch (error) {
+    try {
+      await flushPending();
+    } catch (_) {
+      // Preserve primary combat handler failure.
+    }
+    throw error;
+  }
+}
+
+async function advanceCombatInner(operation, bot, kit) {
   const space = kit.space;
   const inventory = kit.inventory;
   const character = require("../character/characterState").getCharacterRecord(bot.characterID) || {};
@@ -1449,6 +1631,8 @@ async function advanceCombat(operation, bot, kit) {
       kit.save(operation);
     }
     let safety = combatDecision.decideCombatAction({
+      bot,
+      entity,
       state,
       fit,
       liveDroneCount: drones.length,
@@ -1571,6 +1755,16 @@ async function advanceCombat(operation, bot, kit) {
     const siteIsComplete = operation.siteCompleted === true || siteLifecycleState === "completed";
     if (Number(state.warpScrambleStatus) > 0 && operation.stage !== "site-loot") {
       const tackler = findWarpTackler(scene, entity, bot, operation);
+      const tackleVolley = tackler ? fitDoctrines()?.engageCombatStep(bot, { session, scene, entity, target: tackler, space, mode: operation.mode }) : null;
+      if (tackleVolley && !drones.length && !(operation.requiredDroneTypes || []).length) {
+        if (Number(operation.targetID) !== Number(tackler.itemID)) {
+          operation.targetID = Number(tackler.itemID);
+          operation.targetLabel = String(tackler.itemName || tackler.itemID);
+          record(operation, kit, `Clearing warp-disrupting ship ${tackler.itemID} with tactical weapons/fighters before withdrawing.`);
+          kit.save(operation);
+        }
+        return { delayMs: 5_000 };
+      }
       let tackleDrones = drones;
       if (!tackleDrones.length) {
         const launched = launchDrones(bot, session, scene, entity.itemID, operation.combatDroneTypeID);
@@ -1655,6 +1849,7 @@ async function advanceCombat(operation, bot, kit) {
           : kit.block(operation, "holding", result.message);
       }
       if (siteWreckDistance > 2_000) {
+        try { fitDoctrines()?.pulseLootApproach(bot, session, entity, siteWreckDistance); } catch (_) {}
         const result = space.approach(bot, wreck.itemID, 1_000);
         return result.success ? { delayMs: 15_000 } : kit.block(operation, "holding", result.message);
       }
@@ -1712,6 +1907,7 @@ async function advanceCombat(operation, bot, kit) {
         return { delayMs: 15_000 };
       }
       if (distance > 2_000) {
+        try { fitDoctrines()?.pulseLootApproach(bot, session, entity, distance); } catch (_) {}
         const result = space.approach(bot, wreck.itemID, 1_000);
         if (!result.success) return kit.block(operation, "holding", result.message);
         return { delayMs: 15_000 };
@@ -1794,6 +1990,7 @@ async function advanceCombat(operation, bot, kit) {
         (Number(operation.defensiveTargetID) === Number(target.itemID) || !operation.siteInstanceID ||
         Number(target.dungeonSiteInstanceID) === Number(operation.siteInstanceID));
       if (!stillEligible) {
+        try { fitDoctrines()?.disengageCombat(bot, { session, scene, entity }); } catch (_) {}
         if (drones.length) require("../drone/droneRuntime").commandReturnBay(session, drones.map((drone) => Number(drone.itemID)));
         operation.targetID = null;
         operation.pendingCombatAction = null;
@@ -1804,6 +2001,8 @@ async function advanceCombat(operation, bot, kit) {
         return { delayMs: 15_000 };
       }
       const assigned = drones.some((drone) => Number(drone.targetID) === Number(target.itemID));
+      const sustained = fitDoctrines()?.engageCombatStep(bot, { session, scene, entity, target, space, mode: operation.mode });
+      if (sustained && (assigned || !drones.length)) return { delayMs: sustained.delayMs };
       // [ENGAGEMENT-SEAM:A] Keep the revalidated target for maneuver/cadence.
       if (assigned) {
         if (!committedRuntime) return { delayMs: 15_000 };
@@ -1818,13 +2017,13 @@ async function advanceCombat(operation, bot, kit) {
     function preparePatrolFlight() {
       if (currentDrones.length) return true;
       const launched = launchDrones(bot, session, scene, entity.itemID, operation.combatDroneTypeID);
-      if (!launched.success) {
+      if (!launched.success && !fitDoctrines()?.isArmedOrCarrier(bot, entity)) {
         operation.stage = "return";
         record(operation, kit, `${launched.message} The combat patrol is returning to station.`);
         return false;
       }
-      currentDrones = launched.drones;
-      record(operation, kit, `Launched ${currentDrones.length} combat drone(s) through the drone service.`);
+      currentDrones = launched.success ? launched.drones : [];
+      if (currentDrones.length) record(operation, kit, `Launched ${currentDrones.length} combat drone(s) through the drone service.`);
       return true;
     }
     if (!launchRuntime && !preparePatrolFlight()) return { delayMs: 15_000 };
@@ -2004,6 +2203,13 @@ async function advanceCombat(operation, bot, kit) {
     if (launchRuntime && !preparePatrolFlight()) return { delayMs: 15_000 };
     // [ENGAGEMENT-SEAM:A] END
     const targetDistance = state.distanceTo(activeTarget.itemID) ?? Number.POSITIVE_INFINITY;
+    const openingVolley = fitDoctrines()?.engageCombatStep(bot, { session, scene, entity, target: activeTarget, space, mode: operation.mode });
+    if (openingVolley && (!currentDrones.length || openingVolley.destroyed)) {
+      operation.targetID = Number(activeTarget.itemID);
+      operation.targetLabel = String(activeTarget.itemName || activeTarget.itemID);
+      operation.pendingCombatAction = null;
+      return { delayMs: Number(operation.defensiveTargetID) === Number(activeTarget.itemID) ? 1_000 : openingVolley.delayMs };
+    }
     const effectiveDroneRange = Math.max(1_000, Math.min(
       DRONE_ATTACK_RANGE_METERS,
       Number(fit.droneAttackRange) || DRONE_ATTACK_RANGE_METERS,
@@ -2049,6 +2255,9 @@ async function advanceCombat(operation, bot, kit) {
     const docked = Number(session.stationID || session.structureID || characterState.stationID || characterState.structureID) > 0;
     const attached = docked ? null : space.getActorSpace(bot);
     const drones = attached ? getControlledDrones(attached.scene, attached.entity.itemID) : [];
+    if (attached && !(operation.emergencyRetreat && Number(space.getSpaceState(bot).warpScrambleStatus) > 0)) {
+      try { fitDoctrines()?.disengageCombat(bot, attached); } catch (_) {}
+    }
     let alreadyTravellingHome = false;
     if (drones.length) {
       require("../drone/droneRuntime").commandReturnBay(session, drones.map((drone) => Number(drone.itemID)));
