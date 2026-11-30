@@ -139,6 +139,21 @@ function buildSnapshot(now = Date.now()) {
     else if (now - row.since > HOLD_LIMIT_MS && release.length < RELEASE_PER_TICK) release.push(id);
   }
   for (const id of holding.keys()) if (!seen.has(id)) holding.delete(id);
+  // Pilots in space where no player can see them, by job kind: they should
+  // be simulated, so these show what still flies for real.
+  const unseenInSpace = {};
+  let unseenTotal = 0;
+  try {
+    const inSpace = deps.space().inSpaceActors();
+    const watched = require("./playerBotQuietTravelRuntime").watchedSystems();
+    const kindOf = new Map(entries.map((entry) => [positive(entry.characterID), `${entry.kind}/${entry.stage || "?"}`]));
+    for (const [id, systemID] of inSpace) {
+      if (watched.has(systemID)) continue;
+      const key = kindOf.get(id) || "no job";
+      unseenInSpace[key] = (unseenInSpace[key] || 0) + 1;
+      unseenTotal += 1;
+    }
+  } catch (_) { /* counted next tick */ }
   for (const entry of entries) {
     kinds[entry.kind] = (kinds[entry.kind] || 0) + 1;
     if (String(entry.stage || "").startsWith("sim-")) simulated += 1;
@@ -161,6 +176,7 @@ function buildSnapshot(now = Date.now()) {
     rosterBySpecialty,
     workingBySpecialty,
     _summary: { roster: bots.length, idle: idle.length, working: working.size, simulated, kinds, autowork,
+      unseenTotal, unseenInSpace: Object.fromEntries(Object.entries(unseenInSpace).sort((a, b) => b[1] - a[1]).slice(0, 10)),
       holding: seen.size, holdReasons: Object.fromEntries(Object.entries(holdReasons).sort((a, b) => b[1] - a[1]).slice(0, 8)) },
     _release: release,
   };

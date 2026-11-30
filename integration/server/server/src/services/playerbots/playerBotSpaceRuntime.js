@@ -564,6 +564,18 @@ function getHumanConnectedCorporationIDs() {
   return corporationIDs;
 }
 
+// Pilots with a ship in space now, with the system they are in (no session
+// is created and nothing is attached).
+function inSpaceActors() {
+  const out = new Map();
+  for (const [key, session] of actorSessions) {
+    if (!session || isDockedSession(session)) continue;
+    const id = normalizePositiveID(session.characterID || session.charid || key);
+    if (id) out.set(id, normalizePositiveID(session.solarsystemid2 || session.solarsystemid));
+  }
+  return out;
+}
+
 const ADMITTED_TTL_MS = 10 * 60_000;
 const admittedForWork = new Map(); // characterID -> admittedAt
 
@@ -1773,6 +1785,7 @@ module.exports = {
   getConnectionPlan: (bots, options) => buildConnectionPlan(bots || playerBots.listBots(), options || {}),
   isBotConnectedForWork,
   admitForWork,
+  inSpaceActors,
   getActorSpace,
   getNearbyPirateNpcCount,
   getActorSession,

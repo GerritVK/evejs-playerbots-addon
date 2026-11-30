@@ -714,6 +714,37 @@ const OPERATION_STORE = Object.freeze({
   block: (entity, status, reason) => block(entity, status, reason),
 });
 
+// Undock, warp and dock within one system, no player in range: the pilot
+// stays docked for the hop's time and is then moved, docked, to the station.
+// A player coming into range cancels it and the pilot flies.
+const LOCAL_HOP_MS = 60_000;
+function simulateLocalHop(operation, bot, stationID, systemID, store) {
+  let simulate = false;
+  try { simulate = require("./playerBotFidelityRuntime").shouldSimulate(systemID, { characterID: bot.characterID }); } catch (_) { simulate = false; }
+  if (!simulate) {
+    if (operation.simHop) { delete operation.simHop; store.save(operation); }
+    return null;
+  }
+  const now = Date.now();
+  const hop = operation.simHop;
+  if (!hop || Number(hop.stationID) !== Number(stationID)) {
+    operation.simHop = { stationID: Number(stationID), arriveAt: now + LOCAL_HOP_MS };
+    record(operation, `Out of sight: travelling to ${stationID} on paper.`);
+    store.save(operation);
+    return { delayMs: LOCAL_HOP_MS };
+  }
+  if (now < Number(hop.arriveAt)) return { delayMs: Number(hop.arriveAt) - now };
+  delete operation.simHop;
+  let moved = null;
+  try {
+    moved = require("../../space/transitions").jumpSessionToStation(getSpace().getActorSession(bot), Number(stationID));
+  } catch (error) { moved = { success: false, errorMsg: error.message }; }
+  store.save(operation);
+  if (moved && moved.success === false) return null; // fly it instead
+  record(operation, `Arrived, docked, at ${stationID}.`);
+  return { delayMs: 1_000 };
+}
+
 async function travelToStation(operation, bot, stationID, store = OPERATION_STORE) {
   const character = getCharacterRecord(bot.characterID) || {};
   const dockedStationID = normalizePositiveInteger(character.stationID || character.structureID);
@@ -737,6 +768,9 @@ async function travelToStation(operation, bot, stationID, store = OPERATION_STOR
   }
   const space = getSpace();
   if (dockedStationID) {
+    // Out of sight the hop to a station in the same system is done on paper.
+    const simulated = simulateLocalHop(operation, bot, stationID, currentSystemID, store);
+    if (simulated) return simulated;
     // A bot fleet commander (a hauler and its escort, say) waits for its pilots.
     if (fleetCommanderShouldWait(bot.characterID, "undock")) return { delayMs: TRAVEL_DELAY_MS };
     const result = space.undock(bot, { allowOverCapacityDeparture: true });

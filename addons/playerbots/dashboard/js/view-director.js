@@ -58,6 +58,8 @@ export async function render(ctx) {
       : emptyState("briefcase", "No jobs running", ""))}
     ${panel("check", "Jobs given, 10 minutes", "What the process handed out.", assignedKinds.length ? table(["Kind", "Jobs"], assignedKinds.map(([kind, n]) => `<tr><td>${esc(kind || "?")}</td><td>${num(n)}</td></tr>`))
       : emptyState("check", "None yet", ""))}
+    ${panel("ship", "In space out of sight", `${num(snapshot.unseenTotal || 0)} pilots fly where no player can see them; these jobs and stages still run live there.`, Object.keys(snapshot.unseenInSpace || {}).length ? table(["Job / stage", "Pilots"], Object.entries(snapshot.unseenInSpace).map(([key, n]) => `<tr><td>${esc(key)}</td><td>${num(n)}</td></tr>`))
+      : emptyState("ship", "None", "Every pilot out of sight is simulated."))}
     ${panel("pause", "Why jobs are holding", "Jobs waiting on something, by kind and reason. One stuck on the same reason for 20 minutes is stopped so the pilot can take other work.", Object.keys(snapshot.holdReasons || {}).length ? table(["Kind: reason", "Jobs"], Object.entries(snapshot.holdReasons).map(([reason, n]) => `<tr><td>${esc(reason)}</td><td>${num(n)}</td></tr>`))
       : emptyState("pause", "Nothing holding", ""))}
     ${panel("alert", "Why bots got nothing", "Most common reasons, last 10 minutes.", (worker.topReasons || []).length ? table(["Reason", "Times"], worker.topReasons.map((r) => `<tr><td>${esc(r.reason)}</td><td>${num(r.n)}</td></tr>`))

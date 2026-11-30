@@ -5,6 +5,18 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Fewer ships in space out of sight.** A hop to a station in the same
+  system, with no player in range, is done on paper (60 s, then the pilot is
+  moved docked); with quiet travel between systems, station-to-station jobs
+  (trade runs, hauling, couriers, upgrades, relocations) no longer undock out
+  of sight. Gang patrols only form where a player is near the corporation's
+  home. The Director page lists pilots still in space out of sight by job
+  and stage, to show what flies live.
+- **Upkeep scaled.** Each add-on cycle now steps only online industry,
+  trade and planetary pilots (plus one pilot for the roster-wide step), and
+  the add-on process spreads those steps over 15 minutes instead of running
+  them back to back.
+
 - **Review fixes.** A fit is retired only after the step following the
   implant install also fails (implants may count only once the pilot's
   attributes are read again). GM assistance grants an implant's own skill

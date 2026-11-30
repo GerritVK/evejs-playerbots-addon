@@ -249,8 +249,13 @@ function maintain(now = Date.now()) {
   for (const [corporationID, count] of corps) {
     if (formed >= 2 || count < MIN_SIZE) continue;
     if (now - Number(lastPatrol.get(corporationID) || 0) < PATROL_EVERY_MS) continue;
-    lastPatrol.set(corporationID, now);
     const home = homeSystem(corporationID);
+    // A patrol nobody can see is not flown: patrols only form where a player
+    // is within the live range of the corporation's home.
+    let watched = new Set();
+    try { watched = require("./playerBotQuietTravelRuntime").watchedSystems(); } catch (_) { watched = new Set(); }
+    if (!home || !watched.has(home)) continue;
+    lastPatrol.set(corporationID, now);
     if (home && form(corporationID, "patrol", home)) formed += 1;
   }
 }

@@ -1,5 +1,8 @@
 "use strict";
 
+const UPKEEP_SPECIALTIES = new Set(["industry", "trade", "planetary"]);
+const UPKEEP_SPREAD_MS = 15 * 60_000;
+
 const crypto = require("node:crypto");
 const http = require("node:http");
 const { monitorEventLoopDelay, performance } = require("node:perf_hooks");
@@ -122,6 +125,7 @@ function createPlayerBotAddonApiRuntime(options = {}) {
       processCpuPercent: Math.round(processCpuPercent * 10) / 10,
       completedCharacterIDs: [...cycle.results.keys()],
       startedAtMs: cycle.startedAtMs,
+      spreadMs: Number(cycle.spreadMs) || 0,
     };
   }
 
@@ -723,9 +727,15 @@ function createPlayerBotAddonApiRuntime(options = {}) {
       const roster = playerBots.listBots();
       const connectedIDs = getConnectedCharacterIDs();
       const connectedSet = connectedIDs instanceof Set ? connectedIDs : new Set(connectedIDs || []);
-      const characterIDs = roster
-        .map((bot) => Math.trunc(Number(bot.characterID) || 0))
-        .filter((id) => id > 0 && connectedSet.has(id));
+      // Upkeep (PI, market orders, industry tasks) only for pilots whose
+      // specialty has any; the first pilot also carries the roster-wide
+      // maintenance step. The add-on process spreads the steps over
+      // UPKEEP_SPREAD_MS instead of running them back to back.
+      const online = roster.filter((bot) => connectedSet.has(Math.trunc(Number(bot.characterID) || 0)));
+      const upkeep = online.filter((bot) => UPKEEP_SPECIALTIES.has(String(bot.specialty || "")));
+      const carrier = upkeep[0] || online[0];
+      const characterIDs = [...new Set([carrier, ...upkeep].filter(Boolean)
+        .map((bot) => Math.trunc(Number(bot.characterID) || 0)))].filter((id) => id > 0);
       if (!characterIDs.length) {
         sendJson(response, 200, {
           cycleID: null,
@@ -747,6 +757,7 @@ function createPlayerBotAddonApiRuntime(options = {}) {
         running: new Set(),
         settings: cycleSettings,
         effectiveConcurrency: recommendedCycleConcurrency(cycleSettings),
+        spreadMs: UPKEEP_SPREAD_MS,
         globalMaintenanceStarted: false,
         startedAtMs: now,
         lastActivityAtMs: now,
