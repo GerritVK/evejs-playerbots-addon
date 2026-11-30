@@ -2661,7 +2661,7 @@ function nextShipUpgrade(bot, role = "mining", options = {}) {
     // the fit; GM outfitting gives the pilot a fresh one out of sight.
     const tries = (catalogRestocks.get(Number(bot.characterID)) || []).filter((at) => Date.now() - at < 6 * 3_600_000);
     if (tries.length >= 3) {
-      try { require("./playerBotFitCatalogRuntime").forget(bot); } catch (_) { /* retried */ }
+      try { require("./playerBotFitCatalogRuntime").forget(bot, currentHull); } catch (_) { /* retried */ }
       catalogRestocks.delete(Number(bot.characterID));
       return null;
     }
@@ -3946,7 +3946,7 @@ async function advanceUpgrade(operation, bot) {
             try {
               const catalog = require("./playerBotFitCatalogRuntime");
               catalog.rejectFit(operation.hullTypeID, operation.moduleTypeIDs, `${shortage} short on module ${typeID}`);
-              catalog.forget(bot);
+              catalog.forget(bot, operation.hullTypeID);
             } catch (_) { /* not a catalog fit */ }
             return failFit("blocked", `Could not online required module ${typeID} (${shortage} short); this fit is retired and the pilot will pick another.`);
           }

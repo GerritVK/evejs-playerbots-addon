@@ -541,13 +541,11 @@ async function bootWorld(options = {}) {
   try {
     const { pruneLegacyMarketTransactions } = require("./src/services/account/walletMarketTransactionRetention");
     const legacyMarketEntriesRemoved = pruneLegacyMarketTransactions();
-    const walletResult = await productionWalletAuthorityRuntime.start();
+    await productionWalletAuthorityRuntime.start();
     if (legacyMarketEntriesRemoved > 0) {
       log.info(`[WalletAuthority] Removed ${legacyMarketEntriesRemoved} expired legacy wallet market transaction(s).`);
     }
-    log.info(
-      `[WalletAuthority] Process owner ready after flushing ${walletResult.preflightTables} parent table(s).`,
-    );
+    log.info("[WalletAuthority] Process owner ready.");
     // Before anything can pay or spend: a balance edited while the server was
     // down (Config Editor, player import) never passed the wallet limit.
     const walletLimit = await require(path.join(

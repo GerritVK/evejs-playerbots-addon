@@ -3,7 +3,27 @@
 Newest first. The Docker add-on keeps the upstream version number (0.2.152);
 the Windows launcher package adds a fourth number for its own releases.
 
-## Unreleased: EveJS 261126.2 and a dashboard that keeps up
+## Unreleased: EveJS 261130.2
+
+- **Ported to EveJS 261130.2** (save schema 36; native package 0.2.152.19).
+  31 overlaid server files changed upstream: 22 merged cleanly, 10 were merged
+  by hand. The scheduler worker was rewritten upstream around an async job
+  lane and group saves; our bounded dispatch, batch scheduling, pause/resume,
+  early wakes, lease renewal and filtered lists are carried onto it. The save
+  store's group saves replace our map-telemetry batching; the
+  add-on's direct commits, longer lock wait, members index, customs index,
+  EWAR threat hook and deadline tick scheduler are kept, with upstream's
+  shutdown guards. Three files of the retired 24.01 career goals were removed
+  upstream and leave the overlay. Stock hashes re-read from 261130.2. The
+  schema 36 save rebuild keeps Playerbots' tables (plain key/value tables are
+  copied).
+- **Fixed: a ship boarded from the hangar was not recognised.** The fit
+  catalog remembered one fit per pilot, so a hangar hull boarded for a job
+  failed the fit check, and buying a smaller hull for a job made the bigger
+  one unknown. It now remembers the fit of every hull a pilot owns (up to
+  six), and retiring one hull's fit leaves the others.
+
+## Earlier: EveJS 261126.2 and a dashboard that keeps up
 
 - **Idle bots look online on a daily curve.** A bot with no work and no
   session shows online during its own play hours: about 30% of the roster

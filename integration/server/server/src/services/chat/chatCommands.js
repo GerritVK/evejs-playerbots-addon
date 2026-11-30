@@ -198,9 +198,9 @@ const DEFAULT_MOTD_MESSAGE = [
   "A lot already works, but you <color=0xffff8080>will</color> still find bugs.<br><br>",
   "<b><color=0xff80d8ff>@Icey</color></b> founded this project. Without him, none of this exists.<br><br>",
   "<b><color=0xffffc266>@John Elysian</color></b> is the reason you can undock, warp, fire missiles, use the market, experience time dilation, and touch a long list of other core systems. A lot of this took weeks of 24/7 work to get running against the latest client, and some of it simply had not been done properly before.<br><br>",
-  "Big respect as well to <b><color=0xffd7bde2>EvE-MU</color></b> for proving this path was possible long before AI tools existed.<br><br>",
   "<b><color=0xff9be564>@Deer_Hunter</color></b> helped keep development alive when the costs were make-or-break. Thank you.<br><br>",
-  "<color=0xffff8080>If you hit a bug, please report it in the EveJS Discord at https://discord.gg/qrdfam8Mz and include exact steps to reproduce it.</color>",
+  "<b><color=0xffffc266>@Farmer</color></b> and Code Contributor Team picked up in June 2026 and pushed mechanics forward to implement many systems and content. You can join the team as well to help!<br><br></br>",
+  "<color=0xffff8080>If you hit a bug, please report it in Discord.</color>",
 ].join(" ");
 const DEER_HUNTER_MESSAGE =
   "Thank you, Deer_Hunter on Discord, for helping make EveJS Elysian possible with your contribution to rising AI development costs.";
@@ -720,7 +720,7 @@ const COMMANDS_HELP_TEXT = [
   "/iteminfo <itemID>",
   "/typeinfo <ship name|typeID>",
   "/session",
-  "/health [scenes|history|incidents|captures] | /health watch [minutes|off]",
+  "/health [scenes|history|incidents|captures|saves] | /health watch [minutes|off] | /health saves reset",
   "/announce <message>",
   "/teal",
   "/yellow",

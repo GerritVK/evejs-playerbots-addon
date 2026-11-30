@@ -295,16 +295,6 @@ function readState(options = {}) {
   return state;
 }
 
-function flushStateToDisk() {
-  const result = database.flushTableSync(TABLE_NAME);
-  if (!result.success) {
-    log.warn(
-      `[PlanetRuntimeStore] Failed to flush ${TABLE_NAME}: ${result.errorMsg || "FLUSH_ERROR"}`,
-    );
-  }
-  return result.success === true;
-}
-
 function writeState(state) {
   const { state: normalizedState } = normalizeState(state);
   const result = database.write(TABLE_NAME, "/", normalizedState, { force: true });
@@ -314,11 +304,11 @@ function writeState(state) {
     );
     return false;
   }
-  return flushStateToDisk();
+  return true;
 }
 
-// Persist only the named colonies, each at its own path, so the flush writes
-// just those colony rows. writeState() is a root write, which makes the flush
+// Persist only the named colonies, each at its own path, so the save writes
+// just those colony rows. writeState() is a root write, which makes the save
 // re-serialize every colony, launch and receipt on the server.
 function writeColonies(state, keys) {
   for (const key of keys) {
@@ -335,7 +325,7 @@ function writeColonies(state, keys) {
       return false;
     }
   }
-  return flushStateToDisk();
+  return true;
 }
 
 function normalizeInteger(value, fallback = 0) {
@@ -4362,7 +4352,7 @@ function listColoniesForPlanet(planetID) {
 // program (same resource + head radius + heads), which resets its expiry and resumes
 // extraction. Active ECUs and never-configured ECUs are left untouched. Each affected
 // colony is applied through applyUserUpdateNetwork so the normal simulation/validation/
-// persistence path runs (writeState flushes synchronously).
+// persistence path runs.
 function restartExtractorsForCharacter(ownerID, options = {}) {
   const normalizedOwnerID = normalizeInteger(ownerID, 0);
   if (normalizedOwnerID <= 0) {

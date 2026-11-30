@@ -23,6 +23,13 @@ const DEFAULT_RESTART_DELAY_MS = 250;
 const DEFAULT_MAX_STARTUP_RESTART_ATTEMPTS = 3;
 const DEFAULT_MAX_CONCURRENT_DISPATCH = 16;
 const DEFAULT_LEASE_RENEW_INTERVAL_MS = 10_000;
+// Three flush attempts can each spend two SQLite busy-timeout windows
+// journaling and applying the write. Reserve this much time for execution
+// even if the request also has to wait behind another commit.
+const DEFAULT_REQUEST_PHASE_TIMEOUT_MS = 40_000;
+const MUTATING_COMMANDS = new Set(["schedule", "cancel", "ack", "retry",
+  // Playerbots add-on commands that change jobs.
+  "scheduleMany", "cancelMany", "wakeEarlier", "renewLease"]);
 // A handler starts in the microtask drain after its validateLease reply, and
 // the worker publishes every due job of a pass back to back, so a burst of due
 // jobs used to run all of their handlers' synchronous parts as one block,
@@ -85,6 +92,11 @@ function createDurableScheduler(options = {}) {
     options.maxStartupRestartAttempts,
     DEFAULT_MAX_STARTUP_RESTART_ATTEMPTS,
   );
+  // Playerbots add-on: EVEJS_SCHEDULER_REQUEST_TIMEOUT_MS still overrides it.
+  const configuredRequestTimeoutMs = positiveInteger(options.requestTimeoutMs, null) ??
+    positiveInteger(process.env.EVEJS_SCHEDULER_REQUEST_TIMEOUT_MS, null);
+  const requestTimeoutMs = configuredRequestTimeoutMs ?? 2 * DEFAULT_REQUEST_PHASE_TIMEOUT_MS;
+  const requestStartTimeoutMs = configuredRequestTimeoutMs ?? DEFAULT_REQUEST_PHASE_TIMEOUT_MS;
   let closing = false;
   let desiredRunning = false;
   let state = "idle";
@@ -243,11 +255,7 @@ function createDurableScheduler(options = {}) {
     workerPath: path.join(__dirname, "durableSchedulerProcess.worker.js"),
     env: childEnvironment,
     maxPending: options.maxPending || 256,
-    // Playerbots add-on: at startup a large world queues thousands of jobs at
-    // once and a 10 s answer from the scheduler process was not always enough
-    // (the server stopped with "Authority scheduler command ... timed out").
-    requestTimeoutMs: options.requestTimeoutMs ||
-      positiveInteger(process.env.EVEJS_SCHEDULER_REQUEST_TIMEOUT_MS, 30_000),
+    requestTimeoutMs,
     startupTimeoutMs: positiveInteger(
       options.startupTimeoutMs,
       defaultStartupTimeoutMs,
@@ -319,7 +327,25 @@ function createDurableScheduler(options = {}) {
   }
 
   function call(command, payload) {
-    return start().then(() => client.call(command, payload));
+    return start().then(async () => {
+      const startByMs = performance.timeOrigin + performance.now() + requestStartTimeoutMs;
+      try {
+        return await client.call(command, payload, { startByMs });
+      } catch (error) {
+        if (
+          MUTATING_COMMANDS.has(command) &&
+          error?.code === "AUTHORITY_REQUEST_TIMEOUT" &&
+          error.phase === "execution"
+        ) {
+          const ambiguous = new Error("Scheduler request timed out during execution. Commit outcome is unknown.", {
+            cause: error,
+          });
+          ambiguous.code = "SCHEDULED_JOB_COMMIT_AMBIGUOUS";
+          throw ambiguous;
+        }
+        throw error;
+      }
+    });
   }
 
   async function inspectStaleLeaseReplacement(job) {

@@ -219,20 +219,52 @@ function load() {
   return assignments;
 }
 
+// Each pilot remembers the catalog fit of every hull it owns (up to
+// MAX_HULLS, newest first), so a ship kept in the hangar is still recognised
+// when the pilot boards it again for a job that wants that size. The newest
+// is the pilot's main fit.
+const MAX_HULLS = 6;
+function hullRecord(rung, role) {
+  return { index: rung.catalogIndex, hullTypeID: positive(rung.hullTypeID), role, tier: rung.maxSiteDifficulty,
+    ...(rung.doctrine ? { doctrine: rung.doctrine, family: rung.family } : {}) };
+}
+
+function hullsOf(entry) {
+  const hulls = entry && entry.hulls && typeof entry.hulls === "object" ? { ...entry.hulls } : {};
+  if (entry && positive(entry.hullTypeID) && !hulls[String(positive(entry.hullTypeID))]) {
+    const { hulls: _ignored, ...main } = entry;
+    hulls[String(positive(entry.hullTypeID))] = main;
+  }
+  return hulls;
+}
+
 function remember(bot, role, rung) {
   const all = load();
-  all[String(positive(bot.characterID))] = { index: rung.catalogIndex, hullTypeID: positive(rung.hullTypeID), role, tier: rung.maxSiteDifficulty,
-    ...(rung.doctrine ? { doctrine: rung.doctrine, family: rung.family } : {}) };
+  const key = String(positive(bot.characterID));
+  const record = hullRecord(rung, role);
+  const previous = hullsOf(all[key]);
+  delete previous[String(record.hullTypeID)];
+  const kept = Object.entries(previous).slice(-(MAX_HULLS - 1));
+  all[key] = { ...record, hulls: Object.fromEntries([...kept, [String(record.hullTypeID), record]]) };
   try { deps.repo().write("playerBots", STORE_ROW, all); } catch (_) { /* kept in memory until the next write */ }
 }
 
-// The catalog rung a bot was given, when it still flies that hull.
-function assignment(bot) {
-  return load()[String(positive(bot && bot.characterID))] || null;
+// The catalog rung a bot was given: for the hull it flies now when that hull
+// has one, else its main fit.
+function assignment(bot, shipTypeID = 0) {
+  const entry = load()[String(positive(bot && bot.characterID))] || null;
+  if (!entry) return null;
+  let hull = positive(shipTypeID);
+  if (!hull) {
+    try { hull = positive((require("../character/characterState").getCharacterRecord(positive(bot.characterID)) || {}).shipTypeID); } catch (_) { hull = 0; }
+  }
+  const forHull = hull ? hullsOf(entry)[String(hull)] : null;
+  return forHull || entry;
 }
 
 function ladderRungFor(bot, role, shipTypeID) {
-  const entry = load()[String(positive(bot && bot.characterID))];
+  const stored = load()[String(positive(bot && bot.characterID))];
+  const entry = stored ? hullsOf(stored)[String(positive(shipTypeID))] : null;
   if (!entry || positive(entry.hullTypeID) !== positive(shipTypeID)) return null;
   // A logistics doctrine ship serves its security pilot's role.
   if (entry.role !== role && !(entry.doctrine === "logistics" && role === "security")) return null;
@@ -245,9 +277,20 @@ function ladderRungFor(bot, role, shipTypeID) {
 
 // Drop a pilot's catalog fit (it could not be restocked); the next GM pass
 // picks a fresh one.
-function forget(bot) {
+function forget(bot, shipTypeID = 0) {
   const all = load();
-  delete all[String(positive(bot && bot.characterID))];
+  const key = String(positive(bot && bot.characterID));
+  const hull = positive(shipTypeID);
+  if (hull && all[key]) {
+    // Only that hull's fit: the pilot's other ships keep theirs.
+    const hulls = hullsOf(all[key]);
+    delete hulls[String(hull)];
+    const rest = Object.values(hulls);
+    if (rest.length) all[key] = { ...rest[rest.length - 1], hulls };
+    else delete all[key];
+  } else {
+    delete all[key];
+  }
   try { deps.repo().write("playerBots", STORE_ROW, all); } catch (_) { /* in memory */ }
 }
 

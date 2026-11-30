@@ -75,3 +75,11 @@ Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` + `Cla
 - Naps = REAL WAIT: autonomy keeps EWMA of cycle-step lateness; nap(id, delay+stagger+lateness) when ≥30 s; nap cleared at job start; napOnly sleeps keep the step's own due time.
 - World seed = random with MIN GAP (default 8 jumps; dashboard input; state.minGapJumps; GET ?gap=, POST minGapJumps). Seeded: shuffle corps, random free region, random valid home outside BFS gap; error text if none.
 - Tests 323 (322 pass). Deployed r_nov30c (15 files) to live; install-state updated. User must rebuild.
+
+## 10. EveJS 261130.2 port (2026-11-30, newest)
+- Pristine releases: 261130.2 in C:\EVE\_updates\261130.2\EveJS-261130.2.zip, 261126.2 in C:\EVE\_updates\261125.3\EveJS-261126.2.zip. Use the PRISTINE new release as --compat-root (never a live/overlaid tree). Combined test tree: /home/claude/combined261130 (release + overlay + node_modules).
+- Merge method: git merge-file ours(overlay) base(old stock) theirs(new stock) per stock-changed file; 10 hand merges (gameStore/index.js, chatCommands, corporationState, durableScheduler, durableSchedulerProcess.worker (ported onto upstream async lane), customsInspectionCaseStore, hostileModuleRuntime, space/runtime.js, transitions.js). Retired career files dropped; native overlay lists them under "retired".
+- Live upgrade = NEW FOLDER C:\EVE\evejs-261130.2 (prepared: release + .env + _local certs/client-records/perf + EvEJSConfig.bat + our .bat helpers). User runs C:\EVE\_updates\261130.2\Upgrade-261130.bat (stop, volume backup to C:\EVE\_backups\pre-261130.2, counts, SetupEveJS docker -NonInteractive -ClientPath "C:\EVE Online - 3724492\tq", install playerbots/corp logos/territory map, counts). Rollback-261130.bat restores the volume and rebuilds 261126.2.
+- Territory map (intel) and corporation logos need no code change (Docker files identical; logo anchors present).
+- Catalog now remembers a fit per hull (hulls map, max 6); forget(bot, hull).
+- Review in progress before the port (not finished): remaining items = review of 6ecc2d0 combat step and end-to-end checks.
