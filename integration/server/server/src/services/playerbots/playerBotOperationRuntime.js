@@ -2596,15 +2596,46 @@ function doctrineStep(bot, role, fromTier, inDoctrine) {
   const logi = role === "security" && inBotFleet(bot) && (Number(bot.characterID) % 6 === 0);
   const doctrineRole = logi ? "logistics" : role;
   const top = inDoctrine ? Math.min(5, fromTier + 1) : Math.min(5, Math.max(2, fromTier + 1));
+  // Job first: never climb past the hull size the pilot's jobs want.
+  let jobs = null;
+  try { jobs = require("./playerBotJobHullRuntime"); } catch (_) { jobs = null; }
+  const sizeCap = jobs ? jobs.capFor(bot.characterID) : Infinity;
   for (let tier = top; tier > fromTier && tier >= 1; tier -= 1) {
-    const rung = catalog.doctrineRung(bot, doctrineRole, tier);
+    const rung = catalog.doctrineRung(bot, doctrineRole, tier, (candidate) => canUseRung(bot, candidate));
     if (!rung || !canUseRung(bot, rung)) continue;
+    if (jobs && jobs.hullSize(rung.hullTypeID) > sizeCap) continue;
     if (doctrineMissed(bot.characterID, rung.hullTypeID) || !doctrineStocked(rung)) continue;
     const cost = doctrineCost(rung);
     if (!(cost > 0) || cost > budget) continue;
     return { ...rung, minBalance: Math.ceil(cost * 1.05) };
   }
   return null;
+}
+
+// Job first: a pilot whose recent job wants a hull size it owns no fitted
+// ship of buys that size's doctrine fit (the biggest it can fly and afford in
+// the range), keeping its other ships.
+function jobSizeStep(bot, role) {
+  let jobs;
+  let catalog;
+  try { jobs = require("./playerBotJobHullRuntime"); catalog = require("./playerBotFitCatalogRuntime"); } catch (_) { return null; }
+  const range = jobs.wantedRange(bot.characterID);
+  if (!range || jobs.ownsWanted(bot)) return null;
+  const balance = Number(require("../account/walletState").getCharacterWallet(bot.characterID)?.balance) || 0;
+  const budget = balance + corpShipAllowance(bot);
+  let best = null;
+  for (let tier = 5; tier >= 1; tier -= 1) {
+    const rung = catalog.doctrineRung(bot, role, tier, (candidate) => canUseRung(bot, candidate) &&
+      jobs.hullSize(candidate.hullTypeID) >= range[0] && jobs.hullSize(candidate.hullTypeID) <= range[1]);
+    if (!rung || !canUseRung(bot, rung)) continue;
+    const size = jobs.hullSize(rung.hullTypeID);
+    if (size < range[0] || size > range[1]) continue;
+    if (doctrineMissed(bot.characterID, rung.hullTypeID) || !doctrineStocked(rung)) continue;
+    const cost = doctrineCost(rung);
+    if (!(cost > 0) || cost > budget) continue;
+    if (!best || size > best.size) best = { size, rung: { ...rung, minBalance: Math.ceil(cost * 1.05) } };
+  }
+  return best ? best.rung : null;
 }
 
 function nextShipUpgrade(bot, role = "mining", options = {}) {
@@ -2620,6 +2651,10 @@ function nextShipUpgrade(bot, role = "mining", options = {}) {
       catalogRestocks.delete(Number(bot.characterID));
       // Doctrine pilots climb a tier when the skills and money (with the
       // corporation's help) allow.
+      if (combatRole && catalogRung.doctrine) {
+        const forJob = jobSizeStep(bot, role);
+        if (forJob) return forJob;
+      }
       return combatRole && catalogRung.doctrine ? doctrineStep(bot, role, Number(catalogRung.tier) || 1, true) : null;
     }
     // Market restocks that keep failing (a faction part nobody sells) drop
@@ -6505,6 +6540,19 @@ function startCombat(botQuery, mode = "security", options = {}) {
     return { success: false, message: "War patrol requires an active war; declarations still in the waiting period only allow preparation." };
   }
   const shipRole = ["war", "nullsec-conflict", "gate-camp"].includes(normalizedMode) ? "security" : normalizedMode;
+  // Job first: board a hangar hull of the size this job wants (a frigate to
+  // camp a gate, a cruiser to roam) before checking the fit.
+  if (!normalizePositiveInteger(options.miningEscortForCharacterID) && !normalizePositiveInteger(options.defensiveTargetID)) {
+    try {
+      const swapped = require("./playerBotJobHullRuntime").prepare(bot, normalizedMode, {
+        board: (hullItem) => boardShip(bot, hullItem),
+        usable: () => hasRoleShipFit(bot, shipRole),
+      });
+      if (swapped) {
+        require("../../utils/logger").info(`[PlayerBots] ${bot.characterName} boarded ship ${swapped.to} for a ${normalizedMode} job (was ${swapped.from}).`);
+      }
+    } catch (_) { /* flies what it has */ }
+  }
   const hasCombatFit = hasRoleShipFit(bot, shipRole);
   // The war director deliberately mobilizes any cross-trained pilot whose
   // security fit can participate. Keep specialty-specific patrols restricted

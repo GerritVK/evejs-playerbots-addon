@@ -394,13 +394,23 @@ function familyFor(bot, role) {
 }
 
 // The doctrine rung for a tier, in the pilot's family when the tier has one.
-function doctrineRung(bot, role, tier) {
+// With `canUse` (the pilot's skills), a family fit the pilot cannot fly gives
+// way to another family's fit at the same tier that it can: skills come from
+// experience, and the catalog picks from what the pilot already flies.
+function doctrineRung(bot, role, tier, canUse = null) {
   const table = doctrine(role);
   const row = table[Math.max(0, Math.min(table.length - 1, tier - 1))] || {};
   const family = familyFor(bot, role);
-  if (row[family]) return row[family];
   const families = Object.keys(row).sort();
-  return families.length ? row[families[hash(`${bot.characterID}:doctrine-alt:${tier}`) % families.length]] : null;
+  const start = families.length ? hash(`${bot.characterID}:doctrine-alt:${tier}`) % families.length : 0;
+  const ordered = [...(row[family] ? [family] : []),
+    ...families.slice(start), ...families.slice(0, start)].filter((name, index, list) => list.indexOf(name) === index);
+  if (typeof canUse === "function") {
+    for (const name of ordered) {
+      try { if (canUse(row[name])) return row[name]; } catch (_) { /* next family */ }
+    }
+  }
+  return ordered.length ? row[ordered[0]] : null;
 }
 
 module.exports = {

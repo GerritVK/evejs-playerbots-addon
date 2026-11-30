@@ -451,15 +451,24 @@ A player arriving ends the trip early with its share; the next one is flown
 live. `EVEJS_PLAYER_BOTS_OFFLINE_SIM=0` turns it off. "Nearby" uses
 `EVEJS_PLAYER_BOTS_QUIET_BUFFER_JUMPS`.
 
-Out of sight, bot-led fleets do not form, and one left unseen for two minutes
-stands down so its pilots work solo, on paper; a pilot with no job drifting in
-space is moved straight into a station in its system; and a docked pilot
-whose next step is 30 seconds or more away logs off until then (it is still
-shown online). Fleets a person leads always fly live.
+Out of sight, a bot-led fleet works on paper together (the FC's trip is
+simulated and each pilot docked with it gets its share); a pilot with no job
+drifting in space is moved straight into a station in its system; and a
+docked pilot whose next step will really start 30 seconds or more from now
+logs off until it runs (it is still shown online). Fleets a person leads
+always fly live.
+
+Idle bots are shown online during their own play hours (a daily curve, no
+session), and a combat pilot flies the hull size its job wants (see the
+guide).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `EVEJS_PLAYER_BOTS_FLEETS_ON_PAPER` | `1` | `0` lets bot-led fleets form and fly out of sight |
+| `EVEJS_PLAYER_BOTS_FLEETS_ON_PAPER` | `1` | `0` keeps every fleet's pilots flying live |
+| `EVEJS_PLAYER_BOTS_ONLINE_CURVE` | `1` | `0` shows idle bots offline |
+| `EVEJS_PLAYER_BOTS_ONLINE_TZ` | `America/Denver` | Time zone of the daily online curve |
+| `EVEJS_PLAYER_BOTS_ONLINE_MIN` / `_MAX` | `30` / `70` | Share of idle bots online at the quietest (08:00) and busiest (20:00) hour, percent |
+| `EVEJS_PLAYER_BOTS_JOB_HULLS` | `1` | `0` lets combat pilots climb tiers regardless of their job |
 | `EVEJS_PLAYER_BOTS_IDLE_DOCK` | `1` | `0` leaves idle pilots in space to the director's stranded-pilot pass |
 | `EVEJS_PLAYER_BOTS_NAP` | `1` | `0` keeps docked pilots online between steps unless the job itself sleeps |
 | `EVEJS_PLAYER_BOTS_HEAP_SAMPLING` | `1` | `0` turns off the sampling heap profile behind the hourly "Heap" log lines and `heap-*.json` files |

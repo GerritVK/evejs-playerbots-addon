@@ -516,7 +516,8 @@ function createPlayerBotAddonApiRuntime(options = {}) {
         const only = String(url.searchParams.get("only") || "").split(",").map(Number).filter(Boolean);
         const wantPlan = url.searchParams.get("plan") === "1";
         const seedValue = url.searchParams.has("seed") ? Number(url.searchParams.get("seed")) : (wantPlan ? worldSeed.nextSeed() : undefined);
-        const plan = wantPlan ? worldSeed.buildPlan({ onlyCorporationIDs: only, seed: seedValue }) : null;
+        const gapValue = url.searchParams.has("gap") ? Number(url.searchParams.get("gap")) : worldSeed.getStatus().minGapJumps;
+        const plan = wantPlan ? worldSeed.buildPlan({ onlyCorporationIDs: only, seed: seedValue, minGapJumps: gapValue }) : null;
         sendJson(response, 200, { seed: worldSeed.getStatus(), plan, confirmation: worldSeed.CONFIRMATION });
         return;
       }
@@ -532,6 +533,7 @@ function createPlayerBotAddonApiRuntime(options = {}) {
         const result = worldSeed.startSeed({
           seed: body && body.seed !== undefined ? Number(body.seed) : undefined,
           refresh: Boolean(body && body.refresh === true),
+          minGapJumps: body && body.minGapJumps !== undefined ? Number(body.minGapJumps) : undefined,
           confirmation: body && body.confirmation,
           sovereignty: body && body.sovereignty !== false,
           moveBots: body && body.moveBots !== false,

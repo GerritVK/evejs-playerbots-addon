@@ -5,6 +5,38 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261126.2 and a dashboard that keeps up
 
+- **Idle bots look online on a daily curve.** A bot with no work and no
+  session shows online during its own play hours: about 30% of the roster
+  around 08:00 and 70% around 20:00 (server time zone, America/Denver by
+  default), one unbroken session a day per bot. No session, no server cost;
+  working bots are always online. The minute record counts `shownOnline`.
+- **Job first, then the ship.** The job sets the hull size: a gate camp flies
+  a frigate or destroyer, belt piracy frigate to cruiser, war and null roams a
+  cruiser, ratting and anomalies the biggest it can fly and afford. Docked at
+  the start of a job, a pilot boards a fitted hangar hull of the right size;
+  one whose jobs want a size it does not own buys that size instead of
+  climbing a tier, and capped jobs never climb past the cap. Old ships stay
+  in the hangar, so pilots build up a few.
+- **Starting combat skills follow experience, not the fit catalog.** A new
+  pilot's combat skills come from its weapon family and experience (fresh,
+  mid-career, veteran): race hulls up to its tier, weapon sizes and, for
+  veterans, specialisations, plus fitting, tank and logistics support.
+  Adding or retiring a catalog fit no longer changes what new pilots know; the
+  catalog picks another family's fit at the same tier when the pilot cannot
+  fly its own. Existing pilots keep their skills.
+- **Bot fleets work on paper together.** Out of sight a bot-led fleet keeps
+  flying: the FC's trip is simulated, and each pilot docked with it gets its
+  share (its own ore for mining, the FC's per-pilot bounty for combat).
+  Pilots in a fleet a person leads always fly live. (Replaces the earlier
+  "stand down out of sight".)
+- **Naps follow the real wait.** A docked pilot naps when its next step will
+  really start 30 s or more from now, counting how late steps are starting,
+  and wakes when the step runs.
+- **World seed: random with a minimum gap.** Seeded plans place each
+  corporation in any free null-sec region at any valid home, never closer
+  than the minimum jumps (default 8, set next to the preview) to another
+  corporation's home.
+
 - **Out-of-memory crash traced and instrumented.** The server's heap climbed
   about 0.5 GB an hour to its 11 GB cap and the server stalled in garbage
   collection after about 7 hours. The heap cap in `.env`
@@ -26,7 +58,7 @@ the Windows launcher package adds a fourth number for its own releases.
   paper. A ship already in space out of sight that needs a station in its
   system docks at once instead of warping there. Bot-led fleets do not form
   out of sight, and one left unseen for two minutes stands down so its
-  pilots work solo on paper (fleets led by a person are unchanged). Idle
+  pilots work solo on paper (superseded above: fleets now work on paper together). Idle
   pilots drifting in space out of sight are moved into a station every 30
   seconds. A docked pilot whose next step is 30 s or more away logs off
   until then.

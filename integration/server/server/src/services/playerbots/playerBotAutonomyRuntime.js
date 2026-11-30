@@ -30,6 +30,14 @@ let directorAssignmentBatchPromise = null;
 let directorAssignmentBatchStartedAtMs = 0;
 const DIRECTOR_ASSIGNMENT_BATCH_MIN_INTERVAL_MS = 15_000;
 
+// How late step jobs start right now (moving average): a docked pilot whose
+// step will really run 30 s or more from now naps until then.
+let stepLatenessMs = 0;
+function noteStepLateness(ms) {
+  const value = Math.max(0, Math.min(3_600_000, Number(ms) || 0));
+  stepLatenessMs = stepLatenessMs ? stepLatenessMs * 0.9 + value * 0.1 : value;
+}
+
 // Report handler duration and deadline lateness per job type. Telemetry must
 // never change a job's outcome, so every probe is best effort.
 function measuredJobHandler(handler) {
@@ -41,6 +49,7 @@ function measuredJobHandler(handler) {
       telemetry = require("./playerBotPerformanceTelemetry").getTelemetry();
       const dueAtMs = Number(job && job.dueAtMs) || 0;
       if (dueAtMs > 0 && job.type) telemetry.recordLateness(job.type, Date.now() - dueAtMs);
+      if (dueAtMs > 0 && job.type === INDUSTRY_CYCLE_JOB_TYPE) noteStepLateness(Date.now() - dueAtMs);
     } catch (_) {
       telemetry = null;
     }
@@ -680,6 +689,9 @@ async function handleIndustryCycleJob(job = {}) {
   const connectionSpace = require("./playerBotSpaceRuntime");
   // Cleanup must also run outside the connection window; otherwise a disconnected
   // responder retains its durable lease until its next scheduled login.
+  // A nap lasts until the step runs, however late; a real sleep (sim trip,
+  // build, hold) is checked below and still reschedules to its wake time.
+  try { require("./playerBotDormancyRuntime").clearNap(characterID); } catch (_) { /* naps are optional */ }
   let connectedForWork = connectionSpace.isBotConnectedForWork(characterID, roster);
   if (!connectedForWork && directorProcessOwnsWork()) {
     // Work sleeping between steps (playerBotDormancyRuntime) waits offline
@@ -713,7 +725,6 @@ async function handleIndustryCycleJob(job = {}) {
       stepLabel = { kind: isOperation ? (peek && peek.kind) : "industry", stage: peek && peek.stage };
     } catch (_) { stepLabel = { kind: "?", stage: "?" }; }
   }
-  try { require("./playerBotDormancyRuntime").clearNap(characterID); } catch (_) { /* naps are optional */ }
   const result = rescueStep || (isOperation
     ? await operations.advanceOperation(characterID)
     : await require("./playerBotIndustryCycleRuntime").advanceCycle(characterID));
@@ -749,14 +760,19 @@ async function handleIndustryCycleJob(job = {}) {
   const delayMs = Math.max(1000, Math.trunc(Number(result && result.delayMs) || 5000));
   const staggerMs = botStepJitterMs(characterID, delayMs);
   // The work sleeps now: the pilot logs off until it wakes. A docked step
-  // that waits 30 s or more is a nap (playerBotDormancyRuntime).
+  // that will really start 30 s or more from now (its delay plus how late
+  // steps start at the moment) is a nap (playerBotDormancyRuntime).
   if (directorProcessOwnsWork() && !rescueStep) {
-    try { require("./playerBotDormancyRuntime").nap(characterID, delayMs); } catch (_) { /* naps are optional */ }
+    try { require("./playerBotDormancyRuntime").nap(characterID, delayMs + staggerMs + stepLatenessMs); } catch (_) { /* naps are optional */ }
   }
   const sleep = directorProcessOwnsWork() && !rescueStep ? sleepingWork(characterID) : null;
   if (sleep) {
     connectionSpace.releaseAdmission(characterID);
-    const dueAtMs = require("./playerBotDormancyRuntime").nextStepAtMs(sleep, Date.now(), delayMs) + staggerMs;
+    // A nap keeps the step's own time (it runs when the scheduler gets to
+    // it); a sleep moves the step to its wake time.
+    const dueAtMs = sleep.napOnly
+      ? Date.now() + delayMs + staggerMs
+      : require("./playerBotDormancyRuntime").nextStepAtMs(sleep, Date.now(), delayMs) + staggerMs;
     await scheduleIndustryCycleStep(characterID, dueAtMs);
     return { processed: true, delayMs: dueAtMs - Date.now(), sleeping: true };
   }
@@ -1898,6 +1914,7 @@ function formatAutonomyStatus(options = {}) {
 }
 
 module.exports = {
+  stepLatenessMs: () => stepLatenessMs,
   ensureActiveBotStep,
   wakeStep,
   _testing: {

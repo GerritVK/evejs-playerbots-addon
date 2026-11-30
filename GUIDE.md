@@ -201,7 +201,10 @@ a restart part-way through. It cannot be undone except from a backup of the
 save, so take one first.
 
 Regions, home systems and claims are picked at random from a **seed**, shown
-next to **Preview the plan**. The same seed always gives the same plan, so
+next to **Preview the plan**: any free null-sec region and any valid home,
+never closer than **Minimum jumps between corporations** (default 8) to
+another corporation's home. A corporation the gap leaves no room for is shown
+with that reason in the preview. The same seed always gives the same plan, so
 the run does exactly what the preview showed. **Re-roll** picks a new seed
 (and previews it). Tick **Refresh** before running to plan again, with the
 current seed, every corporation that has no seeded structures yet:
@@ -341,6 +344,25 @@ The **Headquarters** panel holds Stay within (jumps of HQ, default 5),
 Risk tolerance (default 2, null-sec) and Alliance mode (default 1, karma);
 the **Bot fleets** panel holds Bot fleets on/off, Bot fleets at once (20) and
 Pilots per bot fleet (5). Each is explained in its own section below.
+
+### Who looks online
+
+A working bot is always online. An idle bot with no session is shown online
+during its own play hours: about 30% of idle bots around 08:00 and 70% around
+20:00 in the server's time zone (`EVEJS_PLAYER_BOTS_ONLINE_TZ`, default
+America/Denver), one unbroken session a day each, changing from day to day.
+It costs the server nothing. Bots in a real player's own system still hold a
+session, as before.
+
+### Which ship a combat pilot flies
+
+The job decides the hull size: a gate camp takes a frigate or destroyer, belt
+piracy a frigate to cruiser, war and null-sec roams a cruiser, ratting and
+anomalies the biggest ship the pilot can fly and afford. Docked at the start
+of a job, the pilot boards a fitted ship of that size from its hangar. A pilot
+whose jobs want a size it has no fitted ship of buys that size's doctrine fit
+instead of climbing a tier, and capped jobs never climb past their cap. Ships
+are never sold on upgrade, so pilots collect a few hulls over time.
 
 ### Where bots live
 

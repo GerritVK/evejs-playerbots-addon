@@ -54,9 +54,15 @@ function shouldSimulate(systemID, { watched = null, characterID = 0 } = {}) {
   return !(watched || quiet.watchedSystems()).has(id);
 }
 
+// Pilots in a fleet a person leads always fly live; bot-led fleets work on
+// paper out of sight (EVEJS_PLAYER_BOTS_FLEETS_ON_PAPER=0: every fleet flies).
 function inFleet(characterID) {
   try {
-    return require("./playerBotFleetCommandRuntime").isEnrolled(characterID) === true;
+    const fleets = require("./playerBotFleetCommandRuntime");
+    if (String(process.env.EVEJS_PLAYER_BOTS_FLEETS_ON_PAPER || "1").trim() !== "0" && typeof fleets.isEnrolledInPersonFleet === "function") {
+      return fleets.isEnrolledInPersonFleet(characterID) === true;
+    }
+    return fleets.isEnrolled(characterID) === true;
   } catch (_) {
     return false;
   }

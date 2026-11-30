@@ -486,6 +486,14 @@ function isEnrolled(characterID) {
   return enrolled.has(positive(characterID));
 }
 
+// On duty in a fleet a person leads (always flown live); a bot-led fleet's
+// pilots work on paper out of sight like anyone else.
+function isEnrolledInPersonFleet(characterID) {
+  if (!isEnrolled(characterID)) return false;
+  const doctrine = doctrines.get(positive(enrolled.get(positive(characterID))));
+  return !(doctrine && doctrine.autonomous === true);
+}
+
 // -------------------------------------------------------- bot-led fleets
 //
 // Like corporations of real players, bot corporations fly together. Every
@@ -501,10 +509,10 @@ const BOT_FLEET_IDLE_END_MS = 2 * 60 * 1000;
 const BOT_FLEET_OFFLINE_END_MS = 5 * 60 * 1000;
 const BOT_FLEET_MAX_AGE_MS = 3 * 60 * 60 * 1000;
 // Out of sight (no real player within the quiet-travel buffer) a bot-led
-// fleet has nobody to fly for: it does not form, and one that has been out of
-// sight this long stands down so its pilots work solo, on paper, like any
-// other unseen pilot. A player coming near lets fleets form again.
-const BOT_FLEET_UNSEEN_END_MS = 2 * 60 * 1000;
+// fleet keeps flying together on paper: the FC's own trip is simulated as a
+// solo pilot's is, and each pilot docked with the FC gets its share of that
+// trip on paper (its own ore for a mining fleet, its bounty for a combat
+// fleet). Escort fleets do not form out of sight (the haul goes on paper).
 function envFlag(name) {
   const env = (typeof process === "object" && process && process.env) || {};
   return String(env[name] || "1").trim() !== "0";
@@ -707,7 +715,6 @@ function formBotFleets() {
     const systemID = group.fleetType === "mining"
       ? positive(deps.worldData().getStationByID(group.place)?.solarSystemID) || positive(commanderCharacter.solarSystemID)
       : group.place;
-    if (unseenSystem(systemID) && unseenSystem(commanderCharacter.solarSystemID)) continue;
     taken.add(positive(leader.bot.characterID));
     const recruits = ranked.slice(1).map((entry) => ({ bot: entry.bot, stop: true }));
     for (const entry of recruits) taken.add(positive(entry.bot.characterID));
@@ -855,13 +862,7 @@ function maintainBotFleets() {
     entry.workMissingSinceMs = working ? 0 : entry.workMissingSinceMs || now;
     const online = isConnected(entry.commanderID);
     entry.offlineSinceMs = online ? 0 : entry.offlineSinceMs || now;
-    const commanderSystemID = positive((deps.characters().getCharacterRecord(entry.commanderID) || {}).solarSystemID);
-    const unseen = entry.fleetType !== "escort" && memberIDs(fleet).every((id) =>
-      unseenSystem((deps.characters().getCharacterRecord(id) || {}).solarSystemID)) && unseenSystem(commanderSystemID);
-    entry.unseenSinceMs = unseen ? entry.unseenSinceMs || now : 0;
-    if (entry.unseenSinceMs && now - entry.unseenSinceMs > BOT_FLEET_UNSEEN_END_MS) {
-      disbandBotFleet(entry, "no player is near; its pilots work solo out of sight");
-    } else if (entry.workMissingSinceMs && now - entry.workMissingSinceMs > BOT_FLEET_IDLE_END_MS) {
+    if (entry.workMissingSinceMs && now - entry.workMissingSinceMs > BOT_FLEET_IDLE_END_MS) {
       disbandBotFleet(entry, "the commander's job ended");
     } else if (entry.offlineSinceMs && now - entry.offlineSinceMs > BOT_FLEET_OFFLINE_END_MS) {
       disbandBotFleet(entry, "the commander went offline");
@@ -1413,10 +1414,13 @@ async function advanceFleetDuty(operation, bot, kit) {
   if (commander.stationID) {
     if (dockedStationID === commander.stationID) {
       delete operation.recallStartedAtMs;
+      const paper = await paperShare(operation, bot, commanderID, fleetType, kit);
+      if (paper) return paper;
       await handOverWhileDocked(operation, bot, commander, kit);
       await setStageDurable(operation, "docked", "Docked with the FC; undocks when the FC does.", kit);
       return { delayMs: DOCKED_WATCH_MS };
     }
+    if (operation.paperShare) await settlePaperShare(operation, bot, kit, true);
     if (state.inSpace) {
       const attached = deps.space().getActorSpace(bot);
       stopLasers(bot);
@@ -1564,6 +1568,102 @@ async function repairDocked(bot) {
 }
 
 // Cargo a miner or hauler hands over while docked with the FC.
+// ------------------------------------------------------------ paper share
+//
+// A pilot docked with its FC while the FC's trip is simulated (no player
+// near) works the same trip on paper: a mining pilot fills its own hold at
+// its own lasers' rate, a combat pilot earns the FC's per-pilot bounty, for
+// the time it overlaps the FC's trip. It ends with the FC's trip, or early
+// (with its share so far) when a player comes near or the pilot leaves.
+function fcPaperTrip(commanderID, fleetType) {
+  const work = deps.operations().getOperation(positive(commanderID));
+  if (!work || !["active", "holding"].includes(work.status) || !work.simTrip) return null;
+  if (fleetType === "mining" && work.kind === "mine" && work.stage === "sim-mining") return { work, sim: work.simTrip, kind: "mining" };
+  if ((fleetType === "combat" || fleetType === "escort") && work.kind === "combat" && work.stage === "sim-patrol") return { work, sim: work.simTrip, kind: "combat" };
+  return null;
+}
+
+async function paperShare(operation, bot, commanderID, fleetType, kit) {
+  const now = Date.now();
+  const share = operation.paperShare;
+  const character = deps.characters().getCharacterRecord(bot.characterID) || {};
+  const seenHere = !unseenSystem(character.solarSystemID);
+  if (share) {
+    if (now < Number(share.endsAt) && !seenHere && fcPaperTrip(commanderID, fleetType)) {
+      return { delayMs: Math.min(Number(share.endsAt) - now, 60_000) };
+    }
+    await settlePaperShare(operation, bot, kit, false);
+    return null;
+  }
+  if (seenHere || !envFlag("EVEJS_PLAYER_BOTS_FLEETS_ON_PAPER")) return null;
+  const trip = fcPaperTrip(commanderID, fleetType);
+  if (!trip || !(Number(trip.sim.endsAt) - now > 30_000)) return null;
+  const endsAt = Number(trip.sim.endsAt);
+  const shipID = positive(character.shipID);
+  if (!shipID) return null;
+  if (trip.kind === "mining") {
+    const fidelity = require("./playerBotFidelityRuntime");
+    const operations = deps.operations();
+    const lasers = typeof operations.getMiningModules === "function" ? operations.getMiningModules(bot) : [];
+    if (!lasers.length) return null;
+    const plan = fidelity.planMiningTrip({
+      ores: fidelity.oreCandidates(positive(character.solarSystemID)),
+      capacityM3: deps.inventory().getCargoCapacity(bot).free,
+      rawRateM3s: fidelity.estimateMiningRate(lasers),
+      maxTripMs: endsAt - now,
+    });
+    if (!plan) return null;
+    operation.paperShare = { kind: "mining", startedAt: now, endsAt: Math.min(endsAt, now + plan.durationMs), ore: plan.ore, shipID };
+    await setStageDurable(operation, "paper-mining", `Mining with the FC on paper (no player near): about ${Math.round(plan.m3)} m³.`, kit);
+  } else {
+    const spanMs = Math.max(1, Number(trip.sim.endsAt) - Number(trip.sim.startedAt));
+    const isk = Math.floor(Number(trip.sim.isk || 0) * ((endsAt - now) / spanMs));
+    operation.paperShare = { kind: "combat", startedAt: now, endsAt, isk, shipID };
+    await setStageDurable(operation, "paper-patrol", `Patrolling with the FC on paper (no player near): about ${isk.toLocaleString("en-US")} ISK.`, kit);
+  }
+  return { delayMs: Math.min(Number(operation.paperShare.endsAt) - now, 60_000) };
+}
+
+// Pays out the share earned so far: ore into the hold (handed to the FC
+// while docked), or bounty into the wallet.
+async function settlePaperShare(operation, bot, kit, cutShort) {
+  const share = operation.paperShare;
+  delete operation.paperShare;
+  if (!share) return;
+  const now = Date.now();
+  const span = Math.max(1, Number(share.endsAt) - Number(share.startedAt));
+  const fraction = Math.min(1, Math.max(0, (now - Number(share.startedAt)) / span));
+  const character = deps.characters().getCharacterRecord(bot.characterID) || {};
+  if (positive(character.shipID) !== positive(share.shipID)) {
+    kit.record(operation, "The paper share ended without a payout: the pilot changed ships.");
+    await saveFleetKit(kit, operation);
+    return;
+  }
+  if (share.kind === "mining") {
+    const ore = require("./playerBotFidelityRuntime").portion(share.ore || {}, fraction);
+    const grants = Object.entries(ore).map(([typeID, quantity]) => ({ itemType: Number(typeID), quantity }));
+    if (grants.length) {
+      const hasOreHold = (Number(deps.fitting().getTypeAttributeValue(Number(character.shipTypeID), "generalMiningHoldCapacity", "specialOreHoldCapacity")) || 0) > 0;
+      const granted = deps.itemStore().grantItemsToCharacterLocation(bot.characterID, positive(share.shipID), hasOreHold ? 134 : deps.inventory().FLAG_CARGO, grants);
+      kit.record(operation, granted && granted.success !== false
+        ? `Paper mining with the FC returned ore ${JSON.stringify(ore)}${cutShort ? " (cut short)" : ""}.`
+        : `Paper mining ore could not be delivered (${granted && granted.errorMsg || "unknown"}).`);
+    }
+  } else {
+    const isk = Math.floor(Number(share.isk || 0) * fraction);
+    if (isk > 0) {
+      try {
+        await require("./playerBotSimJobRuntime").pay(bot, isk, `Bounty prizes with the fleet (simulated, system ${positive(character.solarSystemID)})`,
+          `playerbots.fleet-paper:${positive(bot.characterID)}:${share.startedAt}`);
+        kit.record(operation, `Paper patrol with the FC earned ${isk.toLocaleString("en-US")} ISK${cutShort ? " (cut short)" : ""}.`);
+      } catch (error) {
+        kit.record(operation, `Paper patrol bounty could not be paid (${error.message}).`);
+      }
+    }
+  }
+  await saveFleetKit(kit, operation);
+}
+
 async function handOverWhileDocked(operation, bot, commander, kit) {
   const filter = operation.fleetType === "hauling" ? () => true : operation.fleetType === "mining" ? isOre : null;
   if (!filter) return;
@@ -2265,6 +2365,7 @@ function getOverview(options = {}) {
 }
 
 module.exports = {
+  isEnrolledInPersonFleet,
   // Shared with playerBotFightBackRuntime: the same guns, launchers and reach.
   _combatKit: { fireWeapons, weaponModules, weaponReach, useFighters },
   disbandAllBotFleets,

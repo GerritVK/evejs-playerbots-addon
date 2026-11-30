@@ -507,6 +507,8 @@ function createDashboardServer(options = {}) {
         if (url.searchParams.get("plan") === "1") query.set("plan", "1");
         const seed = String(url.searchParams.get("seed") || "").replace(/[^0-9]/g, "").slice(0, 10);
         if (seed) query.set("seed", seed);
+        const gap = String(url.searchParams.get("gap") || "").replace(/[^0-9]/g, "").slice(0, 2);
+        if (gap) query.set("gap", gap);
         const only = String(url.searchParams.get("only") || "").replace(/[^0-9,]/g, "").slice(0, 600);
         if (only) query.set("only", only);
         return proxyApi(response, "/v1/dashboard/world-seed", query.size ? `?${query}` : "");

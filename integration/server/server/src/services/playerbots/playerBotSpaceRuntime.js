@@ -703,13 +703,18 @@ function workingIDs() {
   return workingCache.ids;
 }
 
-// Shown online to players: a registered session, or work under way (a
-// pilot sleeping between steps of its job is still at work).
+// Shown online to players: a registered session, work under way (a pilot
+// sleeping between steps of its job is still at work), or an idle pilot in
+// its play hours (playerBotOnlineCurveRuntime: no session, no cost).
 function isShownOnline(characterID) {
   const id = normalizePositiveID(characterID);
   if (!id) return false;
   if (registeredActors.has(id)) return true;
-  try { return workingIDs().has(id); } catch (_) { return false; }
+  try { if (workingIDs().has(id)) return true; } catch (_) { /* fall through */ }
+  try {
+    if (!playerBots.getBotByCharacterID(id)) return false;
+    return require("./playerBotOnlineCurveRuntime").inPlayHours(id);
+  } catch (_) { return false; }
 }
 
 // The pilot's work sleeps until its next step: drop the admission that kept

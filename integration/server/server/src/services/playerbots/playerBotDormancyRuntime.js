@@ -6,9 +6,9 @@
 // system, a quiet trip between systems), waiting for a build to finish, or
 // holding on something (stock, a sale) that it retries later.
 //
-// A docked pilot out of sight whose next step is at least 30 s away also
-// naps until then (a market, fitting or agent step that waits), whatever the
-// work (EVEJS_PLAYER_BOTS_NAP=0 turns naps off).
+// A docked pilot out of sight whose next step will really start at least
+// 30 s from now (its delay plus how late steps are starting) also naps until
+// the step runs, whatever the work (EVEJS_PLAYER_BOTS_NAP=0 turns naps off).
 //
 // Such a pilot holds no registered session (it costs the server nothing
 // between steps), its step job is scheduled for when the work wakes, and it
@@ -59,7 +59,8 @@ function quietTrip(work) {
 function sleepOf(work, systemID) {
   if (!work || work.pending) return null;
   if (work.status === "holding") return { wakeAtMs: 0, systemIDs: [systemID], hold: true };
-  const sim = work.simTrip || work.simSite || work.simCollect;
+  // A fleet pilot's paper share of its FC's simulated trip sleeps like a sim.
+  const sim = work.simTrip || work.simSite || work.simCollect || work.paperShare;
   if (sim && Number(sim.endsAt) > 0) {
     return { wakeAtMs: Number(sim.endsAt), systemIDs: [positive(work.targetSystemID || work.missionSystemID) || systemID] };
   }
@@ -79,8 +80,9 @@ function napsEnabled() {
   return String(process.env.EVEJS_PLAYER_BOTS_NAP || "1").trim() !== "0";
 }
 
-// The step just run asked for its next step `delayMs` from now: a long
-// enough wait is a nap (check() decides whether the pilot may take it).
+// The next step is expected to run `delayMs` from now (its own delay plus
+// the scheduler's lateness): a long enough wait is a nap (check() decides
+// whether the pilot may take it). The step clears the nap when it runs.
 function nap(characterID, delayMs, now = Date.now()) {
   const id = positive(characterID);
   if (!id || !napsEnabled() || !(Number(delayMs) >= NAP_MIN_MS)) return false;
@@ -119,7 +121,8 @@ function check(characterID, { operation = null, cycle = null, record = null, wat
   if (systemIDs.some((system) => seen.has(system))) return null;
   const timed = sleeps.filter((sleep) => sleep.wakeAtMs > 0).map((sleep) => sleep.wakeAtMs);
   const hold = sleeps.some((sleep) => sleep.hold);
-  return { wakeAtMs: timed.length ? Math.min(...timed) : 0, hold, systemIDs };
+  const napOnly = sleeps.every((sleep) => sleep.nap);
+  return { wakeAtMs: timed.length ? Math.min(...timed) : 0, hold, napOnly, systemIDs };
 }
 
 // When the step job of a sleeping pilot should run next.

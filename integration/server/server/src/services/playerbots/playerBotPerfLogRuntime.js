@@ -83,7 +83,13 @@ function extras() {
       if (!session) continue;
       if (capacity.isPlayerBotSession(session)) bots += 1; else humans += 1;
     }
-    return { bots, humans };
+    // Shown online to players: sessions, work, and idle pilots in their
+    // play hours (the daily curve).
+    let shownOnline = 0;
+    try {
+      for (const bot of require("./playerBotRuntime").listBots()) if (space.isShownOnline(bot.characterID)) shownOnline += 1;
+    } catch (_) { shownOnline = -1; }
+    return { bots, humans, shownOnline };
   });
   const split = safe(() => {
     const work = space.splitWork();

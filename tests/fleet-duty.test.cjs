@@ -97,6 +97,13 @@ function world(overrides = {}) {
     },
     "./playerBotConfigurationRuntime": { getSettings: () => ({ botFleetsEnabled: overrides.botFleets !== false, maxBotFleets: 5, botFleetSize: 5 }) },
     ...(overrides.watched ? { "./playerBotQuietTravelRuntime": { watchedSystems: () => overrides.watched } } : {}),
+    "./playerBotFidelityRuntime": {
+      oreCandidates: () => [],
+      estimateMiningRate: () => 2,
+      planMiningTrip: ({ maxTripMs }) => ({ ore: { 1230: 900 }, m3: 90, durationMs: Math.min(maxTripMs, 20 * 60_000) }),
+      portion: (ore, fraction) => Object.fromEntries(Object.entries(ore).map(([typeID, units]) => [typeID, Math.floor(units * fraction)]).filter(([, units]) => units > 0)),
+    },
+    "./playerBotSimJobRuntime": { pay: async (bot, isk, description, key) => { log("pay", isk, key); return isk; } },
     "./playerBotTransportHulls": require("../integration/server/server/src/services/playerbots/playerBotTransportHulls"),
     "./playerBotHomeBaseRuntime": { jumpsBetween: (from, to) => (Number(from) === Number(to) ? 0 : overrides.hops ?? 2) },
     "../corporation/corporationState": { getCorporationRecord: () => ({ tickerName: "ORE" }) },
@@ -133,6 +140,7 @@ function world(overrides = {}) {
         (!filter.locationID || item.locationID === filter.locationID) && (!filter.flagID || item.flagID === filter.flagID)),
       listContainerItems: (_owner, locationID, flagID) => (locationID === FC_SHIP && flagID === 155 ? fleetHangarItems : []),
       findItemById: (id) => (Number(id) === FC_SHIP ? { itemID: FC_SHIP, shipConfiguration: { FleetHangar_AllowFleetAccess: fleetAccess } } : items.find((item) => item.itemID === Number(id)) || null),
+      grantItemsToCharacterLocation: (ownerID, locationID, flagID, grants) => { log("grant", ownerID, locationID, flagID, grants); return { success: true }; },
     },
     "../inventory/itemTypeRegistry": { resolveItemByTypeID: (id) => types.get(Number(id)) || null },
     "../fitting/liveFittingState": {
@@ -621,30 +629,47 @@ test("bots on the same mining job form their own fleet, which people cannot chan
   assert.equal(w.runtime.isEnrolled(memberID), false);
 });
 
-test("out of sight no bot fleet forms, and one left unseen stands down so its pilots work solo on paper", () => {
+test("out of sight a bot fleet still forms, and its pilots are not held live like a person's fleet", () => {
   const unseen = world({ botFleets: true, watched: new Set() });
   unseen.fleets.clear();
   for (const id of [BOT, BOT2]) unseen.bots.get(id).corporationID = 98000002;
   unseen.operations.set(BOT, { operationID: "M1", kind: "mine", stage: "mining", status: "active", autonomous: true, characterID: BOT, corporationID: 98000002, homeStationID: STATION, createdAt: "2026-11-25T10:00:00Z" });
   unseen.operations.set(BOT2, { operationID: "M2", kind: "mine", stage: "to-belt", status: "active", autonomous: true, characterID: BOT2, corporationID: 98000002, homeStationID: STATION, createdAt: "2026-11-25T10:05:00Z" });
   unseen.runtime.reconcile();
-  assert.equal(unseen.names("createFleet").length, 0);
+  const created = unseen.names("createFleet");
+  assert.equal(created.length, 1);
+  const memberID = created[0][1] === BOT ? BOT2 : BOT;
+  assert.equal(unseen.runtime.isEnrolled(memberID), true);
+  assert.equal(unseen.runtime.isEnrolledInPersonFleet(memberID), false);
+});
 
-  const watched = new Set([SYSTEM]);
-  const seen = world({ botFleets: true, watched });
-  seen.fleets.clear();
-  for (const id of [BOT, BOT2]) seen.bots.get(id).corporationID = 98000002;
-  seen.operations.set(BOT, { operationID: "M1", kind: "mine", stage: "mining", status: "active", autonomous: true, characterID: BOT, corporationID: 98000002, homeStationID: STATION, createdAt: "2026-11-25T10:00:00Z" });
-  seen.operations.set(BOT2, { operationID: "M2", kind: "mine", stage: "to-belt", status: "active", autonomous: true, characterID: BOT2, corporationID: 98000002, homeStationID: STATION, createdAt: "2026-11-25T10:05:00Z" });
-  seen.runtime.reconcile();
-  assert.equal(seen.names("createFleet").length, 1);
-  // The player leaves: two minutes unseen and the fleet stands down.
-  watched.clear();
-  seen.runtime.reconcile();
-  assert.equal(seen.names("disband").length, 0);
-  for (const entry of seen.runtime._testing.botFleets.values()) entry.unseenSinceMs = Date.now() - 3 * 60 * 1000;
-  seen.runtime.reconcile();
-  assert.equal(seen.names("disband").length, 1);
+test("docked with an FC whose trip is on paper, a pilot mines its share on paper and hands the ore over", async () => {
+  const w = world({ watched: new Set() });
+  enableDuty(w, "mining");
+  w.fcSession.stationID = STATION;
+  delete w.fcSession._space;
+  const now = Date.now();
+  w.operations.set(FC, { kind: "mine", stage: "sim-mining", status: "active", characterID: FC, simTrip: { startedAt: now - 60_000, endsAt: now + 10 * 60_000 } });
+  const first = await w.step();
+  assert.equal(first.operation.stage, "paper-mining");
+  assert.ok(first.operation.paperShare && first.operation.paperShare.endsAt <= now + 10 * 60_000 + 1);
+  assert.ok(first.result.delayMs <= 60_000);
+  // The FC's trip ends: the share pays out into the hold.
+  const done = { ...first.operation, paperShare: { ...first.operation.paperShare, startedAt: now - 120_000, endsAt: now - 1 } };
+  w.operations.set(FC, { kind: "mine", stage: "unload", status: "active", characterID: FC });
+  const second = await w.step(done);
+  assert.equal(second.operation.paperShare, undefined);
+  const grant = w.names("grant")[0];
+  assert.ok(grant, "ore granted");
+  assert.equal(grant[2], BOT_SHIP);
+  // A player nearby: no paper share starts.
+  const seen = world({ watched: new Set([SYSTEM]) });
+  enableDuty(seen, "mining");
+  seen.fcSession.stationID = STATION;
+  delete seen.fcSession._space;
+  seen.operations.set(FC, { kind: "mine", stage: "sim-mining", status: "active", characterID: FC, simTrip: { startedAt: now, endsAt: now + 10 * 60_000 } });
+  const live = await seen.step();
+  assert.equal(live.operation.stage, "docked");
 });
 
 test("a ratting bot forms a combat fleet with an idle corpmate docked in its system", () => {

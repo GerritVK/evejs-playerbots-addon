@@ -193,9 +193,9 @@ Bots more than 3 jumps from any player do their jobs on paper, with no ship in s
 - New (Nov 30):
   - after a quiet trip that ends in the destination system the pilot stays docked (no undock and redock for nobody); the job's hop to its station is on paper;
   - a ship already in space out of sight that needs a station in its own system docks at once instead of warping and docking;
-  - bot-led fleets do not form out of sight, and one left unseen for 2 minutes stands down so its pilots work solo on paper (human-led fleets unchanged; `EVEJS_PLAYER_BOTS_FLEETS_ON_PAPER=0` off);
+  - bot-led fleets work on paper together: the FC's trip is simulated and each pilot docked with it gets its share (own ore for mining, the FC's per-pilot bounty for combat); human-led fleets always live (`EVEJS_PLAYER_BOTS_FLEETS_ON_PAPER=0` off);
   - idle pilots drifting in space out of sight are moved into a station every 30 s (`EVEJS_PLAYER_BOTS_IDLE_DOCK=0` off);
-  - a docked pilot whose next step is 30 s or more away logs off until then, shown online (`EVEJS_PLAYER_BOTS_NAP=0` off).
+  - a docked pilot whose next step will really start 30 s or more from now (counting how late steps start) logs off until it runs, shown online (`EVEJS_PLAYER_BOTS_NAP=0` off).
 
 ### Learned pay, time and risk
 - Each job kind and security band (high, low, null) learns its time, pay and loss rate from the same job done live near players. Kept across restarts; combat trip samples are kept too.
@@ -227,9 +227,14 @@ Bots more than 3 jumps from any player do their jobs on paper, with no ship in s
 - Bots that briefly held every skill (see Fixed) are trimmed back to their profile plus what their current ship and fit need, 200 bots per provisioning pass.
 - A ship purchase trip that makes no progress for an hour gives up; that hull is skipped by that bot for 12 hours, and by everyone once three bots miss it.
 
+## 6a. Who looks online, and which ship
+- Idle bots are shown online on a daily curve (about 30% at 08:00, 70% at 20:00, server time zone; no session, no cost); working bots always.
+- Job first: gate camp → frigate/destroyer, belt piracy → frigate to cruiser, war/null roams → cruiser, ratting → biggest affordable. Pilots board a fitted hangar hull of the right size at job start; buy the size a job wants instead of climbing; capped jobs never climb past the cap.
+- New combat pilots' skills come from weapon family + experience, not the fit catalog; the catalog picks another family's fit at the same tier when needed. Existing pilots keep their skills.
+
 ## 6b. World seed: re-roll and refresh (operators)
 
-- Regions, homes and claims come from a seed shown on the Settings page; the preview and the run use the same seed. **Re-roll** picks a new one.
+- Regions, homes and claims come from a seed shown on the Settings page; the preview and the run use the same seed. **Re-roll** picks a new one. Any free region, any valid home, never within the minimum jumps (default 8) of another corporation's home.
 - **Refresh** plans again, with the current seed, every corporation without seeded structures (new since the last run, failed, or planned but never built). Structures, claims and the 2B ISK are never given twice.
 
 ## 7. Recall all bots (operators)
