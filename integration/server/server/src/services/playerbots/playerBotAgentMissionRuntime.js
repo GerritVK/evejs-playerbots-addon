@@ -1,5 +1,14 @@
 "use strict";
 
+let fitDoctrinesMod;
+function fitDoctrines() {
+  if (fitDoctrinesMod === undefined) {
+    try { fitDoctrinesMod = require("./playerBotFitDoctrines") || null; }
+    catch (_) { fitDoctrinesMod = null; }
+  }
+  return fitDoctrinesMod;
+}
+
 const WAIT = 4_000;
 const RETRY = 12_000;
 const SEARCH_COOLDOWN = 3 * 60_000;
@@ -117,6 +126,13 @@ function getPlan(bot, character, operations, requestedKind = null) {
   for (const kind of kinds) {
     if (kind !== "transport" && !operations.hasRoleShipFit(bot, kind === "mining" ? "mining" : "security")) continue;
     const maxLevel = maxLevelFor(bot, character, kind);
+    let transportFreeCargo = Infinity;
+    let transportInventory = null;
+    if (kind === "transport") {
+      transportInventory = require("./playerBotInventoryRuntime");
+      transportFreeCargo = Number(transportInventory.getCargoBayFree(bot)) || 0;
+      if (!requestedKind && transportFreeCargo < 500) continue;
+    }
     let best;
     let bestScore = -1;
     for (const entry of candidates) {
@@ -126,6 +142,11 @@ function getPlan(bot, character, operations, requestedKind = null) {
       if (level > maxLevel) continue;
       const previous = saved[agent.agentID];
       if (previous && !supportsMission(previous, kind)) continue;
+      if (previous && kind === "transport" && transportInventory &&
+          Number(previous.cargo?.typeID) > 0 && Number(previous.cargo?.quantity) > 0 &&
+          transportInventory.getUnitVolume({ typeID: Number(previous.cargo.typeID) }) * Number(previous.cargo.quantity) > transportFreeCargo + 1e-6) {
+        continue;
+      }
       // Like a player: the highest level the standings and the ship allow,
       // then the nearest agent.
       const score = level * 10 + (previous?.runtimeStatus === "accepted" ? 4 : 0) +
@@ -182,7 +203,38 @@ function findRoomTarget(context, ship, operation, distanceTo) {
   return { target, distance };
 }
 
-function walkGate(operation, bot, attached, context, state, kit) {
+function saveMissionKit(kit, operation) {
+  return typeof kit.saveDurable === "function" ? kit.saveDurable(operation) : kit.save(operation);
+}
+
+function blockMissionKit(kit, operation, status, reason) {
+  return typeof kit.blockDurable === "function"
+    ? kit.blockDurable(operation, status, reason)
+    : kit.block(operation, status, reason);
+}
+
+function finishMissionKit(kit, operation, message) {
+  return typeof kit.finishDurable === "function"
+    ? kit.finishDurable(operation, message)
+    : kit.finish(operation, message);
+}
+
+async function setStageDurable(operation, kit, stage, message) {
+  operation.stage = stage;
+  if (message) kit.record(operation, message);
+  await saveMissionKit(kit, operation);
+  return { delayMs: 1_000 };
+}
+
+async function deferDurable(operation, kit, reason) {
+  const until = Date.now() + FAILURE_COOLDOWN;
+  setBounded(recentAttempts, operation.characterID, until);
+  setBounded(rejectedAgents, `${operation.characterID}:${operation.agentID}`, until);
+  operation.retryAfterAtMs = until;
+  return await blockMissionKit(kit, operation, "failed", reason);
+}
+
+async function walkGate(operation, bot, attached, context, state, kit) {
   const { tracked } = context;
   const rawRoom = tracked.roomKey || "room:entry";
   const current = (rawRoom === "room:entry" &&
@@ -192,7 +244,7 @@ function walkGate(operation, bot, attached, context, state, kit) {
     operation.visitedRooms = [...new Set([...(operation.visitedRooms || []), current])].slice(-24);
     operation.roomQuietSince = Date.now();
     operation.lastProgressAt = Date.now();
-    kit.save(operation);
+    await saveMissionKit(kit, operation);
     return { delayMs: WAIT };
   }
   if (Date.now() - Number(operation.roomQuietSince) < 7_000) return { delayMs: WAIT };
@@ -210,6 +262,7 @@ function walkGate(operation, bot, attached, context, state, kit) {
     gate = candidate;
   }
   if (!gate) return { delayMs: WAIT };
+  try { fitDoctrines()?.disengageCombat(bot, attached); } catch (_) {}
   const active = kit.combat.getControlledDrones(attached.scene, attached.entity.itemID);
   if (active.length) {
     kit.drone.commandReturnBay(attached.session, active.map(drone => drone.itemID));
@@ -231,15 +284,15 @@ function walkGate(operation, bot, attached, context, state, kit) {
   }
 }
 
-function advanceCombat(operation, bot, attached, context, state, kit) {
+async function advanceCombat(operation, bot, attached, context, state, kit) {
   const { target, distance } = findRoomTarget(context, attached.entity, operation, state.distanceTo);
-  if (!target) return walkGate(operation, bot, attached, context, state, kit);
+  if (!target) return await walkGate(operation, bot, attached, context, state, kit);
   const targetID = Number(target.itemID);
   if (operation.targetID !== targetID) {
     operation.targetID = targetID;
     operation.lastProgressAt = Date.now();
     operation.roomQuietSince = Date.now();
-    kit.save(operation);
+    await saveMissionKit(kit, operation);
   }
   // Guns, missiles, drones and movement by role, like every other fight;
   // the drone-only routine below is the fallback.
@@ -252,6 +305,17 @@ function advanceCombat(operation, bot, attached, context, state, kit) {
     if (stepped && stepped.handled) return { delayMs: WAIT };
   } catch (_) { /* drone-only fallback */ }
   const drones = kit.combat.getControlledDrones(attached.scene, attached.entity.itemID);
+  const volley = fitDoctrines()?.engageCombatStep(bot, {
+    session: attached.session,
+    scene: attached.scene,
+    entity: attached.entity,
+    target,
+    space: kit.space,
+    mode: "security",
+  });
+  if (volley && (!drones.length || volley.destroyed)) {
+    return { delayMs: volley.delayMs || WAIT };
+  }
   const range = Math.max(2_000, Math.min(30_000, operation.controlRange || 20_000) - 1_500);
   if (distance > range) {
     kit.space.approach(bot, targetID, range);
@@ -356,12 +420,12 @@ async function advance(operation, bot, kit) {
   const { native, agents, world, inventory, space, missionState, wallet } = kit;
   const id = Number(bot.characterID);
   const agent = agents.getAgentByID(operation.agentID);
-  if (!agent || kindOfAgent(agent) !== operation.missionKind) return defer(operation, kit, "The mission agent is unavailable.");
+  if (!agent || kindOfAgent(agent) !== operation.missionKind) return await deferDurable(operation, kit, "The mission agent is unavailable.");
   const session = space.getActorSession(bot);
   if (kit.ownsSession && !kit.ownsSession(id, session)) {
     if (!operation.disconnectedAt) {
       operation.disconnectedAt = Date.now();
-      kit.save(operation);
+      await saveMissionKit(kit, operation);
     }
     return { delayMs: RETRY };
   }
@@ -370,26 +434,26 @@ async function advance(operation, bot, kit) {
     if (operation.startedMissionAt) operation.startedMissionAt += elapsed;
     if (operation.lastProgressAt) operation.lastProgressAt += elapsed;
     delete operation.disconnectedAt;
-    kit.save(operation);
+    await saveMissionKit(kit, operation);
   }
 
   if (operation.stage === "share") {
     const share = await kit.payCorpShare(bot, operation.proceeds, `Agent mission ${operation.missionTitle}`,
       `agent-mission:${operation.agentID}:${operation.sequence}`);
     operation.corpShare = share;
-    return kit.finish(operation, `${operation.missionTitle} turned in. Native net wallet reward ${operation.proceeds.toFixed(2)} ISK; corporation contribution ${Number(share || 0).toFixed(2)} ISK.`);
+    return await finishMissionKit(operation ? kit : kit, operation, `${operation.missionTitle} turned in. Native net wallet reward ${operation.proceeds.toFixed(2)} ISK; corporation contribution ${Number(share || 0).toFixed(2)} ISK.`);
   }
 
   let record = native.getMissionRecord(id, operation.agentID);
   if (operation.stage === "agent") {
     const travel = await kit.travelToStation(operation, bot, Number(agent.stationID));
     if (travel) return travel;
-    if (!native.canUseAgent(id, agent)) return defer(operation, kit, "The pilot no longer has access to this agent.");
+    if (!native.canUseAgent(id, agent)) return await deferDurable(operation, kit, "The pilot no longer has access to this agent.");
     if (!record) {
       native.doAgentAction(id, operation.agentID, native.AGENT_DIALOGUE_BUTTON_REQUEST_MISSION, { session });
       record = native.getMissionRecord(id, operation.agentID);
     }
-    if (!supportsMission(record, operation.missionKind)) return defer(operation, kit, "The agent has no supported offer for this pilot.");
+    if (!supportsMission(record, operation.missionKind)) return await deferDurable(operation, kit, "The agent has no supported offer for this pilot.");
     const stationID = Number(record.dropoffLocation?.locationID || agent.stationID);
     const station = world.getStationByID(stationID);
     const systemID = Number(record.missionSystemID || station?.solarSystemID);
@@ -398,18 +462,18 @@ async function advance(operation, bot, kit) {
     const pickupStation = transport && world.getStationByID(pickup);
     if (!station || !safeRoute(space, bot, Number(station.solarSystemID)) || !safeRoute(space, bot, systemID) ||
         (transport && (!pickupStation || !safeRoute(space, bot, Number(pickupStation.solarSystemID))))) {
-      return defer(operation, kit, "A station or site is outside the supported high-security mission route.");
+      return await deferDurable(operation, kit, "A station or site is outside the supported high-security mission route.");
     }
     if (transport && record.runtimeStatus === "offered" &&
         inventory.getUnitVolume({ typeID: record.cargo.typeID }) * Number(record.cargo.quantity) > inventory.getCargoBayFree(bot) + 1e-6) {
-      return defer(operation, kit, "The courier package does not fit the current ship's cargo bay.");
+      return await deferDurable(operation, kit, "The courier package does not fit the current ship's cargo bay.");
     }
     if (record.runtimeStatus === "offered") {
       native.doAgentAction(id, operation.agentID, native.AGENT_DIALOGUE_BUTTON_ACCEPT, { session });
       record = native.getMissionRecord(id, operation.agentID);
     }
     if (record?.runtimeStatus !== "accepted" || (!transport && !Number(record.dungeonInstanceID))) {
-      return defer(operation, kit, "The native agent could not accept or create the mission.");
+      return await deferDurable(operation, kit, "The native agent could not accept or create the mission.");
     }
     operation.sequence = Number(record.missionSequence);
     operation.instanceID = Number(record.dungeonInstanceID) || 0;
@@ -421,7 +485,7 @@ async function advance(operation, bot, kit) {
     }
     operation.startedMissionAt = Date.now();
     operation.lastProgressAt = Date.now();
-    return setStage(operation, kit, transport ? "pickup" : "site", `Accepted ${operation.missionTitle} from agent ${operation.agentID}.`);
+    return await setStageDurable(operation, kit, transport ? "pickup" : "site", `Accepted ${operation.missionTitle} from agent ${operation.agentID}.`);
   }
 
   if (operation.stage === "turn-in" && (!record || Number(record.missionSequence) !== operation.sequence)) {
@@ -436,40 +500,40 @@ async function advance(operation, bot, kit) {
         if (!recovered?.success || recovered.rejected) return { delayMs: RETRY };
       }
       operation.proceeds = Math.max(0, rewardFromJournal(wallet.getCharacterWalletJournal(id), operation));
-      return setStage(operation, kit, "share", "Recovered the native completed mission and wallet credits.");
+      return await setStageDurable(operation, kit, "share", "Recovered the native completed mission and wallet credits.");
     }
-    return defer(operation, kit, "The original mission expired or changed before turn-in.");
+    return await deferDurable(operation, kit, "The original mission expired or changed before turn-in.");
   }
   if (!record || Number(record.missionSequence) !== operation.sequence || record.runtimeStatus !== "accepted") {
-    return defer(operation, kit, "The original accepted mission is no longer available.");
+    return await deferDurable(operation, kit, "The original accepted mission is no longer available.");
   }
 
   if (operation.stage === "withdraw") {
     space.stopMining(bot);
-    if (recallDrones(operation, bot, kit)) return { delayMs: WAIT };
+    if (await recallDrones(operation, bot, kit)) return { delayMs: WAIT };
     const travel = await kit.travelToStation(operation, bot, Number(agent.stationID));
-    return travel || defer(operation, kit, operation.withdrawReason || "The pilot withdrew; the accepted mission remains in its journal.");
+    return travel || await deferDurable(operation, kit, operation.withdrawReason || "The pilot withdrew; the accepted mission remains in its journal.");
   }
   if (operation.stage !== "turn-in" && Date.now() - operation.startedMissionAt >= MAX_MISSION_MS) {
     operation.withdrawReason = "Mission timed out. The accepted mission remains available for later recovery.";
-    return setStage(operation, kit, "withdraw", operation.withdrawReason);
+    return await setStageDurable(operation, kit, "withdraw", operation.withdrawReason);
   }
 
   if (operation.stage === "pickup") {
     const typeID = Number(record.cargo.typeID), quantity = Number(record.cargo.quantity);
-    if (inventory.countCargo(bot, typeID) >= quantity) return setStage(operation, kit, "turn-in", "The courier cargo is aboard.");
+    if (inventory.countCargo(bot, typeID) >= quantity) return await setStageDurable(operation, kit, "turn-in", "The courier cargo is aboard.");
     const pickup = Number(record.pickupLocation.locationID);
     const travel = await kit.travelToStation(operation, bot, pickup);
     if (travel) return travel;
     const remaining = quantity - inventory.countCargo(bot, typeID);
-    if (remaining <= 0) return setStage(operation, kit, "turn-in", "The courier cargo is aboard.");
+    if (remaining <= 0) return await setStageDurable(operation, kit, "turn-in", "The courier cargo is aboard.");
     const item = inventory.listHangar(bot, pickup, typeID)[0];
-    if (!item) return defer(operation, kit, "The native courier cargo is missing from the pickup station.");
+    if (!item) return await deferDurable(operation, kit, "The native courier cargo is missing from the pickup station.");
     const loaded = inventory.loadToCargo(bot, item.itemID, remaining);
-    return loaded?.success ? { delayMs: 1_000 } : defer(operation, kit, loaded?.message || "The native cargo transfer was refused.");
+    return loaded?.success ? { delayMs: 1_000 } : await deferDurable(operation, kit, loaded?.message || "The native cargo transfer was refused.");
   }
   if (operation.stage === "turn-in") {
-    if (recallDrones(operation, bot, kit)) return { delayMs: WAIT };
+    if (await recallDrones(operation, bot, kit)) return { delayMs: WAIT };
     const travel = await kit.travelToStation(operation, bot, operation.dropoffID);
     if (travel) return travel;
     const settlementID = `${id}:${operation.sequence}`;
@@ -483,12 +547,12 @@ async function advance(operation, bot, kit) {
       if (onboard > 0) {
         const unloaded = inventory.unloadCargo(bot, typeID);
         if (!(Number(unloaded?.unloaded?.[typeID]) > 0)) {
-          return defer(operation, kit, "The native inventory service could not unload the mission ore.");
+          return await deferDurable(operation, kit, "The native inventory service could not unload the mission ore.");
         }
       }
       operation.deliveredOre = inventory.countHangar(bot, operation.dropoffID, typeID);
       if (operation.deliveredOre < Number(record.cargo.quantity)) {
-        return setStage(operation, kit, "site", "Stored mined mission ore at the destination before the next trip.");
+        return await setStageDurable(operation, kit, "site", "Stored mined mission ore at the destination before the next trip.");
       }
     }
     const action = native.AGENT_DIALOGUE_BUTTON_COMPLETE;
@@ -496,20 +560,20 @@ async function advance(operation, bot, kit) {
     const valid = turnIn?.kind === "complete" && Number(turnIn.missionSequence) === operation.sequence &&
       Number(turnIn.agentID) === operation.agentID;
     if (!valid && !pending && operation.missionKind === "mining" && !operation.miningObjectiveConfirmed) {
-      return setStage(operation, kit, "site", "Ore is at the station. Returning to let the mining site verify its objective.");
+      return await setStageDurable(operation, kit, "site", "Ore is at the station. Returning to let the mining site verify its objective.");
     }
     if (!valid && !pending) {
-      return defer(operation, kit, "The agent would not accept the objective at the destination.");
+      return await deferDurable(operation, kit, "The agent would not accept the objective at the destination.");
     }
     if (!Number.isSafeInteger(operation.journalBefore)) {
       operation.journalBefore = wallet.getCharacterWalletJournal(id)
         .reduce((max, row) => Math.max(max, Number(row.transactionID) || 0), 0);
-      kit.save(operation);
+      await saveMissionKit(kit, operation);
     }
     const result = await native.completeMission(id, agent, { session, share: false });
     if (!result?.success) return { delayMs: RETRY };
     operation.proceeds = Math.max(0, rewardFromJournal(wallet.getCharacterWalletJournal(id), operation));
-    return setStage(operation, kit, "share", "The agent settled the mission through the native reward authority.");
+    return await setStageDurable(operation, kit, "share", "The agent settled the mission through the native reward authority.");
   }
 
   const travel = await kit.travelToSystem(operation, bot, operation.missionSystemID);
@@ -523,26 +587,26 @@ async function advance(operation, bot, kit) {
     const undock = space.undock(bot, { allowOverCapacityDeparture: true });
     return undock.success ? { delayMs: WAIT } : undock.capacityQueued
       ? { delayMs: RETRY, capacityQueued: true, capacityReason: undock.message }
-      : defer(operation, kit, undock.message);
+      : await deferDurable(operation, kit, undock.message);
   }
   const attached = space.getActorSpace(bot);
   if (state.busy || attached.entity.pendingWarp) return { delayMs: WAIT };
   if (state.isCapsule || (state.shield < 0.2 && state.armorDamage > 0.35) || state.hullDamage > 0.15) {
     operation.withdrawReason = "The pilot withdrew after losing its ship or reaching its damage safety limit.";
-    return setStage(operation, kit, "withdraw", operation.withdrawReason);
+    return await setStageDurable(operation, kit, "withdraw", operation.withdrawReason);
   }
   if (operation.missionKind === "security" && native.evaluateMissionProgress(id, record)?.objectiveCompleted) {
     learnFromLiveSite(operation, bot, wallet);
-    return setStage(operation, kit, "turn-in", "The objective is ready for the agent's hand-in check.");
+    return await setStageDurable(operation, kit, "turn-in", "The objective is ready for the agent's hand-in check.");
   }
   const context = currentContext(attached, operation.instanceID, id);
-  if (context.refused) return defer(operation, kit, "The ship is outside the authorized mission instance.");
+  if (context.refused) return await deferDurable(operation, kit, "The ship is outside the authorized mission instance.");
   if (!context.tracked) {
     const result = kit.warpMission(attached.session, operation.agentID);
     if (!result?.success && result?.errorMsg !== "WARP_DISTANCE_TOO_CLOSE" &&
         Date.now() - operation.lastProgressAt > MAX_STALLED_MS) {
       operation.withdrawReason = "The mission site could not be reached.";
-      return setStage(operation, kit, "withdraw", operation.withdrawReason);
+      return await setStageDurable(operation, kit, "withdraw", operation.withdrawReason);
     }
     return { delayMs: RETRY };
   }
@@ -552,13 +616,13 @@ async function advance(operation, bot, kit) {
     operation.lastProgressAt = Date.now();
     operation.currentRoom = null;
     operation.visitedRooms = [];
-    return setStage(operation, kit, "objective", "Arrived in the authorized mission site.");
+    return await setStageDurable(operation, kit, "objective", "Arrived in the authorized mission site.");
   }
   if (Date.now() - operation.lastProgressAt > MAX_STALLED_MS) {
     operation.withdrawReason = "The mission made no progress. The pilot is returning to its agent.";
-    return setStage(operation, kit, "withdraw", operation.withdrawReason);
+    return await setStageDurable(operation, kit, "withdraw", operation.withdrawReason);
   }
-  if (operation.missionKind === "security") return advanceCombat(operation, bot, attached, context, state, kit);
+  if (operation.missionKind === "security") return await advanceCombat(operation, bot, attached, context, state, kit);
   const cargo = Number(record.cargo.typeID);
   const quantity = inventory.countCargo(bot, cargo);
   const instance = context.tracked.instance;
@@ -571,35 +635,36 @@ async function advance(operation, bot, kit) {
     if (ready) {
       operation.miningObjectiveConfirmed = true;
       space.stopMining(bot);
-      return setStage(operation, kit, "turn-in", "The mission ore is mined. Returning to the hand-in station.");
+      return await setStageDurable(operation, kit, "turn-in", "The mission ore is mined. Returning to the hand-in station.");
     }
   }
   if (quantity !== operation.minedInHold) {
     operation.minedInHold = quantity;
     operation.lastProgressAt = Date.now();
-    kit.save(operation);
+    await saveMissionKit(kit, operation);
   }
   if (quantity > 0 && inventory.getCargoCapacity(bot).free < inventory.getUnitVolume({ typeID: cargo })) {
     space.stopMining(bot);
-    return setStage(operation, kit, "turn-in", "The hold is full. Returning to deliver the mission ore.");
+    return await setStageDurable(operation, kit, "turn-in", "The hold is full. Returning to deliver the mission ore.");
   }
   const result = await space.mineNearestAsteroid(bot, kit.getMiningModules(bot), 9_000, 0, {
     missionInstanceID: operation.instanceID, yieldTypeID: cargo,
   });
-  return result?.noOre ? walkGate(operation, bot, attached, context, state, kit) : { delayMs: WAIT * 2 };
+  return result?.noOre ? await walkGate(operation, bot, attached, context, state, kit) : { delayMs: WAIT * 2 };
 }
 
-function recallDrones(operation, bot, kit) {
+async function recallDrones(operation, bot, kit) {
   if (operation.missionKind !== "security") return false;
   const state = kit.space.getSpaceState(bot);
   if (state.docked) return false;
   if (state.busy) return true;
   const attached = kit.space.getActorSpace(bot);
+  try { fitDoctrines()?.disengageCombat(bot, attached); } catch (_) {}
   const drones = kit.combat.getControlledDrones(attached.scene, attached.entity.itemID);
   if (!drones.length || state.hullDamage > 0.15 || state.isCapsule) return false;
   if (!operation.recallStartedAt) {
     operation.recallStartedAt = Date.now();
-    kit.save(operation);
+    await saveMissionKit(kit, operation);
   }
   if (Date.now() - operation.recallStartedAt > 60_000) return false;
   const waiting = drones.filter(drone => drone.droneCommand !== kit.drone.DRONE_COMMAND_RETURN_BAY);

@@ -1,5 +1,14 @@
 "use strict";
 
+let fitDoctrinesMod;
+function fitDoctrines() {
+  if (fitDoctrinesMod === undefined) {
+    try { fitDoctrinesMod = require("./playerBotFitDoctrines") || null; }
+    catch (_) { fitDoctrinesMod = null; }
+  }
+  return fitDoctrinesMod;
+}
+
 // Deterministic combat policy. This consumes authoritative site, Dogma and
 // space-state snapshots; it never creates synthetic damage or completion.
 
@@ -151,9 +160,11 @@ function siteEligibility(site, fit) {
     const droneDamageByTypeID = fit.droneDamageTypeByID || {};
     const preferredDrone = Object.entries(droneDamageByTypeID)
       .find(([, damageType]) => normalized(damageType) === doctrine.preferredDroneDamage);
-    // Gun and missile ships pick charges for damage type; only drone boats
-    // need the right drones.
-    if (!preferredDrone && number(fit.weapons, 0) > 0) return { eligible: true, difficulty, encounterLoad, doctrine };
+    // Gun, missile and carrier ships pick charges or fighters for damage
+    // type; only drone boats need the right drones.
+    if (!preferredDrone && (number(fit.weapons, 0) > 0 || fit.weaponDoctrine || fit.isCarrier)) {
+      return { eligible: true, difficulty, encounterLoad, doctrine, selectedDroneTypeID: 0, selectedDroneDamageType: null };
+    }
     if (!preferredDrone) {
       return { eligible: false, reason: "fit-has-no-faction-appropriate-combat-drone" };
     }
@@ -225,13 +236,16 @@ function assessSafety(state, fit, liveDroneCount, dronesLaunched = true, options
 function decideCombatAction(context = {}) {
   const completedSiteLoot = context.siteLootOnly === true &&
     normalized(context.siteLifecycleState) === "completed";
-  const safety = assessSafety(
+  const baseSafety = assessSafety(
     context.state,
     context.fit,
     number(context.liveDroneCount),
     context.dronesLaunched !== false,
     { siteLootOnly: completedSiteLoot },
   );
+  const safety = (!completedSiteLoot && fitDoctrines())
+    ? fitDoctrines().assessCombatSafety(context.bot || null, context.state, context.fit, baseSafety, context.entity || null)
+    : baseSafety;
   if (!safety.safe) return safety;
   if (context.withdrawRequested === true) {
     return { safe: false, action: "withdraw", reason: context.withdrawReason || "operator-request" };

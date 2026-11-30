@@ -79,6 +79,9 @@ function defaults() {
     // grows while it stays under 40% of it, never below the floor.
     directorLagLimitMs: envInteger("EVEJS_PLAYER_BOTS_DIRECTOR_LAG_LIMIT_MS", 1000, 100, 10_000),
     directorCapFloor: envInteger("EVEJS_PLAYER_BOTS_DIRECTOR_CAP_FLOOR", 1000, 1, MAX_ROSTER),
+    smartAiEnabled: process.env.EVEJS_PLAYER_BOTS_SMART_AI !== "0",
+    skillInjectorsEnabled: process.env.EVEJS_PLAYER_BOTS_SKILL_INJECTORS !== "0",
+    capitalShipsEnabled: process.env.EVEJS_PLAYER_BOTS_CAPITAL_SHIPS === "1",
     maxBotFleets: envInteger("EVEJS_PLAYER_BOTS_MAX_BOT_FLEETS", 20, 0, 1_000),
     botFleetSize: envInteger("EVEJS_PLAYER_BOTS_BOT_FLEET_SIZE", 5, 2, 10),
     // Bots work within this many jumps of their corporation's headquarters; 0 lets them roam.
@@ -140,6 +143,9 @@ function getSettings() {
   if (typeof stored.botFleetsEnabled === "boolean") settings.botFleetsEnabled = stored.botFleetsEnabled;
   if (typeof stored.gmAssistEnabled === "boolean") settings.gmAssistEnabled = stored.gmAssistEnabled;
   if (typeof stored.directorProcessEnabled === "boolean") settings.directorProcessEnabled = stored.directorProcessEnabled;
+  if (typeof stored.smartAiEnabled === "boolean") settings.smartAiEnabled = stored.smartAiEnabled;
+  if (typeof stored.skillInjectorsEnabled === "boolean") settings.skillInjectorsEnabled = stored.skillInjectorsEnabled;
+  if (typeof stored.capitalShipsEnabled === "boolean") settings.capitalShipsEnabled = stored.capitalShipsEnabled;
   const locked = launcherOverrides();
   Object.assign(settings, locked);
   settings.launcherManagedFields = Object.keys(locked);
@@ -172,7 +178,17 @@ function updateSettings(patch = {}) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
     return { success: false, message: "Settings must be sent as a JSON object." };
   }
-  const booleanSettings = new Set(["autoworkEnabled", "rosterSeedEnabled", "directorWhileSeeding", "botFleetsEnabled", "gmAssistEnabled", "directorProcessEnabled"]);
+  const booleanSettings = new Set([
+    "autoworkEnabled",
+    "rosterSeedEnabled",
+    "directorWhileSeeding",
+    "botFleetsEnabled",
+    "gmAssistEnabled",
+    "directorProcessEnabled",
+    "smartAiEnabled",
+    "skillInjectorsEnabled",
+    "capitalShipsEnabled",
+  ]);
   const unknown = Object.keys(patch).filter((key) => !Object.hasOwn(BOUNDS, key) && !booleanSettings.has(key));
   if (unknown.length) return { success: false, message: `Unknown playerbot settings: ${unknown.join(", ")}.` };
   const next = { ...getSettings() };
@@ -212,6 +228,7 @@ function updateSettings(patch = {}) {
   if (!result.success) return { success: false, message: result.errorMsg || "Could not save playerbot settings." };
   const flushed = repo.flushTableSync(TABLE);
   if (!flushed || flushed.success !== true) return { success: false, message: flushed && flushed.errorMsg || "Could not persist playerbot settings." };
+  try { require("./playerBotFitDoctrines").invalidateSettingsCache(); } catch (_) {}
   return { success: true, settings: getSettings() };
 }
 

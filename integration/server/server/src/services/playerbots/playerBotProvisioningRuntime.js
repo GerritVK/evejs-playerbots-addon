@@ -416,6 +416,7 @@ function getConfiguredCapital() {
 }
 
 async function provisionRoster(bots = []) {
+  const { yieldToEventLoop } = require("./playerBotWorkBudget");
   const state = readState();
   const capital = getConfiguredCapital();
   const summary = { capitalGrants: 0, traderCapitalGrants: 0, skillProfiles: 0, skillsRaised: 0, corporationLimitsRaised: 0 };
@@ -482,7 +483,9 @@ async function provisionRoster(bots = []) {
       }
     }
     state.bots[key] = entry;
+    if (++provisionedCount % 16 === 0) await yieldToEventLoop();
   }
+  await yieldToEventLoop();
   try {
     summary.corporationLimitsRaised = reconcileManagedCorporationMemberLimits(bots);
   } catch (error) {

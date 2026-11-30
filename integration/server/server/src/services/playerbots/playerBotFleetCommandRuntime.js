@@ -1,5 +1,14 @@
 "use strict";
 
+let fitDoctrinesMod;
+function fitDoctrines() {
+  if (fitDoctrinesMod === undefined) {
+    try { fitDoctrinesMod = require("./playerBotFitDoctrines") || null; }
+    catch (_) { fitDoctrinesMod = null; }
+  }
+  return fitDoctrinesMod;
+}
+
 // Fleet duty: a human fleet commander (FC) tells the bots in the fleet what
 // kind of fleet it is, from the dashboard's Fleet page. Every bot then
 //   1. checks it flies a ship fitted for the job, and fetches one if not
@@ -170,8 +179,40 @@ function saveDoctrine(doctrine) {
     playerBotFleetDoctrine: { ...doctrine, fits: { ...doctrine.fits }, botIDs: doctrine.botIDs ? [...doctrine.botIDs] : null },
   });
   if (result && result.success === false) throw new Error(result.errorMsg || "PLAYERBOT_FLEET_SETTINGS_WRITE_FAILED");
-  if (typeof repo.flushTableSync === "function") repo.flushTableSync(TABLE);
+  flushFleetDoctrineTable(repo);
   return doctrine;
+}
+
+function flushFleetDoctrineTable(repo) {
+  if (typeof process === "undefined" || !process.env || process.env.EVEJS_MOD_EVEJS_PLAYERBOTS_DURABLE_ASYNC_FLUSH !== "0") {
+    let durableFlush = null;
+    if (repo && typeof repo.flushTableDurable === "function") {
+      durableFlush = (table) => repo.flushTableDurable(table);
+    } else if (repo && repo.domain === "service:playerbots") {
+      try {
+        const persistenceWorker = require("../../gameStore/persistenceWorker");
+        const gameStore = require("../../gameStore");
+        if (
+          persistenceWorker &&
+          typeof persistenceWorker.isEnabled === "function" &&
+          persistenceWorker.isEnabled() === true &&
+          gameStore &&
+          typeof gameStore.flushTableDurable === "function"
+        ) {
+          durableFlush = (table) => gameStore.flushTableDurable(table);
+        }
+      } catch {
+        durableFlush = null;
+      }
+    }
+    if (durableFlush) {
+      Promise.resolve(durableFlush(TABLE)).catch((error) => {
+        warn(`async fleet doctrine flush failed: ${error && error.message || error}`);
+      });
+      return;
+    }
+  }
+  if (typeof repo.flushTableSync === "function") repo.flushTableSync(TABLE);
 }
 
 function getDoctrine(commanderID) {
@@ -294,15 +335,28 @@ function typeInfo(typeID) {
   try { return deps.registry().resolveItemByTypeID(positive(typeID)) || null; } catch { return null; }
 }
 
+function listItemsAtLocation(itemStore, charID, locationID, flagID = null, typeID = null) {
+  const loc = Number(locationID) || 0;
+  if (!loc) return [];
+  if (typeof itemStore.listContainerItems === "function" && typeof itemStore.getItemMutationVersion === "function") {
+    return itemStore.listContainerItems(charID, loc, flagID ?? null, typeID ? [typeID] : null)
+      .filter((item) => item && Number(item.ownerID) === Number(charID));
+  }
+  const options = { locationID: loc };
+  if (flagID !== null && flagID !== undefined) options.flagID = flagID;
+  if (typeID) options.typeID = typeID;
+  return itemStore.listCharacterItems(charID, options);
+}
+
 function shipItems(bot) {
   const character = deps.characters().getCharacterRecord(bot.characterID) || {};
   const shipID = positive(character.shipID);
-  return { character, shipID, items: shipID ? deps.itemStore().listCharacterItems(bot.characterID, { locationID: shipID }) : [] };
+  return { character, shipID, items: shipID ? listItemsAtLocation(deps.itemStore(), bot.characterID, shipID) : [] };
 }
 
 function droneStacks(bot, shipID, wantMining) {
   const itemStore = deps.itemStore();
-  return itemStore.listCharacterItems(bot.characterID, { locationID: shipID, flagID: itemStore.ITEM_FLAGS.DRONE_BAY })
+  return listItemsAtLocation(itemStore, bot.characterID, shipID, itemStore.ITEM_FLAGS.DRONE_BAY)
     .filter((item) => {
       const type = typeInfo(item.typeID);
       if (!type || positive(type.categoryID) !== DRONE_CATEGORY) return false;
@@ -330,7 +384,7 @@ function weaponEffectName(typeID) {
 
 function fighterStacks(bot, shipID) {
   const itemStore = deps.itemStore();
-  return itemStore.listCharacterItems(bot.characterID, { locationID: shipID })
+  return listItemsAtLocation(itemStore, bot.characterID, shipID)
     .filter((item) => Number(item.flagID) === Number(itemStore.ITEM_FLAGS.FIGHTER_BAY) || FIGHTER_TUBE_FLAGS.includes(Number(item.flagID)));
 }
 
@@ -863,6 +917,9 @@ function stopTimer() {
 function reconcile() {
   if (reconciling) return;
   reconciling = true;
+  let batchOps = null;
+  try { batchOps = deps.operations(); } catch { batchOps = null; }
+  if (batchOps && typeof batchOps.beginFlushBatch === "function") batchOps.beginFlushBatch();
   try {
     loadDoctrines();
     try {
@@ -893,6 +950,28 @@ function reconcile() {
     warn(`reconcile failed: ${error.stack || error.message}`);
   } finally {
     reconciling = false;
+    if (batchOps) {
+      try {
+        if (typeof batchOps.endFlushBatchBackground === "function") batchOps.endFlushBatchBackground();
+        else if (typeof batchOps.endFlushBatch === "function") batchOps.endFlushBatch();
+      } catch (error) {
+        warn(`reconcile flush failed: ${error && error.message || error}`);
+      }
+    }
+  }
+}
+
+async function reconcileDurable() {
+  let batchOps = null;
+  try { batchOps = deps.operations(); } catch { batchOps = null; }
+  if (batchOps && typeof batchOps.beginFlushBatch === "function") batchOps.beginFlushBatch();
+  try {
+    reconcile();
+  } finally {
+    if (batchOps) {
+      if (typeof batchOps.endFlushBatchDurable === "function") await batchOps.endFlushBatchDurable();
+      else if (typeof batchOps.endFlushBatch === "function") batchOps.endFlushBatch();
+    }
   }
 }
 
@@ -1022,6 +1101,8 @@ function fightersInSpace(scene, shipID) {
 
 // Calls every drone and fighter back. Returns true while any are still out.
 function recallEverything(operation, attached, kit) {
+  const pilotID = positive(operation && operation.characterID) || positive(attached && attached.session && attached.session.characterID);
+  if (pilotID) { try { fitDoctrines()?.disengageCombat({ characterID: pilotID }, attached); } catch {} }
   const { scene, entity, session } = attached;
   const drones = controlledDrones(scene, entity.itemID);
   const fighters = fightersInSpace(scene, entity.itemID);
@@ -1090,14 +1171,18 @@ let invBroker = null;
 function withBoundShip(session, shipID, action) {
   if (!invBroker) invBroker = new (require("../inventory/invBrokerService"))();
   const previous = session.currentBoundObjectID;
+  let boundID = null;
   try {
     const bound = invBroker.Handle_GetInventoryFromId([positive(shipID)], session, null);
-    const boundID = bound && bound.value && Array.isArray(bound.value.value) ? bound.value.value[0] : null;
+    boundID = bound && bound.value && Array.isArray(bound.value.value) ? bound.value.value[0] : null;
     if (!boundID) throw new Error("FLEET_HANGAR_BIND_FAILED");
     session.currentBoundObjectID = boundID;
     return action(invBroker);
   } finally {
     session.currentBoundObjectID = previous;
+    if (boundID && typeof invBroker._unbindInventoryObject === "function") {
+      try { invBroker._unbindInventoryObject(boundID, session); } catch {}
+    }
   }
 }
 
@@ -1144,6 +1229,42 @@ function describe(type) {
 // Records what the pilot is doing. Within one stage the note is refreshed at
 // most every 30 seconds, so a busy grid does not write every few seconds.
 const STAGE_NOTE_MS = 30_000;
+function saveFleetKit(kit, operation) {
+  return typeof kit.saveDurable === "function" ? kit.saveDurable(operation) : kit.save(operation);
+}
+
+function finishFleetKit(kit, operation, message) {
+  return typeof kit.finishDurable === "function"
+    ? kit.finishDurable(operation, message)
+    : kit.finish(operation, message);
+}
+
+async function setStageDurable(operation, stage, message, kit) {
+  if (operation.stage === stage && operation.lastAction === message) return;
+  const now = Date.now();
+  if (operation.stage === stage && now - (Number(operation.stageNotedAtMs) || 0) < STAGE_NOTE_MS) return;
+  operation.stage = stage;
+  operation.stageNotedAtMs = now;
+  kit.record(operation, message);
+  await saveFleetKit(kit, operation);
+}
+
+async function runRecallEverything(operation, attached, kit) {
+  if (typeof kit.saveDurable !== "function") {
+    return recallEverything(operation, attached, kit);
+  }
+  let dirty = false;
+  const proxyKit = {
+    ...kit,
+    save() {
+      dirty = true;
+    },
+  };
+  const stillOut = recallEverything(operation, attached, proxyKit);
+  if (dirty) await kit.saveDurable(operation);
+  return stillOut;
+}
+
 function setStage(operation, stage, message, kit) {
   if (operation.stage === stage && operation.lastAction === message) return;
   const now = Date.now();
@@ -1154,46 +1275,46 @@ function setStage(operation, stage, message, kit) {
   kit.save(operation);
 }
 
-function windDown(operation, bot, reason, kit) {
+async function windDown(operation, bot, reason, kit) {
   let attached = null;
   try { if (deps.space().getSpaceState(bot).inSpace) attached = deps.space().getActorSpace(bot); } catch { attached = null; }
   if (attached) {
     stopLasers(bot);
-    if (recallEverything(operation, attached, kit)) {
-      setStage(operation, "leaving", `${reason} Recalling drones first.`, kit);
+    if (await runRecallEverything(operation, attached, kit)) {
+      await setStageDurable(operation, "leaving", `${reason} Recalling drones first.`, kit);
       return { delayMs: STEP_MS };
     }
   }
   if (operation.routeTaskID && kit.clearRouteTask) kit.clearRouteTask(operation);
-  return kit.finish(operation, `${reason} Fleet duty ended; normal work resumes.`);
+  return await finishFleetKit(kit, operation, `${reason} Fleet duty ended; normal work resumes.`);
 }
 
 async function advanceFleetDuty(operation, bot, kit) {
   const commanderID = positive(operation.commanderID);
   const doctrine = getDoctrine(commanderID);
-  if (operation.stopRequested === true) return windDown(operation, bot, operation.stopReason || "The FC stood the fleet down.", kit);
-  if (!doctrine || !doctrine.active) return windDown(operation, bot, "The FC stood the fleet down.", kit);
+  if (operation.stopRequested === true) return await windDown(operation, bot, operation.stopReason || "The FC stood the fleet down.", kit);
+  if (!doctrine || !doctrine.active) return await windDown(operation, bot, "The FC stood the fleet down.", kit);
   const fleet = fleetOfCommander(commanderID);
   const botFleet = deps.fleetRuntime().getMemberFleetForCharacter(positive(bot.characterID));
   if (!fleet || !botFleet || Number(fleet.fleetID) !== Number(botFleet.fleetID)) {
-    return windDown(operation, bot, "The pilot is no longer in the FC's fleet.", kit);
+    return await windDown(operation, bot, "The pilot is no longer in the FC's fleet.", kit);
   }
   if (doctrine.botIDs && !doctrine.botIDs.includes(positive(bot.characterID))) {
-    return windDown(operation, bot, "The FC took this pilot off fleet duty.", kit);
+    return await windDown(operation, bot, "The FC took this pilot off fleet duty.", kit);
   }
   operation.fleetID = Number(fleet.fleetID);
   const commander = readCommander(commanderID);
   if (!commander.online) {
     operation.commanderOfflineSinceMs ||= Date.now();
     if (Date.now() - operation.commanderOfflineSinceMs > FC_OFFLINE_GIVE_UP_MS) {
-      return windDown(operation, bot, "The FC has been offline for 15 minutes.", kit);
+      return await windDown(operation, bot, "The FC has been offline for 15 minutes.", kit);
     }
-    setStage(operation, "waiting", "Waiting for the FC to come back online.", kit);
+    await setStageDurable(operation, "waiting", "Waiting for the FC to come back online.", kit);
     return { delayMs: FC_OFFLINE_MS };
   }
   if (operation.commanderOfflineSinceMs) {
     delete operation.commanderOfflineSinceMs;
-    kit.save(operation);
+    await saveFleetKit(kit, operation);
   }
 
   // Reading a pilot's space state attaches its ship to the scene it is in.
@@ -1223,13 +1344,13 @@ async function advanceFleetDuty(operation, bot, kit) {
       if (spaceState().inSpace && !spaceState().busy) {
         const attached = deps.space().getActorSpace(bot);
         stopLasers(bot);
-        if (recallEverything(operation, attached, kit)) return { delayMs: STEP_MS };
+        if (await runRecallEverything(operation, attached, kit)) return { delayMs: STEP_MS };
       }
       operation.refitNeeded = { fleetType, fittingID };
-      return kit.finish(operation, `${fit.reason} Fetching a ${describe(fleetType)} ship${fittingID ? ` (saved fitting ${fittingID})` : ""}, then rejoining the FC.`);
+      return await finishFleetKit(kit, operation, `${fit.reason} Fetching a ${describe(fleetType)} ship${fittingID ? ` (saved fitting ${fittingID})` : ""}, then rejoining the FC.`);
     }
     memberState(bot.characterID).refitAttempts = 0;
-    kit.save(operation);
+    await saveFleetKit(kit, operation);
   }
 
   // 2. Same system as the FC.
@@ -1238,14 +1359,14 @@ async function advanceFleetDuty(operation, bot, kit) {
     if (!onRoute && spaceState().inSpace && !spaceState().busy) {
       const attached = deps.space().getActorSpace(bot);
       stopLasers(bot);
-      if (recallEverything(operation, attached, kit)) return { delayMs: STEP_MS };
+      if (await runRecallEverything(operation, attached, kit)) return { delayMs: STEP_MS };
     }
     if (positive(operation.routeDestinationSystemID) !== commander.systemID) {
       if (operation.routeTaskID && kit.clearRouteTask) kit.clearRouteTask(operation);
       operation.routeTaskID = null;
       operation.routeDestinationSystemID = commander.systemID;
     }
-    setStage(operation, "travel", `Travelling to the FC in system ${commander.systemID}.`, kit);
+    await setStageDurable(operation, "travel", `Travelling to the FC in system ${commander.systemID}.`, kit);
     const step = await kit.travelToSystem(operation, bot, commander.systemID);
     return step || { delayMs: STEP_MS };
   }
@@ -1253,7 +1374,7 @@ async function advanceFleetDuty(operation, bot, kit) {
     if (operation.routeTaskID && kit.clearRouteTask) kit.clearRouteTask(operation);
     operation.routeTaskID = null;
     operation.routeDestinationSystemID = 0;
-    kit.save(operation);
+    await saveFleetKit(kit, operation);
   }
   const state = spaceState();
 
@@ -1266,27 +1387,27 @@ async function advanceFleetDuty(operation, bot, kit) {
   if (commander.stationID) {
     if (dockedStationID === commander.stationID) {
       delete operation.recallStartedAtMs;
-      handOverWhileDocked(operation, bot, commander, kit);
-      setStage(operation, "docked", "Docked with the FC; undocks when the FC does.", kit);
+      await handOverWhileDocked(operation, bot, commander, kit);
+      await setStageDurable(operation, "docked", "Docked with the FC; undocks when the FC does.", kit);
       return { delayMs: DOCKED_WATCH_MS };
     }
     if (state.inSpace) {
       const attached = deps.space().getActorSpace(bot);
       stopLasers(bot);
-      if (recallEverything(operation, attached, kit)) return { delayMs: WARP_WAIT_MS };
+      if (await runRecallEverything(operation, attached, kit)) return { delayMs: WARP_WAIT_MS };
       if (state.busy) return { delayMs: WARP_WAIT_MS };
     }
-    setStage(operation, "to-station", `Docking at ${commander.stationID}, where the FC is.`, kit);
+    await setStageDurable(operation, "to-station", `Docking at ${commander.stationID}, where the FC is.`, kit);
     const step = await kit.travelToStation(operation, bot, commander.stationID);
     return step || { delayMs: WARP_WAIT_MS };
   }
   if (!state.inSpace) {
     const undocked = deps.space().undock(bot, { allowOverCapacityDeparture: true });
     if (!undocked.success) {
-      setStage(operation, "undocking", `Waiting to undock: ${String(undocked.message || "the station is busy").slice(0, 160)}`, kit);
+      await setStageDurable(operation, "undocking", `Waiting to undock: ${String(undocked.message || "the station is busy").slice(0, 160)}`, kit);
       return { delayMs: undocked.capacityQueued ? STEP_MS : 15_000 };
     }
-    setStage(operation, "undocking", "Undocked with the FC.", kit);
+    await setStageDurable(operation, "undocking", "Undocked with the FC.", kit);
     return { delayMs: WARP_WAIT_MS };
   }
   if (state.busy) return { delayMs: WARP_WAIT_MS };
@@ -1297,33 +1418,33 @@ async function advanceFleetDuty(operation, bot, kit) {
     operation.withdrawing = true;
     operation.withdrawStationID = 0;
     kit.record(operation, `Badly damaged (shield ${Math.round(state.shield * 100)}%, armor ${Math.round((1 - state.armorDamage) * 100)}%, hull ${Math.round((1 - state.hullDamage) * 100)}%); withdrawing to repair.`);
-    kit.save(operation);
+    await saveFleetKit(kit, operation);
   }
-  if (operation.withdrawing) return withdraw(operation, bot, attached, kit);
+  if (operation.withdrawing) return await withdraw(operation, bot, attached, kit);
 
   // 4. Follow the FC in warp.
   const fcEntity = attached.scene.getEntityByID(commander.shipID);
   if (!fcEntity) return { delayMs: WARP_WAIT_MS };
   if (fcEntity.mode === "WARP" || fcEntity.pendingWarp) {
     stopLasers(bot);
-    recallEverything(operation, attached, kit);
-    setStage(operation, "warping", "The FC is in warp; recalling drones to follow.", kit);
+    await runRecallEverything(operation, attached, kit);
+    await setStageDurable(operation, "warping", "The FC is in warp; recalling drones to follow.", kit);
     return { delayMs: WARP_WAIT_MS };
   }
   const distance = state.distanceTo(commander.shipID);
   if (!Number.isFinite(distance)) return { delayMs: WARP_WAIT_MS };
   if (distance > WARP_RANGE_METERS) {
     stopLasers(bot);
-    if (recallEverything(operation, attached, kit)) {
-      setStage(operation, "warping", "Recalling drones to warp to the FC.", kit);
+    if (await runRecallEverything(operation, attached, kit)) {
+      await setStageDurable(operation, "warping", "Recalling drones to warp to the FC.", kit);
       return { delayMs: WARP_WAIT_MS };
     }
     const warp = deps.space().warp(bot, commander.shipID);
     if (!warp.success) {
-      setStage(operation, "warping", `Cannot warp to the FC yet: ${String(warp.message || "warp refused").slice(0, 160)}`, kit);
+      await setStageDurable(operation, "warping", `Cannot warp to the FC yet: ${String(warp.message || "warp refused").slice(0, 160)}`, kit);
       return { delayMs: warp.blocked ? 30_000 : STEP_MS };
     }
-    setStage(operation, "warping", `Warping to the FC (${Math.round(distance / 1000).toLocaleString("en-US")} km).`, kit);
+    await setStageDurable(operation, "warping", `Warping to the FC (${Math.round(distance / 1000).toLocaleString("en-US")} km).`, kit);
     return { delayMs: WARP_WAIT_MS };
   }
 
@@ -1331,12 +1452,12 @@ async function advanceFleetDuty(operation, bot, kit) {
   const context = { operation, bot, kit, attached, state, commander, fcEntity, distance, fleet };
   if (operation.fitWaivedForType === fleetType) {
     keepNear(bot, attached, commander.shipID, FOLLOW_RANGE[fleetType]);
-    setStage(operation, "following", `Following the FC without a ${describe(fleetType)} ship.`, kit);
+    await setStageDurable(operation, "following", `Following the FC without a ${describe(fleetType)} ship.`, kit);
     return { delayMs: STEP_MS };
   }
-  if (fleetType === "mining") return workMining(context);
-  if (fleetType === "hauling") return workHauling(context);
-  return workCombat(context, fleetType === "escort");
+  if (fleetType === "mining") return await workMining(context);
+  if (fleetType === "hauling") return await workHauling(context);
+  return await workCombat(context, fleetType === "escort");
 }
 
 // Losing the ship helps nobody: a pilot this badly hurt docks, repairs and
@@ -1362,7 +1483,7 @@ function nearestStation(bot) {
 
 async function withdraw(operation, bot, attached, kit) {
   stopLasers(bot);
-  if (attached && recallEverything(operation, attached, kit)) {
+  if (attached && await runRecallEverything(operation, attached, kit)) {
     const shipID = positive(attached.entity.itemID);
     const out = controlledDrones(attached.scene, shipID).length + fightersInSpace(attached.scene, shipID).length;
     // Drones are worth less than the ship: wait a little, not the full recall time.
@@ -1370,15 +1491,15 @@ async function withdraw(operation, bot, attached, kit) {
   }
   if (!positive(operation.withdrawStationID)) {
     operation.withdrawStationID = nearestStation(bot);
-    kit.save(operation);
+    await saveFleetKit(kit, operation);
   }
   if (!positive(operation.withdrawStationID)) {
-    setStage(operation, "withdrawing", "Badly damaged and no station is in reach; staying with the FC.", kit);
+    await setStageDurable(operation, "withdrawing", "Badly damaged and no station is in reach; staying with the FC.", kit);
     operation.withdrawing = false;
-    kit.save(operation);
+    await saveFleetKit(kit, operation);
     return { delayMs: STEP_MS };
   }
-  setStage(operation, "withdrawing", `Badly damaged; docking at ${operation.withdrawStationID} to repair.`, kit);
+  await setStageDurable(operation, "withdrawing", `Badly damaged; docking at ${operation.withdrawStationID} to repair.`, kit);
   const step = await kit.travelToStation(operation, bot, operation.withdrawStationID);
   if (step) return step;
   await finishWithdrawal(operation, bot, kit);
@@ -1394,7 +1515,7 @@ async function finishWithdrawal(operation, bot, kit) {
   if (!repaired.repaired) operation.flyDamagedUntilMs = Date.now() + 10 * 60 * 1000;
   else delete operation.flyDamagedUntilMs;
   kit.record(operation, repaired.message);
-  kit.save(operation);
+  await saveFleetKit(kit, operation);
 }
 
 async function repairDocked(bot) {
@@ -1417,14 +1538,14 @@ async function repairDocked(bot) {
 }
 
 // Cargo a miner or hauler hands over while docked with the FC.
-function handOverWhileDocked(operation, bot, commander, kit) {
+async function handOverWhileDocked(operation, bot, commander, kit) {
   const filter = operation.fleetType === "hauling" ? () => true : operation.fleetType === "mining" ? isOre : null;
   if (!filter) return;
   if (!deps.inventory().listCargo(bot).some(filter)) return;
   const result = deliverToCommander(bot, commander, filter);
   if (result.moved) {
     kit.record(operation, `Put ${result.moved.toLocaleString("en-US")} unit(s) into the FC's fleet hangar.`);
-    kit.save(operation);
+    await saveFleetKit(kit, operation);
     return;
   }
   // No fleet hangar to fill: empty the hold into the pilot's own hangar here,
@@ -1435,7 +1556,7 @@ function handOverWhileDocked(operation, bot, commander, kit) {
     if (units > 0) {
       if (operation.unloading) delete operation.unloading;
       kit.record(operation, `Unloaded ${units.toLocaleString("en-US")} unit(s) into its own hangar while docked with the FC.`);
-      kit.save(operation);
+      await saveFleetKit(kit, operation);
     }
   } catch (error) {
     warn(`char=${bot.characterID} could not unload while docked: ${error.message}`);
@@ -1449,7 +1570,7 @@ async function workMining(context) {
   const inventory = deps.inventory();
   const cargo = inventory.getCargoCapacity(bot);
   const full = cargo.capacity > 0 && cargo.used >= cargo.capacity * UNLOAD_AT_FILL;
-  if (full || operation.unloading) return unloadOre(context, cargo);
+  if (full || operation.unloading) return await unloadOre(context, cargo);
 
   const { scene, entity, session } = attached;
   const operations = deps.operations();
@@ -1464,12 +1585,12 @@ async function workMining(context) {
     if (result && result.interrupted) return { delayMs: 1_000 };
     if (result && result.noOre) {
       keepNear(bot, attached, commander.shipID, FOLLOW_RANGE.mining);
-      setStage(operation, "following", "No asteroids on this grid; staying with the FC.", kit);
+      await setStageDurable(operation, "following", "No asteroids on this grid; staying with the FC.", kit);
       return { delayMs: STEP_MS };
     }
     rockID = positive(result && result.targetID) || activeLaserTarget(entity, lasers);
     if (result && result.success === false) {
-      setStage(operation, "mining", `Mining is retrying: ${String(result.message || "").slice(0, 160)}`, kit);
+      await setStageDurable(operation, "mining", `Mining is retrying: ${String(result.message || "").slice(0, 160)}`, kit);
       return { delayMs: STEP_MS };
     }
   }
@@ -1480,7 +1601,7 @@ async function workMining(context) {
     if (!rockID) {
       if (!lasers.length) {
         keepNear(bot, attached, commander.shipID, FOLLOW_RANGE.mining);
-        setStage(operation, "following", "No asteroids on this grid; staying with the FC.", kit);
+        await setStageDurable(operation, "following", "No asteroids on this grid; staying with the FC.", kit);
       }
       return { delayMs: STEP_MS };
     }
@@ -1498,7 +1619,7 @@ async function workMining(context) {
       try { deps.droneRuntime().commandMineRepeatedly(session, idle.map((drone) => Number(drone.itemID)), rockID); } catch { /* retried next step */ }
     }
   }
-  setStage(operation, "mining", `Mining on the FC's grid; hold ${Math.round(cargo.used).toLocaleString("en-US")}/${Math.round(cargo.capacity).toLocaleString("en-US")} m³.`, kit);
+  await setStageDurable(operation, "mining", `Mining on the FC's grid; hold ${Math.round(cargo.used).toLocaleString("en-US")}/${Math.round(cargo.capacity).toLocaleString("en-US")} m³.`, kit);
   return { delayMs: STEP_MS };
 }
 
@@ -1548,35 +1669,35 @@ function launchDrones(session, stacks, limit) {
 }
 
 // Full hold: the FC's fleet hangar first, a jet can next to the FC second.
-function unloadOre(context, cargo) {
+async function unloadOre(context, cargo) {
   const { operation, bot, kit, attached, commander, distance } = context;
   if (!operation.unloading) {
     operation.unloading = true;
-    kit.save(operation);
+    await saveFleetKit(kit, operation);
   }
   stopLasers(bot);
   const ore = deps.inventory().listCargo(bot).filter(isOre);
   if (!ore.length) {
     delete operation.unloading;
-    kit.save(operation);
+    await saveFleetKit(kit, operation);
     return { delayMs: 1_000 };
   }
   if (distance > TRANSFER_RANGE_METERS) {
     keepNear(bot, attached, commander.shipID, 1_000);
-    setStage(operation, "unloading", `Hold ${Math.round(cargo.used)}/${Math.round(cargo.capacity)} m³; flying to the FC to unload.`, kit);
+    await setStageDurable(operation, "unloading", `Hold ${Math.round(cargo.used)}/${Math.round(cargo.capacity)} m³; flying to the FC to unload.`, kit);
     return { delayMs: STEP_MS };
   }
   const delivered = deliverToCommander(bot, commander, isOre);
   if (delivered.moved) {
     delete operation.unloading;
     kit.record(operation, `Unloaded ${delivered.moved.toLocaleString("en-US")} unit(s) of ore into the FC's fleet hangar.`);
-    kit.save(operation);
+    await saveFleetKit(kit, operation);
     return { delayMs: 1_000 };
   }
   if (commander.isBot) {
     // Bot fleets carry their ore home together when the commander docks.
     keepNear(bot, attached, commander.shipID, FOLLOW_RANGE.mining);
-    setStage(operation, "unloading", "Hold full; staying with the commander until the fleet docks to unload.", kit);
+    await setStageDurable(operation, "unloading", "Hold full; staying with the commander until the fleet docks to unload.", kit);
     return { delayMs: STEP_MS * 2 };
   }
   const why = {
@@ -1593,14 +1714,14 @@ function unloadOre(context, cargo) {
   if (result && result.success) {
     delete operation.unloading;
     kit.record(operation, `Jettisoned the ore into a jet can by the FC because ${why}.`);
-    kit.save(operation);
+    await saveFleetKit(kit, operation);
     return { delayMs: 1_000 };
   }
   if (result && result.errorMsg === "JETTISON_COOLDOWN") {
-    setStage(operation, "unloading", `Waiting to jettison (${why}).`, kit);
+    await setStageDurable(operation, "unloading", `Waiting to jettison (${why}).`, kit);
     return { delayMs: Math.min(30_000, Math.max(2_000, Number(result.retryAfterMs) || 5_000)) };
   }
-  setStage(operation, "unloading", `Could not unload: ${why}; jettison failed (${String(result && result.errorMsg || "unknown").slice(0, 80)}).`, kit);
+  await setStageDurable(operation, "unloading", `Could not unload: ${why}; jettison failed (${String(result && result.errorMsg || "unknown").slice(0, 80)}).`, kit);
   return { delayMs: 15_000 };
 }
 
@@ -1619,7 +1740,7 @@ function fleetCansOnGrid(context) {
     .sort((left, right) => distanceBetween(attached.entity, left) - distanceBetween(attached.entity, right));
 }
 
-function workHauling(context) {
+async function workHauling(context) {
   const { operation, bot, kit, attached, commander, distance } = context;
   const inventory = deps.inventory();
   const cargo = inventory.getCargoCapacity(bot);
@@ -1633,11 +1754,11 @@ function workHauling(context) {
     const canDistance = distanceBetween(attached.entity, can);
     if (canDistance > CAN_PICKUP_RANGE_METERS) {
       keepNear(bot, attached, positive(can.itemID), 1_000);
-      setStage(operation, "collecting", `Flying to a fleet jet can (${Math.round(canDistance / 1000)} km).`, kit);
+      await setStageDurable(operation, "collecting", `Flying to a fleet jet can (${Math.round(canDistance / 1000)} km).`, kit);
       return { delayMs: STEP_MS };
     }
     const loaded = inventory.loadFromContainer(bot, positive(can.itemID));
-    setStage(operation, "collecting", loaded.moved
+    await setStageDurable(operation, "collecting", loaded.moved
       ? `Picked up ${loaded.moved.toLocaleString("en-US")} unit(s) from a fleet jet can.`
       : `Could not empty the jet can: ${String(loaded.error || "nothing moved").slice(0, 140)}`, kit);
     return { delayMs: 1_500 };
@@ -1645,18 +1766,18 @@ function workHauling(context) {
   if (hasCargo && canDeliver) {
     if (distance > TRANSFER_RANGE_METERS) {
       keepNear(bot, attached, commander.shipID, 1_000);
-      setStage(operation, "delivering", "Bringing the cargo to the FC.", kit);
+      await setStageDurable(operation, "delivering", "Bringing the cargo to the FC.", kit);
       return { delayMs: STEP_MS };
     }
     const delivered = deliverToCommander(bot, commander, () => true);
     if (delivered.moved) {
       kit.record(operation, `Delivered ${delivered.moved.toLocaleString("en-US")} unit(s) to the FC's fleet hangar.`);
-      kit.save(operation);
+      await saveFleetKit(kit, operation);
       return { delayMs: 1_000 };
     }
   }
   keepNear(bot, attached, commander.shipID, FOLLOW_RANGE.hauling);
-  setStage(operation, "following", hasCargo
+  await setStageDurable(operation, "following", hasCargo
     ? `Holding ${Math.round(cargo.used).toLocaleString("en-US")} m³ for the FC${canDeliver ? "" : " until the FC's fleet hangar has room or the FC docks"}.`
     : "Staying with the FC and watching for fleet jet cans.", kit);
   return { delayMs: STEP_MS };
@@ -1708,7 +1829,7 @@ function droneControlRange(ranges = null) {
   return (ranges && ranges.droneControlRange) || DRONE_CONTROL_RANGE_METERS;
 }
 
-function workCombat(context, escort) {
+async function workCombat(context, escort) {
   const { operation, bot, kit, attached, commander, state } = context;
   const { scene, entity, session } = attached;
   const shipID = positive(entity.itemID);
@@ -1719,19 +1840,19 @@ function workCombat(context, escort) {
     if (out.length) {
       if (!operation.idleSinceMs) {
         operation.idleSinceMs = Date.now();
-        kit.save(operation);
+        await saveFleetKit(kit, operation);
       }
       if (Date.now() - operation.idleSinceMs > 20_000) {
         try { deps.droneRuntime().commandReturnBay(session, out.map((drone) => Number(drone.itemID))); } catch { /* next step */ }
       }
     }
     keepNear(bot, attached, commander.shipID, FOLLOW_RANGE[escort ? "escort" : "combat"]);
-    setStage(operation, "following", escort ? "Guarding the FC; no rats close by." : "No rats on the FC's grid; staying with the FC.", kit);
+    await setStageDurable(operation, "following", escort ? "Guarding the FC; no rats close by." : "No rats on the FC's grid; staying with the FC.", kit);
     return { delayMs: STEP_MS };
   }
   if (operation.idleSinceMs) {
     delete operation.idleSinceMs;
-    kit.save(operation);
+    await saveFleetKit(kit, operation);
   }
   const targetID = positive(target.itemID);
   const targetDistance = distanceBetween(entity, target);
@@ -1748,14 +1869,14 @@ function workCombat(context, escort) {
     keepNear(bot, attached, targetID, Math.max(1_000, Math.round(gunRange && ranges && ranges.orbitRange ? ranges.orbitRange : reach * (gunRange ? 0.8 : 0.6))));
   }
   if (targetDistance > lockRange) {
-    setStage(operation, "engaging", `Closing on rat ${targetID} (${Math.round(targetDistance / 1000)} km).`, kit);
+    await setStageDurable(operation, "engaging", `Closing on rat ${targetID} (${Math.round(targetDistance / 1000)} km).`, kit);
     return { delayMs: STEP_MS };
   }
   const locked = typeof scene.getTargetsForEntity === "function" &&
     scene.getTargetsForEntity(entity).map(Number).includes(targetID);
   if (!locked) {
     const result = deps.space().lockTarget(bot, targetID);
-    setStage(operation, "engaging", result && result.success === false
+    await setStageDurable(operation, "engaging", result && result.success === false
       ? `Locking ${targetID} is retrying: ${String(result.errorMsg || result.message || "").slice(0, 120)}`
       : `Locking target ${targetID}.`, kit);
     return { delayMs: 2_000 };
@@ -1777,7 +1898,7 @@ function workCombat(context, escort) {
   // Guns and launchers, with the charge that reaches.
   try { require("./playerBotCombatRangeRuntime").pickAmmo(bot, attached, targetDistance); } catch (_) { /* keeps the loaded charge */ }
   const weapons = fireWeapons(bot, attached, targetID);
-  setStage(operation, "engaging", `Engaging ${String(target.itemName || target.name || "rat").slice(0, 60)} (${targetID}) with ${drones.length} drone(s)${fighters ? `, ${fighters} fighter squadron(s)` : ""}${weapons ? `, ${weapons} weapon(s)` : ""}.`, kit);
+  await setStageDurable(operation, "engaging", `Engaging ${String(target.itemName || target.name || "rat").slice(0, 60)} (${targetID}) with ${drones.length} drone(s)${fighters ? `, ${fighters} fighter squadron(s)` : ""}${weapons ? `, ${weapons} weapon(s)` : ""}.`, kit);
   void state;
   return { delayMs: 3_000 };
 }
@@ -1791,7 +1912,7 @@ function weaponReach(bot, shipID) {
     if (ranges && ranges.weapons.length) return ranges.weaponRange;
   } catch (_) { /* fall back to the module's base numbers */ }
   const fitting = deps.fitting();
-  const items = deps.itemStore().listCharacterItems(bot.characterID, { locationID: shipID });
+  const items = listItemsAtLocation(deps.itemStore(), bot.characterID, shipID);
   let best = 0;
   for (const { item } of weaponModules(items)) {
     const optimal = Number(fitting.getTypeAttributeValue(positive(item.typeID), "maxRange")) || 0;
@@ -1804,9 +1925,12 @@ function weaponReach(bot, shipID) {
 
 let dogma = null;
 function fireWeapons(bot, attached, targetID) {
+  const target = attached && attached.scene ? attached.scene.getEntityByID(targetID) : null;
+  const volley = target ? fitDoctrines()?.engageCombatStep(bot, { session: attached.session, scene: attached.scene, entity: attached.entity, target, space: null, noManeuver: true, mode: "war" }) : null;
+  if (volley) return volley.firing;
   const { entity, session } = attached;
   const shipID = positive(entity.itemID);
-  const items = deps.itemStore().listCharacterItems(bot.characterID, { locationID: shipID });
+  const items = listItemsAtLocation(deps.itemStore(), bot.characterID, shipID);
   const weapons = weaponModules(items);
   if (!weapons.length) return 0;
   const active = entity.activeModuleEffects instanceof Map ? entity.activeModuleEffects : new Map();
@@ -1834,7 +1958,7 @@ function useFighters(bot, attached, targetID) {
   if (!tubeCount) return 0;
   const fighterRuntime = require("../fighter/fighterRuntime");
   const itemStore = deps.itemStore();
-  const all = itemStore.listCharacterItems(bot.characterID, { locationID: shipID });
+  const all = listItemsAtLocation(itemStore, bot.characterID, shipID);
   const tubes = FIGHTER_TUBE_FLAGS.slice(0, tubeCount);
   const inSpace = fightersInSpace(scene, shipID);
   const busyTubes = new Set([
@@ -1851,7 +1975,7 @@ function useFighters(bot, attached, targetID) {
     } catch { /* retried next step */ }
   }
   const launchedTubes = new Set(inSpace.map((row) => row.tubeFlagID));
-  const ready = itemStore.listCharacterItems(bot.characterID, { locationID: shipID })
+  const ready = listItemsAtLocation(itemStore, bot.characterID, shipID)
     .filter((item) => tubes.includes(Number(item.flagID)) && !launchedTubes.has(Number(item.flagID)))
     .map((item) => Number(item.flagID));
   if (ready.length) {
@@ -2127,6 +2251,7 @@ module.exports = {
   isEnrolled,
   noteIncomingThreat,
   reconcile,
+  reconcileDurable,
   runCommand,
   shipFitsJob,
   _testing: {
