@@ -2,7 +2,7 @@
 
 - **From:** `ubermidas/evejs-playerbots-addon`, branch `industry-chains`
 - **Into:** `kroryan/evejs-playerbots-addon`, branch `main`
-- **Since the last merge:** base `071b3e0` (upstream `main` up to Merge PR #35), 70 commits, 212 files
+- **Since the last merge:** base `071b3e0` (upstream `main` up to Merge PR #35), every commit since (`git log 071b3e0..industry-chains`)
 - **To open it:** GitHub → kroryan/evejs-playerbots-addon → Pull requests → New → "compare across forks" → head `ubermidas:industry-chains`, then paste the title and body below.
 
 ## Title
