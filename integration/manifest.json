@@ -418,8 +418,8 @@
     },
     "server/src/services/market/marketProxyService.js": {
       "baseSha256": "e0b38655a757e4a2cebb2934ad16ca7c7a2f21b670f5e4bfafdaa016172b03e4",
-      "sourceSha256": "6427b9061e2098e7ae57afa3e1b83c08d2cdf80d0093c2927acf19d7bb484d46",
-      "overlaySha256": "6427b9061e2098e7ae57afa3e1b83c08d2cdf80d0093c2927acf19d7bb484d46",
+      "sourceSha256": "f9c7378da156151dfc1c3e9fec819a8666e3bfd9a136ebf84e70dfa4c36c674d",
+      "overlaySha256": "f9c7378da156151dfc1c3e9fec819a8666e3bfd9a136ebf84e70dfa4c36c674d",
       "subsystem": "economy-authorities"
     },
     "server/src/services/mining/miningNpcOperations.js": {
