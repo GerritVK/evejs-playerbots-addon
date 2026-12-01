@@ -398,7 +398,16 @@ and so on; see [Roster and population](GUIDE.md#roster-and-population)).
 | `TELEMETRY_QUEUE_SCAN` | off | `1` adds a task-queue scan to telemetry |
 | `TELEMETRY_BACKLOG_INTERVAL_MS` | 60000 | How often the backlog is sampled |
 | `EVEJS_SPACE_TICK_SCHEDULER` | `deadline` | `interval` brings back the old tick timer |
-| `EVEJS_SCHEDULER_MAX_CONCURRENT_DISPATCH` | 24 | Scheduler parallelism (max 128) |
+| `EVEJS_SCHEDULER_MAX_CONCURRENT_DISPATCH` | 64 | Scheduler parallelism (max 128) |
+| `EVEJS_SCHEDULER_URGENT_EXTRA_SLOTS` | 8 | Extra slots for steps of bots near players |
+| `EVEJS_SCHEDULER_HANDLER_ENTRY_BUDGET_MS` | 25 | Time per game-loop turn for starting bot steps (5-200; more = more steps, a little more lag) |
+| `EVEJS_PLAYER_BOTS_MINER_DEFENSE` | 1 | Miners fight back with combat drones and call for help (0: retreat at once) |
+| `EVEJS_PLAYER_BOTS_THREAT_SIGHTING` | 1 | Bots judge bigger hostile ships within 100 km: warp off or engage |
+| `EVEJS_PLAYER_BOTS_APPEAR_AT_SITE` | 1 | Simulated miners and patrols appear at their site when a player arrives |
+| `EVEJS_PLAYER_BOTS_WAIT_FOR_SAVES` | 0 | 1: bot steps wait for each save (slower, loses less on a hard crash) |
+| `EVEJS_PLAYER_BOTS_SEED_HEAP_PERCENT` | 75 | Roster growth pauses above this share of the heap |
+| `EVEJS_PLAYERBOTS_COMPUTE_THREADS` | 0 (auto) | Compute threads for industry/trade maths (auto: cores - 2, max 6) |
+| `EVEJS_PLAYER_BOTS_BRAIN_REPLY_WAIT_MS` | 10000 | How long a bot named in local waits for the brain's answer |
 | `EVEJS_SCHEDULER_DEAD_LETTER_ATTEMPTS` | 25 | Retries before a scheduled job is set aside |
 
 </details>

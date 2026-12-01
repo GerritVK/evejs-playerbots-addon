@@ -5,6 +5,18 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261130.2
 
+- **The 64-step scheduler actually applies.** The add-on's compose file set
+  the server's `EVEJS_SCHEDULER_MAX_CONCURRENT_DISPATCH` to 24, overriding the
+  new default; it is now 64. Tonight's other switches (miner defense, threat
+  sighting, appearing at site, save waits, roster heap guard, compute
+  threads, brain reply wait, urgent slots) are passed through from `.env` too.
+- **`EVEJS_SCHEDULER_HANDLER_ENTRY_BUDGET_MS`** (default 25, as before): EveJS
+  starts queued bot steps within this budget per game-loop turn, which on a
+  busy server limits bot steps to roughly 100 a minute; raising it (e.g. 50)
+  runs more steps at a small cost in player latency.
+- **Upgrades fly with a partial load** of charges or spares (a quarter of the
+  plan or more) instead of holding until the market has the rest.
+
 - **Pilots sent to another region move again.** The director refused every
   relocation unless the pilot sat in an over-full system, so pilots the
   planner sent to their corporation's home or their work were skipped every

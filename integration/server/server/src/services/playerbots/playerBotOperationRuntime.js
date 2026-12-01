@@ -3992,8 +3992,16 @@ async function advanceUpgrade(operation, bot) {
         if (!loaded.success) return failFit("holding", `Could not load required cargo ${typeID}: ${loaded.message}`);
         missing -= Number(loaded.moved) || 0;
       }
-      if (inventory.countCargo(bot, typeID) < count) {
-        return failFit("holding", `The ship has ${inventory.countCargo(bot, typeID)}/${count} units of required cargo ${typeID}.`);
+      const have = inventory.countCargo(bot, typeID);
+      if (have < count) {
+        // Short of charges or spares: a pilot flies with a partial load
+        // (a quarter of the plan or more) instead of waiting on the market
+        // forever; below that it holds and the next step buys again.
+        if (have >= Math.max(1, Math.ceil(count * 0.25))) {
+          record(operation, `Flying with ${have}/${count} of cargo ${typeID}; the rest was not on the market.`);
+          continue;
+        }
+        return failFit("holding", `The ship has ${have}/${count} units of required cargo ${typeID}.`);
       }
     }
     const finalFittedItems = itemStore.listCharacterItems(bot.characterID, { locationID: shipID })

@@ -144,10 +144,14 @@ function createDurableScheduler(options = {}) {
         });
     }
   }
-  // Tests may pass a smaller budget; the server always uses the default.
+  // Tests may pass a smaller budget. Playerbots: how many queued handlers
+  // start per event-loop turn bounds bot steps per minute on a busy game
+  // thread (25 ms ~ 1-2 starts a second there); EVEJS_SCHEDULER_HANDLER_ENTRY_BUDGET_MS
+  // (5-200) trades a little player latency for more bot steps.
+  const envBudget = Number(process.env.EVEJS_SCHEDULER_HANDLER_ENTRY_BUDGET_MS);
   const entryBudgetMs = Number.isFinite(options.handlerEntryBudgetMs) && options.handlerEntryBudgetMs >= 0
     ? options.handlerEntryBudgetMs
-    : HANDLER_ENTRY_BUDGET_MS;
+    : Number.isFinite(envBudget) && envBudget >= 5 ? Math.min(200, envBudget) : HANDLER_ENTRY_BUDGET_MS;
   const entryQueue = []; // validated handler entries waiting for a turn, in order
   let entryPump = null; // the setImmediate that opens the next turn
   let entryTurnSpentMs = 0; // handler time spent in the current turn

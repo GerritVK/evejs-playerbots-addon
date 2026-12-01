@@ -964,8 +964,8 @@
     },
     "server/src/services/playerbots/playerBotOperationRuntime.js": {
       "baseSha256": null,
-      "sourceSha256": "6a58bf441f7cd0a04270c2a85ba7e6259175309fa37864b0cba25f46c63eb533",
-      "overlaySha256": "6a58bf441f7cd0a04270c2a85ba7e6259175309fa37864b0cba25f46c63eb533",
+      "sourceSha256": "35fc087f6448cf4af92ee38b9dca9bc7837ff112a414d1f9464fb170371eb020",
+      "overlaySha256": "35fc087f6448cf4af92ee38b9dca9bc7837ff112a414d1f9464fb170371eb020",
       "subsystem": "playerbots-core"
     },
     "server/src/services/playerbots/playerBotOpsSummary.js": {
@@ -1276,8 +1276,8 @@
     },
     "server/src/services/scheduler/durableScheduler.js": {
       "baseSha256": "7eccf748af2f0c4939ae4e038fce13a077ca6584ec9cac2fb80fa4a0026f7505",
-      "sourceSha256": "395a32d551f6cf897806c4ef1bb6966379e98654aecb8475bd2d198bd8e56fab",
-      "overlaySha256": "395a32d551f6cf897806c4ef1bb6966379e98654aecb8475bd2d198bd8e56fab",
+      "sourceSha256": "557069d1eb3daa080332bb5cbb858e19443a5506a1002544bf9505b3ea6e79e9",
+      "overlaySha256": "557069d1eb3daa080332bb5cbb858e19443a5506a1002544bf9505b3ea6e79e9",
       "subsystem": "scheduler"
     },
     "server/src/services/scheduler/durableSchedulerProcess.worker.js": {
@@ -1421,7 +1421,7 @@
     "addons/playerbots/brain/index.js": "c0a123472642b6045251aec3b2258aa7d2225d9fc9086bfb196e485e429c5819",
     "addons/playerbots/brain/memory.js": "082c6a2fbf15331dc16fba7297ae0a0fe1d28b759767b097f1462614584be2b6",
     "addons/playerbots/brain/prompts.js": "837323cd51cc0af976453aa9141083fc3ffa6555498c6ea91551eaae409ce2d0",
-    "addons/playerbots/compose.override.yaml": "edce4aa7c28688544b633e406827ffbb151078b598fa40dd9d6dc654cfa30893",
+    "addons/playerbots/compose.override.yaml": "131348b848fca94e20df4124febe24a363308ad653efdbee3191a7fc124bb988",
     "addons/playerbots/dashboard/favicon.svg": "87ae4cb756791688a6df31e27db6d30b01930f6f87748f79a25f5d65c8986252",
     "addons/playerbots/dashboard/index.html": "ae63d23ce6ebb564d4c98942bb6e9c917041daf46a934a442a90fe7d2637b11e",
     "addons/playerbots/dashboard/js/api.js": "8928b72d6764f3ab93f7c13d62bf3d7a8d5c0540e893be234e46f2097fbc569e",
