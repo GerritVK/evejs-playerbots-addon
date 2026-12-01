@@ -64,7 +64,8 @@ remote mode).
 | `BRAIN_KEEP_ALIVE` | `10m` | How long the model stays in VRAM after the last request |
 | `BRAIN_PAUSE_WHEN_LOADED` | `gemma4` | Comma list of models that make the bots go quiet when loaded |
 | `BRAIN_LINE_TIMEOUT_MS` | `8000` | Longest the brain waits for one chat line |
-| `BRAIN_CHAT_FALLBACK_MS` | `600000` | After a chat line times out on a separate chat model, the decision model (already loaded) writes lines for this long |
+
+Chat always uses the **faster** of the chat model and the decision model. Both are timed with a short probe when the brain starts and on **Test connection**, and a chat line that times out marks its model as slow. A model that has not been timed is never chosen over one that has. To force one model, set the same model for both.
 | `BRAIN_CONCURRENCY` | `2` | Chat lines written at once |
 | `BRAIN_SETTINGS_FILE` | `/data/brain-settings.json` | The dashboard's saved choices (they win over `.env`) |
 | `COMPOSE_PROFILES` | empty | `local-brain` or `local-brain-gpu` starts the local Ollama container |

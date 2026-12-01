@@ -10,13 +10,13 @@ the Windows launcher package adds a fourth number for its own releases.
   for it, so only about 32 pilots a minute were handed work and the roster
   levelled off at 45% working. The history table no longer waits for the
   group save, like the playerBots table.
-- **The brain says why it fails, and works around a slow chat model.** Every
+- **The brain says why it fails, and chats with the fastest model.** Every
   failed call is sorted (too slow, refused, unreachable) and the last one is
   shown on the Brain page, which now reads "Not answering" instead of
-  "Online" when nothing came back. When a separate chat model misses the line
-  timeout (a 27B model swapping in on a shared GPU), the decision model, which
-  is already loaded, writes the lines for 10 minutes (`BRAIN_CHAT_FALLBACK_MS`).
-  **Test connection** also times one short answer from each chosen model.
+  "Online" when nothing came back. Chat defaults to the faster of the chat
+  model and the decision model: both are timed when the brain starts and on
+  **Test connection**, and a line that times out marks its model as slow. A
+  27B chat model that swaps in on a shared GPU no longer leaves bots silent.
 
 - **Install footprint and uninstall written down.** The guide lists what the
   Docker and native installs create and change (files, `.env` line, backups,

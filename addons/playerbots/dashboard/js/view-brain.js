@@ -18,7 +18,7 @@ function statusText(data) {
   if (!data.modelReady) return ["Starting", `Waiting for ${data.model} on the ${data.mode === "remote" ? "remote" : "local"} Ollama (${data.ollama})${data.lastError ? `: ${data.lastError}` : ""}.`];
   if (data.paused) return ["Paused", data.pausedBy === "dashboard" ? "Paused here. Bots use their built-in lines." : `Paused because ${data.pausedBy || "another model"} is loaded on the GPU. Bots use their built-in lines.`];
   if (Number(data.failed) > 0 && !Number(data.served) && !Number(data.decided)) return ["Not answering", `Connected, but none of its ${data.failed} requests came back in time. Bots use their built-in lines; see the reason below.`];
-  return ["Online", `Decisions by ${data.model}; chat by ${data.chatModel}.`];
+  return ["Online", `Decisions by ${data.model}; chat by ${data.chatModel}${data.configuredChatModel && data.configuredChatModel !== data.model ? ", the fastest of the two" : ""}.`];
 }
 
 function linesTable(rows) {
@@ -65,7 +65,7 @@ function settingsPanel(cfg) {
     </div>
     <div class="form-grid mt-14">
       <label>Decision model<select class="field" name="model">${modelOptions(cfg.model)}</select><small>Job picks, corp strategy, personalities.</small></label>
-      <label>Chat model<select class="field" name="chatModel"><option value="">Same as decisions</option>${modelOptions(cfg.chatModel)}</select><small>A second model shares the GPU and swaps in.</small></label>
+      <label>Chat model<select class="field" name="chatModel"><option value="">Same as decisions</option>${modelOptions(cfg.chatModel)}</select><small>Chat uses whichever of the two answers faster; a slower chat model is kept as a backup.</small></label>
       <label>Line timeout (ms)<input class="field" name="lineTimeoutMs" type="number" min="1000" max="120000" step="500" value="${esc(cfg.lineTimeoutMs)}"><small>A line later than this falls back to a built-in one.</small></label>
       <label>Lines at once<input class="field" name="concurrency" type="number" min="1" max="16" step="1" value="${esc(cfg.concurrency)}"></label>
       <label>Keep loaded for<input class="field" name="keepAlive" type="text" value="${esc(cfg.keepAlive)}"><small>Ollama keep-alive, e.g. 10m.</small></label>
@@ -140,8 +140,11 @@ function failureNotice(data) {
         : last.kind === "refused" ? `was refused (${esc(last.message)})` : esc(last.message);
     parts.push(`Last failure ${esc(rel(last.at))}: a ${esc(last.what)} on <b>${esc(last.model)}</b> ${why}.`);
   }
-  if (data.chatFallbackUntil) parts.push(`The chat model ${esc(data.configuredChatModel)} is too slow, so ${esc(data.model)} writes the lines; it tries the chat model again ${esc(rel(data.chatFallbackUntil))}. A smaller chat model, or the same model for both, avoids the swap.`);
-  return parts.length ? notice(parts.join(" "), data.served ? "" : "error") : "";
+  const speeds = Object.entries(data.speeds || {});
+  if (speeds.length > 1 && data.configuredChatModel !== data.chatModel) {
+    parts.push(`Chat goes to ${esc(data.chatModel)}, the faster model (${speeds.map(([model, ms]) => `${esc(model)} ${ms === null ? "not timed yet" : `${(ms / 1000).toFixed(1)} s`}`).join(", ")}). Test connection times them again.`);
+  }
+  return parts.length ? notice(parts.join(" "), !last ? "info" : data.served ? "" : "error") : "";
 }
 
 export async function render(ctx) {
@@ -162,7 +165,7 @@ export async function render(ctx) {
   const where = cfg ? (cfg.mode === "remote" ? `a remote Ollama (${cfg.url || "not set"})` : "the local Ollama container") : "an Ollama server";
   const how = panel("info", "How it works", "Bots always talk and act on their own; the brain makes them sound like people.", `<div class="panel-body"><div class="steps">
       <div class="step"><h3><span class="num">1</span>The game notices</h3><p>A bot is attacked, a player talks in local or names a bot, a ship dies, a player comes near.</p><small>Sent as small events about once a second; the game never waits for the brain.</small></div>
-      <div class="step"><h3><span class="num">2</span>The brain writes</h3><p>It asks ${esc(where)} for one line in that bot's voice, using its personality and what it remembers about the player.</p><small>${cfg ? `Chat model ${esc(cfg.chatModel || cfg.model)} · decisions ${esc(cfg.model)} · a line may take up to ${num(Math.round((cfg.lineTimeoutMs || 8000) / 1000))} s.` : "Pick the model server below."}</small></div>
+      <div class="step"><h3><span class="num">2</span>The brain writes</h3><p>It asks ${esc(where)} for one line in that bot's voice, using its personality and what it remembers about the player.</p><small>${cfg ? `Chat by the faster of ${esc(cfg.chatModel || cfg.model)} and ${esc(cfg.model)} · decisions ${esc(cfg.model)} · a line may take up to ${num(Math.round((cfg.lineTimeoutMs || 8000) / 1000))} s.` : "Pick the model server below."}</small></div>
       <div class="step"><h3><span class="num">3</span>Bots speak and act</h3><p>The line is said in local, corp chat or a private chat. Bots near players also get work suggestions and corp priorities.</p><small>Too slow, paused or off: the bot uses its own built-in line instead. Slurs are always filtered.</small></div>
     </div></div>`);
   $("view").innerHTML = `${pageHead("brain", "Brain", "The language model that writes bot chat, suggests work for bots near players, and keeps their memories.", `<span class="head-actions">${action}${devToggle(prefs().developer)}</span>`)}

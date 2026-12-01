@@ -151,7 +151,7 @@ User spec (verbatim intent): "human readable, easy to understand, options for de
 - Cause, brain: failures were swallowed without a reason. Remote mode, decision model qwen2.5:14b (warm), chat model a separate 27B; the line timeout is 8 s. Most likely the 27B swapping in misses 8 s.
 - Brain fix:
   - `noteFailure` records kind (tooSlow / refused / unreachable / other) and lastFailure, and logs once a minute.
-  - A chat timeout on a separate chat model falls back to the decision model for BRAIN_CHAT_FALLBACK_MS (10 min).
+  - (User 10:08: default to the fastest model.) Chat goes to the faster of chatModel and model, timed by a 4-token probe on start, on Test and on settings save. A chat timeout records 2x the line limit; an untimed model is never chosen.
   - /v1/test times a short generate per model.
   - Brain page: "Not answering" verdict, failure breakdown and a reason notice.
 - Deployed live: server/src/gameStore/index.js, brain/index.js, view-brain.js (install-state updated). NEEDS REBUILD.

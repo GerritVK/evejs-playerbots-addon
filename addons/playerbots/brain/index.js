@@ -106,11 +106,30 @@ function saveSettings(input) {
 }
 loadSettings();
 const ollamaUrl = () => (cfg.mode === "remote" ? cfg.remoteUrl : LOCAL_OLLAMA_URL);
-// A chat model that keeps timing out (a large model swapping in and out of
-// a shared GPU) is set aside for a while and the decision model, which is
-// already loaded, writes the lines instead.
-const CHAT_FALLBACK_MS = Number(process.env.BRAIN_CHAT_FALLBACK_MS) || 10 * 60_000;
-const chatModel = () => (cfg.chatModel && Date.now() >= (state.chatFallbackUntil || 0) ? cfg.chatModel : cfg.model);
+// Chat goes to the fastest model: the configured chat model and the decision
+// model are timed with the same short probe (on start and on Test connection;
+// a line that times out counts as slow) and the one
+// that answers soonest writes the lines. A model never timed is not chosen
+// over one that was, so a large chat model that would swap in on a shared GPU
+// is used only once it has shown it is faster.
+const speed = new Map(); // model -> { ms, at }
+function noteSpeed(model, ms) {
+  if (!model || !Number.isFinite(ms)) return;
+  const previous = speed.get(model);
+  speed.set(model, { ms: previous ? Math.round(previous.ms * 0.7 + ms * 0.3) : Math.round(ms), at: Date.now() });
+}
+function chatCandidates() { return [...new Set([cfg.chatModel, cfg.model].filter(Boolean))]; }
+function chatModel() {
+  const timed = chatCandidates().filter((model) => speed.has(model));
+  if (!timed.length) return cfg.model;
+  return timed.sort((a, b) => speed.get(a).ms - speed.get(b).ms)[0];
+}
+async function timeModel(model, timeoutMs = 60_000) {
+  const t0 = Date.now();
+  await ollama("/api/generate", { model, prompt: "o7", stream: false, options: { num_predict: 4 }, keep_alive: cfg.keepAlive }, timeoutMs);
+  noteSpeed(model, Date.now() - t0);
+  return Date.now() - t0;
+}
 
 // Why calls to the model fail, so the dashboard can say it plainly.
 function failureKind(error) {
@@ -147,7 +166,7 @@ const WORK_KINDS = ["mining", "industry", "trade", "planetary", "combat"];
 
 const state = {
   modelReady: false, pulling: false, lastSnapshot: null, served: 0, failed: 0,
-  failures: { tooSlow: 0, refused: 0, unreachable: 0, other: 0 }, lastFailure: null, chatFallbackUntil: 0, lastFailureLogAt: 0,
+  failures: { tooSlow: 0, refused: 0, unreachable: 0, other: 0 }, lastFailure: null, lastFailureLogAt: 0,
   paused: false, pausedBy: null, pending: [], thinking: false,
   lastCorpStrategyAt: 0, lastJobsAt: 0, lastBanterBySystem: new Map(), lastGangCall: new Map(), decided: 0,
   manualPause: false, recentLines: [], recentDecisions: [], filtered: 0, personasPending: new Set(),
@@ -222,11 +241,9 @@ async function writeLine(event) {
       keep_alive: cfg.keepAlive,
     }, cfg.lineTimeoutMs);
   } catch (error) {
-    const kind = noteFailure("chat line", model, error);
-    if (kind === "tooSlow" && model !== cfg.model) {
-      state.chatFallbackUntil = Date.now() + CHAT_FALLBACK_MS;
-      console.log(`[brain] chat model ${model} is too slow (over ${cfg.lineTimeoutMs} ms); using ${cfg.model} for chat for ${Math.round(CHAT_FALLBACK_MS / 60_000)} min`);
-    }
+    // A timeout counts as at least twice the line limit, so a faster model
+    // takes over the lines.
+    if (noteFailure("chat line", model, error) === "tooSlow") noteSpeed(model, cfg.lineTimeoutMs * 2);
     return "";
   }
   const text = clean(result && result.response);
@@ -501,7 +518,7 @@ function overview() {
     online: state.modelReady && !isPaused(), paused: isPaused(), pausedBy: state.manualPause ? "dashboard" : state.pausedBy,
     served: state.served, decided: state.decided, filtered: state.filtered, failed: state.failed, pending: state.pending.length,
     failures: state.failures, lastFailure: state.lastFailure, configuredChatModel: cfg.chatModel || cfg.model,
-    chatFallbackUntil: state.chatFallbackUntil > Date.now() ? new Date(state.chatFallbackUntil).toISOString() : null, lineTimeoutMs: cfg.lineTimeoutMs,
+    speeds: Object.fromEntries(chatCandidates().map((model) => [model, speed.has(model) ? speed.get(model).ms : null])), lineTimeoutMs: cfg.lineTimeoutMs,
     memory: memory.stats(), memoryFile: memory.FILE,
     recentLines: state.recentLines.slice(-25).reverse(),
     recentDecisions: state.recentDecisions.slice(-25).reverse(),
@@ -539,6 +556,7 @@ async function testServer(body = {}) {
           signal: AbortSignal.timeout(60_000),
         });
         timings.push({ model: name, ok: answer.ok, ms: Date.now() - t0, ...(answer.ok ? {} : { error: `answered ${answer.status}` }) });
+        if (answer.ok && url === ollamaUrl()) noteSpeed(name, Date.now() - t0);
       } catch (error) {
         timings.push({ model: name, ok: false, ms: Date.now() - t0, error: error.message });
       }
@@ -555,7 +573,7 @@ async function ensureModel() {
   state.pulling = true;
   try {
     const tags = await fetch(`${ollamaUrl()}/api/tags`, { headers: headers(), signal: AbortSignal.timeout(5_000) }).then((r) => r.json());
-    for (const name of [...new Set([cfg.model, chatModel()])]) {
+    for (const name of chatCandidates()) {
       const have = (tags.models || []).some((m) => String(m.name || "").startsWith(name));
       if (!have && cfg.pullModel && cfg.mode === "local") {
         console.log(`[brain] pulling ${name} ...`);
@@ -564,8 +582,15 @@ async function ensureModel() {
     }
     // Warm the model so the first line is fast.
     await ollama("/api/generate", { model: cfg.model, prompt: "o7", stream: false, options: { num_predict: 1 }, keep_alive: cfg.keepAlive }, 300_000);
+    // Now warm, time it as it answers in play; then time the chat model once.
+    await timeModel(cfg.model, 300_000);
     state.modelReady = true;
-    console.log(`[brain] model ${cfg.model} ready on ${cfg.mode} Ollama`);
+    console.log(`[brain] model ${cfg.model} ready on ${cfg.mode} Ollama (${speed.get(cfg.model).ms} ms)`);
+    if (cfg.chatModel && cfg.chatModel !== cfg.model) {
+      timeModel(cfg.chatModel, 120_000)
+        .catch((error) => { noteFailure("speed check", cfg.chatModel, error); noteSpeed(cfg.chatModel, 120_000); })
+        .finally(() => console.log(`[brain] chat goes to ${chatModel()} (fastest: ${chatCandidates().map((m) => `${m} ${speed.has(m) ? speed.get(m).ms : "?"} ms`).join(", ")})`));
+    }
   } catch (error) {
     state.lastError = String(error.message || error).slice(0, 200);
     console.log(`[brain] model not ready yet: ${error.message}; retrying in 30 s`);
@@ -601,6 +626,7 @@ const server = http.createServer((request, response) => {
   if (request.method === "POST" && request.url === "/v1/settings") {
     readBody(async (body) => {
       saveSettings(body);
+      speed.clear(); // a new server or model is timed again
       state.modelReady = false;
       state.pulling = false;
       state.lastError = null;
