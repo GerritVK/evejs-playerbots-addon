@@ -145,6 +145,39 @@ For a manual rollback, restore the files listed in the install's
 run, remove only the `EVEJS_PLAYER_BOTS_ADDON_TOKEN` line from `.env`. Keep the
 backup directory until the rollback is confirmed.
 
+### What an install creates and changes
+
+**Docker install** (`install.py`):
+
+| What | Where | Removed by |
+|---|---|---|
+| Add-on files (dashboard, brain, add-on service, `compose.override.yaml`) | `addons/playerbots/` | `rollback.py` |
+| Server source files the add-on replaces or adds | `server/src/...` (listed in `.playerbots-install-state.json`) | `rollback.py` restores the originals |
+| `EVEJS_PLAYER_BOTS_ADDON_TOKEN` (one line) | `.env` | `rollback.py`, or delete the line |
+| Backups of everything replaced | `.playerbots-install-backup-<time>/` | delete by hand once you are happy |
+| Install record | `.playerbots-install-state.json` | `rollback.py` |
+| Containers `playerbots-addon` and `playerbots-brain` (plus `playerbots-ollama` with the `local-brain` profiles) | the EveJS Compose project | `docker compose ... rm -sf playerbots-addon playerbots-brain playerbots-ollama` |
+| Volumes `playerbots-brain-memory` and `playerbots-ollama` (models, several GB) | Docker | `docker volume rm <project>_playerbots-brain-memory <project>_playerbots-ollama` |
+| Performance record (kept 3 days) | `_local/playerbots-perf/` | delete the folder |
+| Dashboard port | `127.0.0.1:8080` only, unless `EVEJS_PLAYER_BOTS_DASHBOARD_BIND` says otherwise | — |
+| The `evejs-local` image | rebuilt with the add-on's server files | rebuilt again after a rollback |
+
+Bot pilots, jobs and corporations live in the game store with the rest of the world. Rolling back leaves them there. To remove them too, see [Delete all bots and start over](#delete-all-bots-and-start-over) **before** rolling back.
+
+**Native install** (`--native`):
+
+- Through EVEJS Launcher, the launcher imports the package as a mod, and **Mods** removes it.
+- With `--method direct`, the installer writes the package's files, keeps the originals and its record under `_local/playerbots-native/`, and creates `config/playerbots-native.json`. Running it again with `--remove` restores the originals.
+
+Nothing is installed system-wide, no service starts at boot, and the Windows helpers (`tools/playerbots/windows-helpers`) are plain `.bat` files you copy where you like.
+
+### Uninstall
+
+1. Stop the bots and the server: `python3 addons/playerbots/playerbots.py stop --all` (in the EveJS folder).
+2. Run `python3 rollback.py /path/to/evejs` from the release you installed.
+3. Remove the add-on containers and, if you want the space back, the brain and Ollama volumes (see the table above).
+4. Rebuild and start EveJS as usual: `docker compose build init && docker compose up -d`.
+
 ### Delete all bots and start over
 
 **Delete all bots** at the bottom of the Settings page removes every playerbot.

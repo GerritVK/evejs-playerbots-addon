@@ -5,6 +5,18 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261130.2
 
+- **Install footprint and uninstall written down.** The guide lists what the
+  Docker and native installs create and change (files, `.env` line, backups,
+  containers, volumes, port, image) and how to remove each, plus a short
+  uninstall. Updating stays "run the new release's `install.py`, then
+  rebuild".
+- **Windows helpers take `EVE_HOME`** (default `C:\EVE`) and call
+  `find-newest.cmd` from their own folder, so they work from any install root.
+- **Dashboard guide:** new topics for the Brain and the Processes page, the
+  Developer details switch, the Activity "Right now" line, the rewritten
+  Performance page, and every page's keyboard shortcut.
+- **Pull request prepared** in `docs/pr/PR.md`; docs no longer carry
+  machine-specific paths.
 - **The 64-step scheduler actually applies.** The add-on's compose file set
   the server's `EVEJS_SCHEDULER_MAX_CONCURRENT_DISPATCH` to 24, overriding the
   new default; it is now 64. Tonight's other switches (miner defense, threat

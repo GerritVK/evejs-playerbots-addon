@@ -104,3 +104,39 @@ User spec (verbatim intent): "human readable, easy to understand, options for de
 - DONE (deployed to live files; needs a rebuild to show, since the dashboard is baked into the image): shared helpers in ui.js (verdict, meter, stack, devBlock, devToggle), Developer details pref (prefs.developer, html.dev, .dev-only), calmer palette, Activity "Right now", Brain how-it-works + logs, Performance verdict/cards/where-time-goes (+ dev tables), Processes Overview/Advanced, focus frame removed, state legend labels, inline styles -> utility classes (corporations/settings/history/brain). Checked: 15 tabs render without JS errors; no horizontal overflow at 390 px. Mock harness: scratchpad/allviews.js + mocks.js + phone.js.
 - REMAINING for the 1:31 run: view the live dashboard after the rebuild (built-in browser, localhost:8080) and fix what real data shows; same treatment (verdict/plain sentence first, details below, dev block) for World, Killmails, History, War economy, Director, Corporations, Alliances, Fleets, Reputation, Settings, Guide; light-theme check; in-dashboard Guide text for the new pages.
 
+
+## 13. Overnight run 2026-12-01 (scheduled, user away)
+- Done:
+  - dashboard pass (calmer CSS, verdicts, Developer details switch, Processes Overview/Advanced, Activity/Performance/Brain rebuilt);
+  - code review fixes: heap leak via skill-cache eviction plus memoised required skills; relocation skip; compose 64 slots; partial-cargo upgrades; handler budget env;
+  - PR prepared in docs/pr/PR.md (not opened);
+  - docs anonymised (`<workdir>` placeholders); Windows helpers take EVE_HOME and call `%~dp0find-newest.cmd`;
+  - GUIDE: install footprint table and Uninstall; README link row;
+  - guide-content topics for Brain and Processes;
+  - CONTRIBUTING: Dashboard pages section;
+  - git patch notes in docs/patch-notes/261130.2.md;
+  - Discord notes in C:\EVE\patch-notes\discord-261130.2.md (3 messages, each under 1,200 chars).
+- Tests: 349 pass, 1 skipped. Both packages rebuilt (native first, then add-on).
+- Decisions taken without asking:
+  - partial cargo threshold 25%;
+  - handler entry budget default kept at 25 ms (env to raise);
+  - EVE_HOME defaults to C:\EVE, so behaviour is unchanged;
+  - placeholder Ollama host `ollama-host.example` in the Brain page.
+- Cleanup of C:\EVE. Listed before deleting:
+
+  | Item | Size | Note |
+  |---|---|---|
+  | evejs-261125.3 | 889 MB | |
+  | evejs-261126.2 | 883 MB | |
+  | evejs | 3.7 GB | Old pre-261126 install. Not live: the live compose.yaml sets `name: evejs`, and the live install has no bind mounts outside its own folder. |
+  | _updates | 1.9 GB | Held the pristine 261130.2 zip and the upgrade logs. Re-download the release if `--compat-root` is needed again. |
+  | _archive | 2.9 GB | |
+  | rebuild-watcher | 712 KB | |
+  | EveJS-Playerbots-SKINR-Package | 828 MB | Plus its zip, 73 MB. |
+  | handoff-ai.md (stray copy) | 12 KB | |
+
+  About 11.1 GB in all. The live `_local` had no log, perf or heap files older than 2 days (the folder dates from 30 Nov), so nothing was removed there.
+- Kept: evejs-261130.2 (live), playerbots-tools, _backups, testenv, playerbots, corp-logo-addon, Claude outputs, patch-notes.
+- Done: cleanup. The server was still writing its perf record at 09:05 UTC (5,000 roster, 2,319 working). Heap was at 84.3% because the leak fix is not live yet.
+- Deployed live: guide-content.js and view-brain.js (install-state hashes updated); the new helpers in playerbots-tools and the live root (with find-newest.cmd); the Discord notes.
+- NEEDS THE USER: run RebuildPlayerbots.bat soon (heap 84%). Until then the live image runs the code from before tonight, so the heap-leak fix, the compose 64 slots, the new dashboard and the relocation fix are not live yet.

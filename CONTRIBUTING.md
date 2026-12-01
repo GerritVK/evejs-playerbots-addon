@@ -70,6 +70,15 @@ skipped without one:
 Node.js 26. They cover the interactive questions, both native routes, and
 check that the real launcher helper accepts the installer's request.
 
+## Dashboard pages
+
+Each page in `addons/playerbots/dashboard/js/view-*.js` opens with a plain
+verdict (`verdict()` in `ui.js`) and keeps raw tables inside `.dev-only`
+blocks, which the **Developer details** switch shows. Use the shared classes
+in `styles.css` rather than inline styles, keep pages readable at 390 px wide,
+and add a guide topic in `guide-content.js` (and a `PAGE_TOPICS` entry) for a
+new page.
+
 ## Changing server files
 
 Edit the file under `integration/server/`, then refresh its hashes in
