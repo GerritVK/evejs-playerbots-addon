@@ -68,7 +68,7 @@ async function build() {
   const scheduler = node("scheduler", "Scheduler", "process", schedulerState,
     lateMs > 120_000 ? `Steps start ${Math.round(lateMs / 1000)} s late on average: more work is due than its slots can run. Pilots near a player go first.`
       : stepsPerMinute > 0 ? "Steps start on time." : "No steps ran in the last minute.",
-    [metric("steps/min", stepsPerMinute), metric("late", round(lateMs / 1000, 0), "s"), metric("slots", Number(process.env.EVEJS_SCHEDULER_MAX_CONCURRENT_DISPATCH) || 16),
+    [metric("steps/min", stepsPerMinute), metric("late", round(lateMs / 1000, 0), "s"), metric("slots", Number(process.env.EVEJS_SCHEDULER_MAX_CONCURRENT_DISPATCH) || 64),
       metric("urgent extra", Number(process.env.EVEJS_SCHEDULER_URGENT_EXTRA_SLOTS) || 8)]);
 
   // Space: scenes, who is in space, systems a player can see.

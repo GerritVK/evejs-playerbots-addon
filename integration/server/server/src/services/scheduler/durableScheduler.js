@@ -21,7 +21,9 @@ const {
 const RETRY_WARN_ATTEMPT = 5;
 const DEFAULT_RESTART_DELAY_MS = 250;
 const DEFAULT_MAX_STARTUP_RESTART_ATTEMPTS = 3;
-const DEFAULT_MAX_CONCURRENT_DISPATCH = 16;
+// Playerbots: a step spends most of its slot waiting (saves, round trips), so
+// 64 slots run ~4x the steps of 16 at little CPU cost.
+const DEFAULT_MAX_CONCURRENT_DISPATCH = 64;
 const DEFAULT_LEASE_RENEW_INTERVAL_MS = 10_000;
 // Three flush attempts can each spend two SQLite busy-timeout windows
 // journaling and applying the write. Reserve this much time for execution
@@ -111,9 +113,14 @@ function createDurableScheduler(options = {}) {
   const dispatchQueue = new Map();
   const activeDispatches = new Map();
 
+  // Urgent jobs (playerbots near a player, payload.urgent) go first and may
+  // use the worker's extra urgent slots beyond the cap.
+  const urgentExtraSlots = Math.max(0, Math.min(64, Math.trunc(Number(process.env.EVEJS_SCHEDULER_URGENT_EXTRA_SLOTS)) || 8));
   function drainDispatchQueue() {
-    while (activeDispatches.size < maxConcurrentDispatch && dispatchQueue.size > 0) {
+    while (activeDispatches.size < maxConcurrentDispatch + urgentExtraSlots && dispatchQueue.size > 0) {
+      const room = activeDispatches.size < maxConcurrentDispatch;
       let next = null;
+      let fallback = null;
       for (const [jobID, job] of dispatchQueue) {
         const activeLeaseToken = activeDispatches.get(jobID);
         if (activeLeaseToken && activeLeaseToken === job.leaseToken) {
@@ -121,9 +128,10 @@ function createDurableScheduler(options = {}) {
           continue;
         }
         if (activeLeaseToken) continue;
-        next = [jobID, job];
-        break;
+        if (job && job.payload && job.payload.urgent === true) { next = [jobID, job]; break; }
+        if (!fallback && room) fallback = [jobID, job];
       }
+      if (!next) next = fallback;
       if (!next) break;
       const [jobID, job] = next;
       dispatchQueue.delete(jobID);

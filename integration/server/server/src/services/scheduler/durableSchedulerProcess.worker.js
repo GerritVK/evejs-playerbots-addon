@@ -55,7 +55,7 @@ const FLUSH_RETRY_DELAY_MS = 100;
 // Playerbots add-on: at most this many jobs hold a live lease at once (the
 // parent dispatcher matches it), batch scheduling, pause/resume, early wakes,
 // lease renewal for slow handlers, and filtered lists.
-const DEFAULT_MAX_CONCURRENT_DISPATCH = 16;
+const DEFAULT_MAX_CONCURRENT_DISPATCH = 64;
 const MAX_SCHEDULE_BATCH_SIZE = 1_000;
 const MAX_CONCURRENT_DISPATCH = Math.max(
   1,

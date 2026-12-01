@@ -5,6 +5,14 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261130.2
 
+- **Scheduler runs 64 steps at once (was 16).** After the save waits were
+  removed a step takes ~1 s, but each still waits ~5 s between slots on
+  saves and round trips: 16 slots ran ~150 steps a minute while the director
+  added ~300 jobs a minute. `EVEJS_SCHEDULER_MAX_CONCURRENT_DISPATCH` sets it.
+- **The urgent lane works end to end:** the game-side dispatcher now also
+  takes urgent jobs first and lets them use the extra slots (it capped at the
+  normal limit and served jobs first come, first served).
+
 - **Brain: local or remote Ollama, chosen on the dashboard.** The Brain page
   has a Model server panel: Local Ollama container (new optional compose
   profiles `local-brain` for CPU and `local-brain-gpu` for an NVIDIA GPU) or
