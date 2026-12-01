@@ -5,6 +5,28 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261130.2
 
+- **Dashboard: calmer and easier to read.**
+  - Gentler colours: off-black panels and off-white text in the dark theme
+    (still the default), a light theme that is not pure white, a softer cyan.
+  - **Activity** opens with *Right now*: one sentence and one bar that say
+    where every pilot is (flying, working docked, asleep between steps, held
+    up, idle), above the filters and pilot list.
+  - **Brain**: a status line, *How it works* in three steps (with the current
+    model server, models and timeout), the model server settings, then the
+    logs (recent chat, decisions, grudges).
+  - **Performance**: a plain verdict (Smooth / Busy / Struggling), four
+    health cards (game loop delay, CPU, memory, bot work per minute) and
+    *Where the game thread's time goes* in everyday words.
+  - **Processes**: *Overview* (tiles that glow by state with one number
+    each, problems called out at the top) and *Advanced* (every part line by
+    line with all numbers and trends).
+  - A **Developer details** switch (remembered per browser) shows raw data
+    and the detailed tables on Activity, Brain, Performance and Processes.
+  - Usability: the state legend shows its labels again; the page no longer
+    draws a focus frame around itself on every tab change; model server
+    choices are option cards; old inline styles replaced by shared classes;
+    every tab checked at phone width (no sideways scrolling).
+
 - **Scheduler runs 64 steps at once (was 16).** After the save waits were
   removed a step takes ~1 s, but each still waits ~5 s between slots on
   saves and round trips: 16 slots ran ~150 steps a minute while the director

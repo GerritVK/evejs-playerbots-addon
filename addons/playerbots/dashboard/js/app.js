@@ -439,8 +439,22 @@ function onKey(event) {
 
 // ------------------------------------------------------------------- start
 
+function applyDeveloper() {
+  document.documentElement.classList.toggle("dev", prefs().developer === true);
+  for (const box of document.querySelectorAll("[data-dev-toggle]")) box.checked = prefs().developer === true;
+}
+
 function start() {
   applyTheme();
+  applyDeveloper();
+  // The Developer switch on any page: raw data and line-by-line views.
+  document.addEventListener("change", (event) => {
+    const box = event.target.closest && event.target.closest("[data-dev-toggle]");
+    if (!box) return;
+    setPref("developer", box.checked);
+    applyDeveloper();
+    document.dispatchEvent(new CustomEvent("playerbots:developer", { detail: box.checked }));
+  });
   restoreTrend();
   drawNav();
   drawLiveControl();

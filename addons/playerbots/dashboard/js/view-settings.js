@@ -92,8 +92,8 @@ function seedText(seed, roster) {
   const progress = target ? Math.min(100, Math.round(count * 100 / target)) : 0;
   const state = seed.running ? "Creating pilots now" : seed.enabled ? (count >= target ? "Seeding finished" : "Seeding on") : "Seeding off";
   const back = last && last.backpressure ? `Backing off: ${last.stopReason || "server load"}.` : "";
-  return `${icon("users", { size: 18 })}<div style="flex:1"><div class="switch-row"><div><strong>${esc(state)}</strong> · ${num(count)} of ${num(target)} pilots (${progress}%)</div><span class="bar" style="width:220px"><i style="width:${progress}%"></i></span></div>
-    <p class="muted" style="margin:6px 0 0;font-size:12.5px">Event loop p95 ${Number(seed.eventLoopP95Ms || 0).toFixed(0)} ms (limit ${num(seed.eventLoopSafetyLimitMs)}) · EveJS CPU ${Number(seed.processCpuPercent || 0).toFixed(0)}% (limit ${num(seed.processCpuSafetyLimitPercent)}%)${last ? ` · last batch created ${num(last.created)} ${last.at ? `at ${esc(new Date(last.at).toLocaleTimeString())}` : ""}` : ""}. ${esc(back)}</p></div>`;
+  return `${icon("users", { size: 18 })}<div class="grow"><div class="switch-row"><div><strong>${esc(state)}</strong> · ${num(count)} of ${num(target)} pilots (${progress}%)</div><span class="bar w-220"><i style="width:${progress}%"></i></span></div>
+    <p class="muted mt-6 small">Event loop p95 ${Number(seed.eventLoopP95Ms || 0).toFixed(0)} ms (limit ${num(seed.eventLoopSafetyLimitMs)}) · EveJS CPU ${Number(seed.processCpuPercent || 0).toFixed(0)}% (limit ${num(seed.processCpuSafetyLimitPercent)}%)${last ? ` · last batch created ${num(last.created)} ${last.at ? `at ${esc(new Date(last.at).toLocaleTimeString())}` : ""}` : ""}. ${esc(back)}</p></div>`;
 }
 
 async function refreshSeed(roster) {
@@ -113,13 +113,13 @@ function pageHtml(effectiveAutowork, roster) {
         ${Object.hasOwn(saved, "skillInjectorsEnabled") ? checkHtml("skillInjectorsEnabled", "Market Skill Injector progression", "Allows docked pilots with excess ISK above their next ship reserve to buy Skill Injectors from market sell orders and train higher-tier hulls.") : ""}
         ${Object.hasOwn(saved, "capitalShipsEnabled") ? checkHtml("capitalShipsEnabled", "Lowsec/Nullsec capital ships", "Optional. Allows qualified lowsec/nullsec security pilots at capital-dockable stations or Fortizar/Keepstar structures to progress into Carriers and Dreadnoughts.") : ""}
       </div>
-      <div id="seed-status" class="notice info" style="margin:14px 0 0"></div></div></div>
+      <div id="seed-status" class="notice info mt-14"></div></div></div>
     <div class="panel"><div class="panel-head"><div><h2>${icon("users")}Population</h2><p>How many pilots exist, how many are online, and where they may gather</p></div></div><div class="panel-body"><div class="form-grid">${group("population")}</div></div></div>
     <div class="panel"><div class="panel-head"><div><h2>${icon("briefcase")}Work capacity</h2><p>How much work runs at the same time</p></div></div><div class="panel-body"><div class="form-grid">${group("work")}</div></div></div>
     <div class="panel"><div class="panel-head"><div><h2>${icon("home")}Headquarters</h2><p>Bots live and work around their corporation's headquarters: the HQ set with <code>/bots corp hq set</code>, or the Upwell structure the corporation built as its HQ. Miners work from it (or the nearest belt station), ratters look for sites around it, and pilots fly home between jobs. Traders still follow the markets; corporations without an HQ roam as before.</p></div></div><div class="panel-body"><div class="form-grid">${group("home")}</div></div></div>
     <div class="panel"><div class="panel-head"><div><h2>${icon("fleet")}Bot fleets</h2><p>Bot corporations fly together like players: a miner or ratter leads, and corpmates working the same station or system join its fleet. You can watch these fleets on the Fleets page but not change them.</p></div></div><div class="panel-body"><div class="form-grid">${checkHtml("botFleetsEnabled", "Bot fleets", "Bots form their own mining and combat fleets.")}${group("fleets")}</div></div></div>
     ${Object.hasOwn(saved, "gmAssistEnabled") ? `<div class="panel"><div class="panel-head"><div><h2>${icon("alert")}GM assistance</h2><p>Features that need GM powers. Off: bots earn, buy and train everything like players.</p></div></div><div class="panel-body"><div class="form-grid">${checkHtml("gmAssistEnabled", "GM assistance", "When on, pilots no player can see get the skills and ship their job needs for free (charged at Jita value), lost parts of those fits are restocked into the hangar, and bot industry jobs run 10× faster.")}</div></div></div>` : ""}
-    <div class="panel"><div class="panel-body" style="padding-top:14px"><details class="advanced"><summary>${icon("chevron-right", { size: 16 })}Advanced: director, add-on cycle and seeding safety</summary>
+    <div class="panel"><div class="panel-body pt-14"><details class="advanced"><summary>${icon("chevron-right", { size: 16 })}Advanced: director, add-on cycle and seeding safety</summary>
       <h3 class="section-label">Director and add-on cycle</h3><div class="form-grid">${group("advanced")}</div>
       <h3 class="section-label">Seeding safety</h3><div class="form-grid">${group("seeding")}</div></details></div></div>
     <div class="save-bar" id="settings-bar"><span class="muted" id="settings-saved">${saved.updatedAt ? `Last saved ${esc(new Date(saved.updatedAt).toLocaleString())}` : "Showing environment defaults"}</span>
@@ -131,20 +131,20 @@ function pageHtml(effectiveAutowork, roster) {
   <div class="panel"><div class="panel-head"><div><h2>${icon("world")}World seed</h2><p>Optional. Skips the slow start: every corporation gets its own null-sec region, an Astrahus headquarters, a Raitaru and an Athanor (online, fuelled, with service modules), 3 claimed systems, 2B ISK, and its bots docked in its structures. Written straight into the game data; nothing is flown or bought. Regions and homes are picked at random from the seed shown, never closer than the minimum jumps to another corporation's home; <strong>Re-roll</strong> picks a new seed, and the preview always shows what that seed will do. Running it again only finishes what is missing; with <strong>Refresh</strong> ticked, every corporation that has no seeded structures yet (new, failed or never built) is planned again with the current seed. Structures, claims and ISK already given are never undone or paid twice.</p></div></div>
     <div class="panel-body"><div class="toolbar"><button type="button" class="btn ghost" id="world-plan">${icon("list")}<span>Preview the plan</span></button>
       <span class="muted" id="world-seed-value">Seed …</span><button type="button" class="btn ghost" id="world-reroll">${icon("refresh")}<span>Re-roll</span></button>
-      <label class="stack">Minimum jumps between corporations<input class="field" type="number" min="0" max="30" step="1" id="world-gap" style="width:6em"></label>
+      <label class="stack">Minimum jumps between corporations<input class="field" type="number" min="0" max="30" step="1" id="world-gap" class="w-6em"></label>
       <label class="check"><input type="checkbox" id="world-refresh"> Refresh: plan again every corporation without seeded structures</label>
       <label class="check"><input type="checkbox" id="world-sov" checked> Sovereignty in claimed systems (founds an alliance for corporations without one)</label>
       <label class="check"><input type="checkbox" id="world-move" checked> Move bots into their structures now and give each its next role ship</label>
       <label class="check"><input type="checkbox" id="world-market" checked> Market orders and manufacturing jobs</label></div>
     <div id="world-plan-view"></div>
-    <div class="toolbar" style="margin-top:10px"><label class="stack">Type SEED NEW EDEN to confirm<input class="field" id="world-confirm" autocomplete="off" spellcheck="false"></label><button type="button" class="btn primary" id="world-start">${icon("check")}<span>Seed New Eden</span></button></div>
-    <p class="muted" id="world-status" style="margin:10px 0 0">Loading…</p></div></div>
+    <div class="toolbar mt-10"><label class="stack">Type SEED NEW EDEN to confirm<input class="field" id="world-confirm" autocomplete="off" spellcheck="false"></label><button type="button" class="btn primary" id="world-start">${icon("check")}<span>Seed New Eden</span></button></div>
+    <p class="muted" id="world-status" class="mt-10">Loading…</p></div></div>
   <div class="panel"><div class="panel-head"><div><h2>${icon("history")}Recall all bots</h2><p>A clean start without deleting anyone: every bot's job stops, cooldowns are forgotten, bot fleets and gangs break up, and every bot is teleported, docked, to its corporation's headquarters (or its home station). Ships, cargo, skills, wallets, standings, grudges, wars, industry jobs, market orders and planetary colonies are kept. The director then assigns work fresh.</p></div></div>
     <div class="panel-body"><div class="toolbar"><button type="button" class="btn" id="recall-start">${icon("history")}<span>Recall all bots</span></button></div>
-    <p class="muted" id="recall-status" style="margin:10px 0 0">Loading…</p></div></div>
+    <p class="muted" id="recall-status" class="mt-10">Loading…</p></div></div>
   <div class="panel danger-zone"><div class="panel-head"><div><h2>${icon("trash")}Delete all bots</h2><p>Cancels every playerbot's market orders, stops its work and deletes the character. Assets go to its corporation. Human characters are untouched. This cannot be undone.</p></div></div>
     <div class="panel-body"><div class="toolbar"><label class="stack">Type DELETE ALL BOTS to confirm<input class="field" id="reset-confirm" autocomplete="off" spellcheck="false"></label><label class="check"><input type="checkbox" id="reset-reseed" checked> Seed a new roster afterwards</label><button type="button" class="btn danger" id="reset-start">${icon("trash")}<span>Delete all bots</span></button></div>
-    <p class="muted" id="reset-status" style="margin:10px 0 0">Loading…</p></div></div>`;
+    <p class="muted" id="reset-status" class="mt-10">Loading…</p></div></div>`;
 }
 
 function bodyFromForm(form) {
