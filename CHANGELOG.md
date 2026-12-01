@@ -5,6 +5,13 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261130.2
 
+- **Important: give the bots time to settle.**
+  - **After a rebuild or restart:**
+    - the server takes 5–30 minutes to become healthy;
+    - an existing roster of 5,000 has about 1,600 pilots working within 20 minutes, and about 2,300 after an hour;
+    - pilots still waiting for their first step show as "asleep between steps" for several hours (about 7 hours here).
+  - **A new roster:** seeding takes about 4 hours for 5,000 pilots (25 minutes for 500). New pilots then need ships, skills and fittings, so allow most of the first day.
+  - These timings were measured before this release's last scheduler and director fixes, which should shorten them.
 - **Report problems on GitHub.** The dashboard's sidebar (above the server
   status, or at the foot of every page on narrow screens), the guide's
   Troubleshooting topic, the README, GUIDE and CONTRIBUTING now ask: "For the

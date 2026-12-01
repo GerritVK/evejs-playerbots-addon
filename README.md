@@ -86,6 +86,9 @@ Docker add-on and carrying the Luna update by @xrizonx.
 
 Then open the dashboard at `http://127.0.0.1:8080`. The roster grows toward
 500 pilots, a few at a time, once the server has taken two load readings.
+**Give it time:** bots can take an hour to look busy after a start, and a few
+hours (up to a day for a new or large roster) to settle. See the timings in
+[CHANGELOG.md](CHANGELOG.md) under "Important: give the bots time to settle".
 More: [Native installs](GUIDE.md#native-installs) and
 [`windows-native/README.md`](windows-native/README.md).
 
