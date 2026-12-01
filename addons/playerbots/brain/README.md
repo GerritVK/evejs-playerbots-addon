@@ -57,7 +57,7 @@ remote mode).
 | `BRAIN_OLLAMA_URL` | empty | Remote Ollama (or Open WebUI `/ollama`) address; empty starts with the local container |
 | `BRAIN_OLLAMA_API_KEY` | empty | Open WebUI API key, when going through Open WebUI |
 | `BRAIN_MODEL` | `qwen2.5:14b` | Decisions: job picks, corp strategy, personalities |
-| `BRAIN_CHAT_MODEL` | `BRAIN_MODEL` | Chat lines; a different model here means two models share the GPU |
+| `BRAIN_CHAT_MODEL` | `BRAIN_MODEL` | A second candidate; the brain still runs only one model (see below) |
 | `BRAIN_JOB_DECISION_MS` | `180000` | How often job picks run for bots near players |
 | `BRAIN_MEMORY_FILE` | `/data/brain-memory.json` | Grudges, conversations, personalities and corp intel (volume `playerbots-brain-memory`) |
 | `BRAIN_BLOCKLIST_FILE` | empty | Extra patterns, one per line, for the line filter |
