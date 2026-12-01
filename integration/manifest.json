@@ -521,8 +521,8 @@
     "server/src/services/playerbots/playerBotChatRuntime.js": {
       "baseSha256": null,
       "subsystem": "playerbots-core",
-      "sourceSha256": "aedaa50f4f696b44ffea216e208c789f4b61ec4164fdf3f6b5ecdae2ab6e278c",
-      "overlaySha256": "aedaa50f4f696b44ffea216e208c789f4b61ec4164fdf3f6b5ecdae2ab6e278c"
+      "sourceSha256": "14fe7533262e4ad8d233f9051c93c4ea3f5897d5e9acb156fa92e829d3240e41",
+      "overlaySha256": "14fe7533262e4ad8d233f9051c93c4ea3f5897d5e9acb156fa92e829d3240e41"
     },
     "server/src/services/playerbots/playerBotColonyRuntime.js": {
       "baseSha256": null,

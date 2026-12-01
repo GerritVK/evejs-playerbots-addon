@@ -51,6 +51,18 @@ test("a call for help goes to local and corp chat; a private room gets its own p
   assert.deepEqual(pushed.map((row) => row[0]), ["local_30003210", "corp_98000001", "private_42"]);
 });
 
+test("the line comes from the bot's own character, as a player's message does, never as a system message", () => {
+  const fs = require("node:fs");
+  const xmpp = fs.readFileSync(path.join(__dirname, "../integration/server/server/src/services/chat/xmppStubServer.js"), "utf8");
+  const push = xmpp.slice(xmpp.indexOf("function broadcastPlayerBotLocalMessage"), xmpp.indexOf("function broadcastPlayerBotScopedPresence"));
+  assert.match(push, /deliverRoomMessage\(roomJid, String\(normalizedCharacterID\), text, members\)/);
+  assert.doesNotMatch(push, /sendSystemMessageToClient|sendAdminCommand/);
+  assert.match(xmpp, /`<message from='\$\{escapeXml\(roomJid\)\}\/\$\{escapeXml\(sender\)\}'`/);
+  const { chat, pushed } = load();
+  chat._testing.speak(bot, "o7", {});
+  assert.equal(pushed[0][1], bot.characterID);
+});
+
 test("without a local room name the line is still recorded, and nothing throws", () => {
   const { chat, pushed, recorded, session } = load();
   session._playerBotLocalRoom = "";

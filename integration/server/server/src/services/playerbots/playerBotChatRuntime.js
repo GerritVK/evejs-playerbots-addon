@@ -104,8 +104,11 @@ function remember(entry) {
 // Players read chat over the XMPP chat server. A player's own message is
 // recorded by the chat runtime and then pushed to everyone in the room by the
 // XMPP server; a bot has no XMPP connection, so after recording its line we
-// push it to the room's players the same way. Without this push a bot's line
-// was only recorded, and no player ever saw it. Returns how many players got it.
+// push it to the room's players the same way. The message comes from the
+// bot's own character (room/<characterID>, as a player's does), recorded on
+// the bot's own session: never a system message (the admin "speak" with
+// charid 1). Without this push a bot's line was only recorded, and no player
+// ever saw it. Returns how many players got it.
 function deliverToRoom(roomName, characterID, message) {
   if (!roomName || !positive(characterID) || !message) return 0;
   try {

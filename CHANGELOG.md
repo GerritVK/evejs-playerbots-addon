@@ -9,7 +9,9 @@ the Windows launcher package adds a fourth number for its own releases.
   server. A player's message is recorded and then pushed to everyone in the
   room; a bot's line was only recorded, so nobody in game ever saw what bots
   said in local, corp chat or a private conversation, even when the brain
-  wrote the line. Every bot line is now pushed to the room's players as well
+  wrote the line. Every bot line is now pushed to the room's players as well,
+  exactly the way a player's own message is: it comes from the bot's own
+  character, on its own session, never as a system message
   (`playerBotChatRuntime.js`, and gang calls in `playerBotGangRuntime.js`).
   `/playerbots test diag` shows how many players saw each of the last lines.
 
