@@ -57,7 +57,8 @@ async function build() {
   const directorNode = node("director", "Director", "module", working ? "busy" : "idle",
     `${workingShare}% of ${roster} pilots working: ${positive(split.live)} live, ${positive(split.sleeping)} asleep between steps, ${positive(snapshot.simulated)} on paper.`,
     [metric("working", working), metric("live", positive(split.live)), metric("asleep", positive(split.sleeping)), metric("holding", positive(snapshot.holding)),
-      metric("last batch", batch.size ? `${batch.assigned || 0}/${batch.size}` : null), metric("batch ms", batch.ms ? Math.round(batch.ms) : null)],
+      metric("last batch", batch.size ? `${batch.assigned || 0}/${batch.size}` : null), metric("batch ms", batch.ms ? Math.round(batch.ms) : null),
+      metric("job changes", safe(() => require("./playerBotCorpMixRuntime").status().changes, null))],
     [planner]);
 
   // Scheduler: its own process; steps run on the game thread when leased.

@@ -3,7 +3,7 @@
 Newest first. The Docker add-on keeps the upstream version number (0.2.152);
 the Windows launcher package adds a fourth number for its own releases.
 
-## Unreleased: bots get moving again, mining fleets bring a guard
+## Unreleased: bots get moving again, mining fleets bring a guard, corporations mix their jobs
 
 - **Bots no longer sit at gates.** On a busy server the scheduler's request
   queue filled ("Authority queue is full (256)"). A route whose next step was
@@ -19,6 +19,20 @@ the Windows launcher package adds a fourth number for its own releases.
   covered too. The guard stays with the FC and fights anything that attacks
   any pilot in the fleet; the miners keep mining. A fleet whose guard is lost
   asks for a new one every minute.
+- **Mixed jobs in every corporation.** Each bot corporation was all one
+  specialty, so a planetary corporation's space was nothing but mining barges.
+  Each one now keeps its own trade for most members, and a share take up
+  other jobs inside the same corporation: in a planetary, industry or trade
+  corporation about 10% security, 5% industry or planetary and 5% trade;
+  security corporations take builders, traders and planetary pilots; pirate
+  corporations take builders and traders (no security), and lawful
+  corporations take no pirates. A pilot that changes job gets that job's skill
+  profile, as a new pilot of that specialty would, and then works it: a miner
+  turned security buys a combat hull. Up to 20 pilots change every two
+  minutes, only ones docked and between jobs, so a 5,000-pilot roster is mixed
+  in about an hour. Nobody changes corporation, and the corporation's own
+  security pilots are the first choice to guard its mining fleets.
+  `EVEJS_PLAYER_BOTS_CORP_MIX=0` turns it off.
 - **Pilots in capsules get a ship sooner.** Capsule recovery buys the new hull
   at the nearest market that sells the whole package, within 15 jumps and at
   any security, instead of only high-sec markets reached by high-sec routes

@@ -409,6 +409,7 @@ and so on; see [Roster and population](GUIDE.md#roster-and-population)).
 | `EVEJS_SCHEDULER_IDLE_ENTRY_BUDGET_MS` | 100 | The same while no player is online (0 keeps the normal budget) |
 | `EVEJS_SCHEDULER_MAX_PENDING` | 1024 | Requests the scheduler may queue before refusing new ones (was a fixed 256) |
 | `EVEJS_PLAYER_BOTS_ROUTE_REPAIR_MS` | 180000 | How often routes left without a next step are re-queued |
+| `EVEJS_PLAYER_BOTS_CORP_MIX` | 1 | `0` keeps every corporation to its one specialty (no pilots take up other jobs) |
 | `EVEJS_PLAYER_BOTS_LIVE_BUDGET` | 1500 | Working pilots kept fully live out of sight, in the busiest systems (0 = only a player's area is live). Grows with headroom up to Most pilots online |
 | `EVEJS_PLAYER_BOTS_LIVE_MAX_P95_MS` / `_MAX_HEAP_PERCENT` | 600 / 78 | Game-loop delay and heap share above which the live budget shrinks |
 | `EVEJS_PLAYER_BOTS_MINER_DEFENSE` | 1 | Miners fight back with combat drones and call for help (0: retreat at once) |
