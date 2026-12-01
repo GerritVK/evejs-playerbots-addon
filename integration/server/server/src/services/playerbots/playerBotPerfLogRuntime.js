@@ -155,7 +155,9 @@ function extras() {
     const last = require("./playerBotProfilerRuntime").status().last;
     return last ? { at: last.at, reason: last.reason, busyShare: last.busyShare } : null;
   }, {});
-  return { sessions, work: split, director, memory, heap, profile };
+  let liveBudget = null;
+  try { liveBudget = require("./playerBotLiveBudgetRuntime").stats(); } catch (_) { liveBudget = null; }
+  return { sessions, work: split, liveBudget, director, memory, heap, profile };
 }
 
 function fileFor(date = new Date()) {

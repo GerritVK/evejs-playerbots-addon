@@ -567,7 +567,7 @@ function urgentPilot(characterID) {
     const record = require("../character/characterState").getCharacterRecord(characterID) || {};
     const systemID = Math.trunc(Number(record.solarSystemID) || 0);
     if (!systemID) return false;
-    const watched = require("./playerBotQuietTravelRuntime").watchedSystems();
+    const watched = require("./playerBotQuietTravelRuntime").playerSystems();
     return watched.has(systemID);
   } catch (_) {
     return false;

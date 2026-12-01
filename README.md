@@ -402,6 +402,9 @@ and so on; see [Roster and population](GUIDE.md#roster-and-population)).
 | `EVEJS_SCHEDULER_MAX_CONCURRENT_DISPATCH` | 64 | Scheduler parallelism (max 128) |
 | `EVEJS_SCHEDULER_URGENT_EXTRA_SLOTS` | 8 | Extra slots for steps of bots near players |
 | `EVEJS_SCHEDULER_HANDLER_ENTRY_BUDGET_MS` | 25 | Time per game-loop turn for starting bot steps (5-200; more = more steps, a little more lag) |
+| `EVEJS_SCHEDULER_IDLE_ENTRY_BUDGET_MS` | 100 | The same while no player is online (0 keeps the normal budget) |
+| `EVEJS_PLAYER_BOTS_LIVE_BUDGET` | 1500 | Working pilots kept fully live out of sight, in the busiest systems (0 = only a player's area is live). Grows with headroom up to Most pilots online |
+| `EVEJS_PLAYER_BOTS_LIVE_MAX_P95_MS` / `_MAX_HEAP_PERCENT` | 600 / 78 | Game-loop delay and heap share above which the live budget shrinks |
 | `EVEJS_PLAYER_BOTS_MINER_DEFENSE` | 1 | Miners fight back with combat drones and call for help (0: retreat at once) |
 | `EVEJS_PLAYER_BOTS_THREAT_SIGHTING` | 1 | Bots judge bigger hostile ships within 100 km: warp off or engage |
 | `EVEJS_PLAYER_BOTS_APPEAR_AT_SITE` | 1 | Simulated miners and patrols appear at their site when a player arrives |

@@ -253,7 +253,7 @@ function maintain(now = Date.now()) {
     // A patrol nobody can see is not flown: patrols only form where a player
     // is within the live range of the corporation's home.
     let watched = new Set();
-    try { watched = require("./playerBotQuietTravelRuntime").watchedSystems(); } catch (_) { watched = new Set(); }
+    try { watched = require("./playerBotQuietTravelRuntime").playerSystems(); } catch (_) { watched = new Set(); }
     if (!home || !watched.has(home)) continue;
     lastPatrol.set(corporationID, now);
     if (home && form(corporationID, "patrol", home)) formed += 1;

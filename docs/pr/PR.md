@@ -30,6 +30,7 @@ This brings the add-on to **EveJS 261130.2** (save schema 36, native package 0.2
 - **The director hands out work at a steady pace.** It is throttled on lag instead of stopping, spreads work across corporations, and moves pilots sent to another region again.
 - **Naps last until the step runs**, so pilots no longer wake into live space early.
 - **More compute threads:** cores minus two, at most 6.
+- **Bots live out of sight, as far as the server can carry it.** A live budget (1,500 pilots to start) keeps the busiest systems fully live with no player online. It grows with headroom and shrinks when the game loop slows or memory fills. While nobody plays, bot steps get up to 100 ms of each game-loop turn instead of 25.
 - **The director keeps handing out work.** Its pass no longer waits about 11 s for the operation history to save, so it no longer levels off at 45% working.
 
 ### Brain
@@ -38,7 +39,7 @@ This brings the add-on to **EveJS 261130.2** (save schema 36, native package 0.2
   - **Local:** a bundled Ollama container (compose profiles `local-brain` and `local-brain-gpu`).
   - **Remote:** any Ollama or OpenAI-compatible server.
 - The brain saves its memory again (personas, grudges).
-- **It says why a call failed** (too slow, refused, unreachable). Chat defaults to the fastest model: both models are timed when the brain starts and on **Test connection**, and the quicker one writes the lines.
+- **It says why a call failed** (too slow, refused, unreachable). The brain uses one model for chat and decisions, so the GPU never swaps: the smaller of the two at start, or the faster one **Test connection** measures.
 
 ### Dashboard
 

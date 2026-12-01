@@ -93,11 +93,15 @@ async function build() {
     return { bots, humans };
   }, {}) || {};
   const inSpace = positive(director.inSpace);
+  const budget = safe(() => require("./playerBotLiveBudgetRuntime").stats(), {}) || {};
+  const budgetText = budget.enabled && budget.target
+    ? `The live budget keeps about ${positive(budget.pilots)} working pilots live in ${positive(budget.systems)} busy system(s) (target ${positive(budget.target)}, set by the server's load).`
+    : "The live budget is off.";
   const spaceNode = node("space", "Space", "module", sessions.humans ? "busy" : "ok",
-    sessions.humans ? `${sessions.humans} player session(s); ${watched.size} system(s) in sight are live, the rest on paper.`
-      : "No player online: every bot out of sight works on paper.",
+    `${sessions.humans ? `${sessions.humans} player session(s); their area is live.` : "No player online."} ${budgetText} Elsewhere bots work on paper.`,
     [metric("players", positive(sessions.humans)), metric("bot sessions", positive(sessions.bots)), metric("in space", inSpace),
-      metric("live systems", watched.size), metric("scenes", positive(spaceStats.scenes)), metric("entities", positive(spaceStats.entities))]);
+      metric("live systems", watched.size), metric("live target", budget.enabled ? positive(budget.target) : null),
+      metric("scenes", positive(spaceStats.scenes)), metric("entities", positive(spaceStats.entities))]);
 
   // Threat response near players.
   const sighting = safe(() => require("./playerBotThreatSightingRuntime").stats, {}) || {};

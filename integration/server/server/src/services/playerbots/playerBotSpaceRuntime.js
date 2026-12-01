@@ -2073,6 +2073,12 @@ function checkArrivals() {
     const systems = playerSystemIDs();
     const arrived = [...systems].some((systemID) => !lastPlayerSystems.has(systemID));
     lastPlayerSystems = systems;
+    // Nobody online: bot steps may use more of each game-loop turn
+    // (EVEJS_SCHEDULER_IDLE_ENTRY_BUDGET_MS, default 100 ms; 0 keeps the normal budget).
+    try {
+      const idleBudget = Number(process.env.EVEJS_SCHEDULER_IDLE_ENTRY_BUDGET_MS ?? 100);
+      require("../scheduler/durableScheduler").setIdleHandlerEntryBudgetMs(systems.size || !(idleBudget > 0) ? null : idleBudget);
+    } catch (_) { /* the stock scheduler has no idle budget */ }
     if ((arrived || woken) && !arrivalReconcile && !startupConnection) {
       arrivalReconcile = Promise.resolve(reconcileActorConnections({ gradual: true }))
         .catch((error) => log.warn(`[PlayerBots] Arrival connection pass failed: ${error.message}`))
@@ -2189,6 +2195,7 @@ module.exports = {
   releaseBotSkillCaches,
   skillCacheStats: () => ({ released: skillCachesReleased, lastAt: lastSkillCacheReleaseAt ? new Date(lastSkillCacheReleaseAt).toISOString() : null }),
   splitWork,
+  workingIDs,
   checkArrivals,
   releaseActor,
   _testing: { syncActorSession },

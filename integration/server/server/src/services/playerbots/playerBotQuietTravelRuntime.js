@@ -58,12 +58,29 @@ function neighbours(systemID) {
 // Systems a real (non-bot) player is in, widened by bufferJumps. Cached for a
 // few seconds: every navigation step asks.
 let watchedCache = null;
-function watchedSystems(sessions = null, buffer = bufferJumps()) {
+function playerSystems(sessions = null, buffer = bufferJumps()) {
   if (!sessions && watchedCache && Date.now() - watchedCache.at < 5_000 && watchedCache.buffer === buffer) {
     return watchedCache.systems;
   }
   const systems = computeWatched(sessions || require("../chat/sessionRegistry").getSessions(), buffer);
   if (!sessions) watchedCache = { at: Date.now(), buffer, systems };
+  return systems;
+}
+
+// Systems where bots work live: a player's area, plus the live budget's
+// systems (playerBotLiveBudgetRuntime), where bots fly and stay connected
+// even with nobody watching, as far as the server has headroom.
+let liveCache = null;
+function watchedSystems(sessions = null, buffer = bufferJumps()) {
+  const players = playerSystems(sessions, buffer);
+  if (sessions) return players;
+  let budget = new Set();
+  try { budget = require("./playerBotLiveBudgetRuntime").systems(); } catch (_) { budget = new Set(); }
+  if (!budget.size) return players;
+  if (liveCache && liveCache.players === players && liveCache.budget === budget) return liveCache.systems;
+  const systems = new Set(players);
+  for (const systemID of budget) systems.add(systemID);
+  liveCache = { players, budget, systems };
   return systems;
 }
 
@@ -206,4 +223,4 @@ function dronesOut(bot, space) {
   } catch (_) { return false; }
 }
 
-module.exports = { step, planQuietTrip, watchedSystems, enabled, _testing: { dockableIn, neighbours, computeWatched, reset: () => { watchedCache = null; } } };
+module.exports = { step, planQuietTrip, watchedSystems, playerSystems, enabled, _testing: { dockableIn, neighbours, computeWatched, reset: () => { watchedCache = null; liveCache = null; } } };

@@ -88,7 +88,7 @@ function setBrainOnline(online) {
 
 function oneBotPerWatchedSystem() {
   let watched = new Set();
-  try { watched = require("./playerBotQuietTravelRuntime").watchedSystems(); } catch (_) { return []; }
+  try { watched = require("./playerBotQuietTravelRuntime").playerSystems(); } catch (_) { return []; }
   const playerSystems = new Set();
   for (const session of require("../chat/sessionRegistry").getSessions()) {
     if (session && session._playerBotActor !== true) playerSystems.add(positive(session.solarsystemid2 || session.solarsystemid));
@@ -398,7 +398,7 @@ function buildSnapshot() {
   const space = require("./playerBotSpaceRuntime");
   const operations = require("./playerBotOperationRuntime");
   let watched = new Set();
-  try { watched = require("./playerBotQuietTravelRuntime").watchedSystems(); } catch (_) { watched = new Set(); }
+  try { watched = require("./playerBotQuietTravelRuntime").playerSystems(); } catch (_) { watched = new Set(); }
   const roster = typeof bots.getPlanningRoster === "function" ? bots.getPlanningRoster() : bots.listBots();
   const out = [];
   for (const bot of roster) {

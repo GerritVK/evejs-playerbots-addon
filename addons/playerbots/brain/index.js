@@ -106,23 +106,24 @@ function saveSettings(input) {
 }
 loadSettings();
 const ollamaUrl = () => (cfg.mode === "remote" ? cfg.remoteUrl : LOCAL_OLLAMA_URL);
-// Chat goes to the fastest model: the configured chat model and the decision
-// model are timed with the same short probe (on start and on Test connection;
-// a line that times out counts as slow) and the one
-// that answers soonest writes the lines. A model never timed is not chosen
-// over one that was, so a large chat model that would swap in on a shared GPU
-// is used only once it has shown it is faster.
-const speed = new Map(); // model -> { ms, at }
+// One model does everything (chat and decisions), so the GPU never swaps
+// between two. With a separate chat model configured, the brain picks the
+// faster of the two once: the smaller on disk when it starts (no model is
+// loaded just to time it), or the faster measured by Test connection. It
+// keeps that choice until settings change or Test picks again.
+const speed = new Map(); // model -> { ms, at }, from Test connection
 function noteSpeed(model, ms) {
   if (!model || !Number.isFinite(ms)) return;
-  const previous = speed.get(model);
-  speed.set(model, { ms: previous ? Math.round(previous.ms * 0.7 + ms * 0.3) : Math.round(ms), at: Date.now() });
+  speed.set(model, { ms: Math.round(ms), at: Date.now() });
 }
-function chatCandidates() { return [...new Set([cfg.chatModel, cfg.model].filter(Boolean))]; }
-function chatModel() {
-  const timed = chatCandidates().filter((model) => speed.has(model));
-  if (!timed.length) return cfg.model;
-  return timed.sort((a, b) => speed.get(a).ms - speed.get(b).ms)[0];
+function modelCandidates() { return [...new Set([cfg.model, cfg.chatModel].filter(Boolean))]; }
+function activeModel() { return state.activeModel || cfg.model; }
+const chatModel = activeModel;
+function pickActive(reason, choice) {
+  if (!choice || choice === state.activeModel) return;
+  state.activeModel = choice;
+  state.activeReason = reason;
+  console.log(`[brain] using ${choice} for chat and decisions (${reason})`);
 }
 async function timeModel(model, timeoutMs = 60_000) {
   const t0 = Date.now();
@@ -166,7 +167,7 @@ const WORK_KINDS = ["mining", "industry", "trade", "planetary", "combat"];
 
 const state = {
   modelReady: false, pulling: false, lastSnapshot: null, served: 0, failed: 0,
-  failures: { tooSlow: 0, refused: 0, unreachable: 0, other: 0 }, lastFailure: null, lastFailureLogAt: 0,
+  failures: { tooSlow: 0, refused: 0, unreachable: 0, other: 0 }, lastFailure: null, lastFailureLogAt: 0, activeModel: null, activeReason: "",
   paused: false, pausedBy: null, pending: [], thinking: false,
   lastCorpStrategyAt: 0, lastJobsAt: 0, lastBanterBySystem: new Map(), lastGangCall: new Map(), decided: 0,
   manualPause: false, recentLines: [], recentDecisions: [], filtered: 0, personasPending: new Set(),
@@ -241,9 +242,7 @@ async function writeLine(event) {
       keep_alive: cfg.keepAlive,
     }, cfg.lineTimeoutMs);
   } catch (error) {
-    // A timeout counts as at least twice the line limit, so a faster model
-    // takes over the lines.
-    if (noteFailure("chat line", model, error) === "tooSlow") noteSpeed(model, cfg.lineTimeoutMs * 2);
+    noteFailure("chat line", model, error);
     return "";
   }
   const text = clean(result && result.response);
@@ -269,7 +268,7 @@ function ensurePersona(event) {
   state.personasPending.add(id);
   askJSON(prompts.personaPrompt(event.persona || {}), 80)
     .then((answer) => { if (answer && answer.temper) memory.setPersona(id, answer); })
-    .catch((error) => noteFailure("persona", cfg.model, error))
+    .catch((error) => noteFailure("persona", activeModel(), error))
     .finally(() => state.personasPending.delete(id));
 }
 
@@ -345,7 +344,7 @@ function decide(events, snapshot) {
 async function askJSON(promptText, maxTokens) {
   if (isPaused()) return null;
   const result = await ollama("/api/generate", {
-    model: cfg.model, prompt: promptText, stream: false, format: "json",
+    model: activeModel(), prompt: promptText, stream: false, format: "json",
     options: { num_predict: maxTokens, temperature: 0.4 }, keep_alive: cfg.keepAlive,
   }, cfg.decisionTimeoutMs);
   try { return JSON.parse(String(result && result.response || "")); } catch (_) { return null; }
@@ -470,7 +469,7 @@ async function think(snapshot) {
     await gangCalls(snapshot);
     await banter(snapshot);
   } catch (error) {
-    noteFailure("decision", cfg.model, error);
+    noteFailure("decision", activeModel(), error);
   } finally {
     state.thinking = false;
   }
@@ -514,11 +513,11 @@ async function handleEvents(body) {
 // The dashboard's view of the brain.
 function overview() {
   return {
-    model: cfg.model, chatModel: chatModel(), ollama: ollamaUrl(), mode: cfg.mode, modelReady: state.modelReady, lastError: state.lastError || null,
+    model: activeModel(), chatModel: activeModel(), activeReason: state.activeReason || "", decisionModel: cfg.model, ollama: ollamaUrl(), mode: cfg.mode, modelReady: state.modelReady, lastError: state.lastError || null,
     online: state.modelReady && !isPaused(), paused: isPaused(), pausedBy: state.manualPause ? "dashboard" : state.pausedBy,
     served: state.served, decided: state.decided, filtered: state.filtered, failed: state.failed, pending: state.pending.length,
     failures: state.failures, lastFailure: state.lastFailure, configuredChatModel: cfg.chatModel || cfg.model,
-    speeds: Object.fromEntries(chatCandidates().map((model) => [model, speed.has(model) ? speed.get(model).ms : null])), lineTimeoutMs: cfg.lineTimeoutMs,
+    speeds: Object.fromEntries(modelCandidates().map((model) => [model, speed.has(model) ? speed.get(model).ms : null])), lineTimeoutMs: cfg.lineTimeoutMs,
     memory: memory.stats(), memoryFile: memory.FILE,
     recentLines: state.recentLines.slice(-25).reverse(),
     recentDecisions: state.recentDecisions.slice(-25).reverse(),
@@ -561,7 +560,9 @@ async function testServer(body = {}) {
         timings.push({ model: name, ok: false, ms: Date.now() - t0, error: error.message });
       }
     }
-    return { ok: true, mode, url, ms: Date.now() - started, models, timings, lineTimeoutMs: cfg.lineTimeoutMs };
+    const fastest = timings.filter((row) => row.ok).sort((a, b) => a.ms - b.ms)[0];
+    if (fastest && url === ollamaUrl() && modelCandidates().includes(fastest.model)) pickActive("the fastest on Test connection", fastest.model);
+    return { ok: true, mode, url, ms: Date.now() - started, models, timings, lineTimeoutMs: cfg.lineTimeoutMs, using: activeModel() };
   } catch (error) {
     return { ok: false, mode, url, ms: Date.now() - started,
       error: mode === "local" ? `${error.message}. Is the local Ollama container running? (COMPOSE_PROFILES=local-brain or local-brain-gpu in .env, then rebuild)` : error.message };
@@ -573,24 +574,26 @@ async function ensureModel() {
   state.pulling = true;
   try {
     const tags = await fetch(`${ollamaUrl()}/api/tags`, { headers: headers(), signal: AbortSignal.timeout(5_000) }).then((r) => r.json());
-    for (const name of chatCandidates()) {
+    for (const name of modelCandidates()) {
       const have = (tags.models || []).some((m) => String(m.name || "").startsWith(name));
       if (!have && cfg.pullModel && cfg.mode === "local") {
         console.log(`[brain] pulling ${name} ...`);
         await ollama("/api/pull", { name, stream: false }, 60 * 60_000);
       }
     }
-    // Warm the model so the first line is fast.
-    await ollama("/api/generate", { model: cfg.model, prompt: "o7", stream: false, options: { num_predict: 1 }, keep_alive: cfg.keepAlive }, 300_000);
-    // Now warm, time it as it answers in play; then time the chat model once.
-    await timeModel(cfg.model, 300_000);
-    state.modelReady = true;
-    console.log(`[brain] model ${cfg.model} ready on ${cfg.mode} Ollama (${speed.get(cfg.model).ms} ms)`);
-    if (cfg.chatModel && cfg.chatModel !== cfg.model) {
-      timeModel(cfg.chatModel, 120_000)
-        .catch((error) => { noteFailure("speed check", cfg.chatModel, error); noteSpeed(cfg.chatModel, 120_000); })
-        .finally(() => console.log(`[brain] chat goes to ${chatModel()} (fastest: ${chatCandidates().map((m) => `${m} ${speed.has(m) ? speed.get(m).ms : "?"} ms`).join(", ")})`));
+    // One model for everything: the smaller of the two on disk, unless Test
+    // connection already timed them.
+    if (!state.activeModel) {
+      const sizes = new Map((tags.models || []).map((m) => [String(m.name || m.model || ""), Number(m.size) || 0]));
+      const sizeOf = (name) => { for (const [key, size] of sizes) if (key.startsWith(name)) return size; return 0; };
+      const present = modelCandidates().filter((name) => sizeOf(name) > 0);
+      const smallest = present.sort((a, b) => sizeOf(a) - sizeOf(b))[0] || cfg.model;
+      pickActive(present.length > 1 ? "the smaller model" : "the only model", smallest);
     }
+    // Warm it so the first line is fast.
+    await timeModel(activeModel(), 300_000);
+    state.modelReady = true;
+    console.log(`[brain] model ${activeModel()} ready on ${cfg.mode} Ollama (${speed.get(activeModel()).ms} ms)`);
   } catch (error) {
     state.lastError = String(error.message || error).slice(0, 200);
     console.log(`[brain] model not ready yet: ${error.message}; retrying in 30 s`);
@@ -627,6 +630,7 @@ const server = http.createServer((request, response) => {
     readBody(async (body) => {
       saveSettings(body);
       speed.clear(); // a new server or model is timed again
+      state.activeModel = null;
       state.modelReady = false;
       state.pulling = false;
       state.lastError = null;

@@ -160,3 +160,17 @@ User spec (verbatim intent): "human readable, easy to understand, options for de
   - lastBatch wallMs falls and working rises toward 2,500 or more;
   - the Brain page's lastFailure kind.
 - Tests: 350 pass, 1 skipped.
+- 10:11 user: "only one model, no switching"; "bots actually working, not sleeping; hundreds in space; max online".
+  - Brain: activeModel() is used for everything. It starts as the smaller model by /api/tags size (no probe load). Only Test connection changes it, to the fastest measured. Settings save resets it.
+  - Found: scheduler lateness of about 13 min (cycle-step and navigation start ~800 s late), about 120 steps/min, main thread 64-99% busy. That is the real "sleeping between steps" cause.
+  - Fix 1: EVEJS_SCHEDULER_IDLE_ENTRY_BUDGET_MS (100) applies while no player is online, via setIdleHandlerEntryBudgetMs from checkArrivals.
+  - Fix 2: playerBotLiveBudgetRuntime adds the busiest working systems to watchedSystems().
+    - Start target 1500 pilots; grows ×1.15 with headroom; ×0.7 when p95 > 600 ms or heap > 78%; capped by maxOnline; refreshed each minute.
+    - playerSystems() is the player-only area, used by urgentPilot, gangs and the brain bridge.
+    - Perf records `liveBudget`; the Processes page shows it.
+  - Deployed live, NEEDS REBUILD. After it, check:
+    - perf liveBudget target and pilots;
+    - work.sleeping falls;
+    - director.inSpace in the hundreds;
+    - scheduler lateness;
+    - loop p95 (the governor should hold it near 600 ms).

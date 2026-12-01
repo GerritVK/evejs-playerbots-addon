@@ -5,19 +5,32 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261130.2
 
+- **Bots live out of sight, as far as the server can carry it.** With no
+  player online every bot worked on paper: about 90 in space and 1,750
+  asleep between steps. A live budget (`EVEJS_PLAYER_BOTS_LIVE_BUDGET`, 1,500
+  pilots to start) now keeps the systems where the most pilots work fully
+  live: bots there undock, fly their trips and stay connected between steps.
+  The budget grows while the game loop is quick and memory is low, and
+  shrinks when the loop passes 600 ms or the heap 78%. The urgent lane and
+  the brain still follow real players only. The Processes page shows the
+  budget.
+- **More bot steps while nobody plays.** Steps were starting about 13 minutes
+  late. With no player online, bot steps may use up to 100 ms of each
+  game-loop turn instead of 25 (`EVEJS_SCHEDULER_IDLE_ENTRY_BUDGET_MS`). The
+  normal budget returns the moment a player logs in.
+- **The brain uses one model.** Chat and decisions share it, so the GPU never
+  swaps. With a separate chat model set, the brain takes the smaller of the
+  two when it starts, or the faster one that **Test connection** measures.
+
 - **More pilots get work.** The director's pass waited about 11 s
   in finalize for the operation history to save, and the next batch waited
   for it, so only about 32 pilots a minute were handed work and the roster
   levelled off at 45% working. The history table no longer waits for the
   group save, like the playerBots table.
-- **The brain says why it fails, and chats with the fastest model.** Every
+- **The brain says why it fails.** Every
   failed call is sorted (too slow, refused, unreachable) and the last one is
   shown on the Brain page, which now reads "Not answering" instead of
-  "Online" when nothing came back. Chat defaults to the faster of the chat
-  model and the decision model: both are timed when the brain starts and on
-  **Test connection**, and a line that times out marks its model as slow. A
-  27B chat model that swaps in on a shared GPU no longer leaves bots silent.
-
+  "Online" when nothing came back.
 - **Install footprint and uninstall written down.** The guide lists what the
   Docker and native installs create and change (files, `.env` line, backups,
   containers, volumes, port, image) and how to remove each, plus a short

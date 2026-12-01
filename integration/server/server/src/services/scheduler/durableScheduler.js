@@ -47,6 +47,15 @@ function positiveInteger(value, fallback) {
   return Number.isSafeInteger(numeric) && numeric > 0 ? numeric : fallback;
 }
 
+// Playerbots: while no player is online the game thread has nobody to keep
+// responsive, so bot steps may take more of each turn (set from the bots'
+// arrival check; null = the normal budget).
+let idleEntryBudgetMs = null;
+function setIdleHandlerEntryBudgetMs(ms) {
+  const value = Number(ms);
+  idleEntryBudgetMs = Number.isFinite(value) && value >= 5 ? Math.min(200, value) : null;
+}
+
 function createDurableScheduler(options = {}) {
   const handlers = new Map();
   const retryBaseMs = Math.max(10, Math.trunc(Number(options.retryBaseMs) || 1_000));
@@ -149,9 +158,11 @@ function createDurableScheduler(options = {}) {
   // thread (25 ms ~ 1-2 starts a second there); EVEJS_SCHEDULER_HANDLER_ENTRY_BUDGET_MS
   // (5-200) trades a little player latency for more bot steps.
   const envBudget = Number(process.env.EVEJS_SCHEDULER_HANDLER_ENTRY_BUDGET_MS);
-  const entryBudgetMs = Number.isFinite(options.handlerEntryBudgetMs) && options.handlerEntryBudgetMs >= 0
+  const fixedBudget = Number.isFinite(options.handlerEntryBudgetMs) && options.handlerEntryBudgetMs >= 0;
+  const baseBudgetMs = fixedBudget
     ? options.handlerEntryBudgetMs
     : Number.isFinite(envBudget) && envBudget >= 5 ? Math.min(200, envBudget) : HANDLER_ENTRY_BUDGET_MS;
+  const entryBudget = () => (!fixedBudget && idleEntryBudgetMs !== null ? Math.max(baseBudgetMs, idleEntryBudgetMs) : baseBudgetMs);
   const entryQueue = []; // validated handler entries waiting for a turn, in order
   let entryPump = null; // the setImmediate that opens the next turn
   let entryTurnSpentMs = 0; // handler time spent in the current turn
@@ -181,7 +192,8 @@ function createDurableScheduler(options = {}) {
     entryPump = null;
     entryTurnSpentMs = 0;
     let ran = 0;
-    while (entryQueue.length > 0 && (ran === 0 || entryTurnSpentMs < entryBudgetMs)) {
+    const budgetMs = entryBudget();
+    while (entryQueue.length > 0 && (ran === 0 || entryTurnSpentMs < budgetMs)) {
       runQueuedEntry();
       ran += 1;
     }
@@ -197,7 +209,7 @@ function createDurableScheduler(options = {}) {
   // Inline while nothing waits and the turn's budget lasts; otherwise in order
   // in a following turn.
   function enterHandler(invoke) {
-    if (entryQueue.length === 0 && entryTurnSpentMs < entryBudgetMs) {
+    if (entryQueue.length === 0 && entryTurnSpentMs < entryBudget()) {
       try {
         return runEntry(invoke);
       } finally {
@@ -562,4 +574,4 @@ function createDurableScheduler(options = {}) {
   });
 }
 
-module.exports = { createDurableScheduler };
+module.exports = { createDurableScheduler, setIdleHandlerEntryBudgetMs };
