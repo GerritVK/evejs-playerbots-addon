@@ -1497,6 +1497,6 @@
     "addons/playerbots/dashboard-server.js": "9d2f8031cbcefad6ffcec574742ba82f0967a92d4d3185a410d4c4555709d374",
     "addons/playerbots/index.js": "c7bf54702c48cb0700c68a33c185172ea65222987eebc6d2a144308f4ba58dc9",
     "addons/playerbots/manifest.json": "9ab945bd7813cc542ac34c9f1e5fc3d2e7023dd31f91be2c938619a1c8b24d42",
-    "addons/playerbots/playerbots.py": "3ebe63f646e8a2e072ecce61ebb0081182fc72750854fa15aa60de9871f27969"
+    "addons/playerbots/playerbots.py": "f375e4dc136b61ded768214fde7240ce914e8a6be5b334e8d51291e83af41660"
   }
 }

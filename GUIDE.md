@@ -34,6 +34,7 @@ never starts or stops Market.
 | Restart the server cleanly, then the bots | `python3 addons/playerbots/playerbots.py restart` |
 | Recreate only the bots, for example after editing `.env` | `python3 addons/playerbots/playerbots.py restart --bots-only` |
 | Apply an update or a code change (rebuild, then restart) | `python3 addons/playerbots/playerbots.py rebuild` |
+| Apply a brain or dashboard change without restarting the server (about a minute) | `python3 addons/playerbots/playerbots.py rebuild --bots-only` |
 | See Market, server and bot state | `python3 addons/playerbots/playerbots.py status` |
 | Read the bots' log (`-f` to follow, `--server` for EveJS) | `python3 addons/playerbots/playerbots.py logs` |
 

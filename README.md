@@ -193,7 +193,8 @@ Market.
 | Start everything | `python3 addons/playerbots/playerbots.py start` |
 | Stop the bots, keep the server up for players | `python3 addons/playerbots/playerbots.py stop` |
 | Restart cleanly | `python3 addons/playerbots/playerbots.py restart` |
-| Apply an update or code change | `python3 addons/playerbots/playerbots.py rebuild` |
+| Apply an update or code change | `python3 addons/playerbots/playerbots.py rebuild` (20-30 minutes: the server restarts) |
+| Apply a brain or dashboard change in about a minute | `python3 addons/playerbots/playerbots.py rebuild --bots-only` (or `FastRebuild.bat`); the server keeps running, and it tells you when server files changed too |
 | Check state / read the log | `python3 addons/playerbots/playerbots.py status` / `logs -f` |
 | Check the install matches the release | `python3 verify.py /path/to/evejs` (from the release folder, read-only) |
 | Undo the latest install | `python3 rollback.py /path/to/evejs`, then rebuild ([Rolling back](GUIDE.md#rolling-back)) |

@@ -50,6 +50,18 @@ the Windows launcher package adds a fourth number for its own releases.
   words in a bot's name ("Iron", "Sun") no longer count as calling it; its
   full name, or a first or last name used to address it, does. Bots wait
   three minutes after a player last spoke before they banter over them.
+- **Fast rebuild for brain and dashboard changes.** `playerbots.py rebuild
+  --bots-only` (or `FastRebuild.bat` on Windows) rebuilds the image and
+  restarts only the brain and the dashboard, in about a minute, while the
+  server and its bots keep running. It compares the server's files with the
+  new image and says when server files changed too, which still need the
+  full rebuild. The full rebuild (`RebuildPlayerbots.bat`) now saves the
+  server's startup log with timestamps to `_local\playerbots-boot.log`, to
+  find what makes start-up slow.
+- **The brain starts for any brain setting.** `playerbots.py` started the
+  brain container only when `.env` named an Ollama address; it now also
+  starts it for `EVEJS_PLAYER_BOTS_BRAIN_URL` or `BRAIN_PROVIDER=openai` /
+  `anthropic`.
 - **The brain works with OpenAI-compatible APIs and the Claude API**, as
   well as Ollama. Pick the provider on the Brain page (or `BRAIN_PROVIDER`,
   `BRAIN_API_URL`, `BRAIN_API_KEY`); Test connection lists the models. It
