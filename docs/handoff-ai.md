@@ -174,3 +174,15 @@ User spec (verbatim intent): "human readable, easy to understand, options for de
     - director.inSpace in the hundreds;
     - scheduler lateness;
     - loop p95 (the governor should hold it near 600 ms).
+- 10:20 user: "final commit". Added the GitHub-issue line ("For the love of the Emperor...", linking kroryan/evejs-playerbots-addon/issues) in these places:
+  - the dashboard sidebar above the server status (wide screens);
+  - the page footer (1080 px and narrower, phone included);
+  - the guide's Troubleshooting topic;
+  - README "Reporting problems", the GUIDE header and CONTRIBUTING;
+  - the Discord notes.
+- The final PR pass corrected the PR body:
+  - pages count;
+  - remote = Ollama or Open WebUI;
+  - new env vars listed;
+  - the unverified "brain replies" claim removed, with live checks marked pending.
+- The user's 10:20 rebuild built the image at 10:19:43. The live-budget, brain and director files were deployed before that. The issue-line dashboard files were deployed after it, so they need one more rebuild to show.

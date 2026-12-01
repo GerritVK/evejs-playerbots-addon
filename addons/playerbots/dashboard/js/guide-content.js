@@ -779,6 +779,7 @@ export const TOPICS = [
         ["A job stopped in review", "A purchase or sale didn't confirm. Check the pilot's wallet and hangar, then use <code>/playerbots op resume</code> or <code>task retry</code>."],
       ]),
       warn("Never delete or rebuild the game database as a troubleshooting shortcut."),
+      note('For the love of the Emperor, please open an issue on <a href="https://github.com/kroryan/evejs-playerbots-addon/issues" target="_blank" rel="noopener noreferrer">the linked GitHub</a> if something is not working as intended, rather than reporting it in Discord. Add what you did, what happened, and the saved logs.'),
       goes(go("#performance", "Check Performance")),
     ].join(""),
   },

@@ -166,6 +166,13 @@ kbd { background: var(--raised); border: 1px solid var(--line-strong); border-bo
 .nav-link:hover kbd { opacity: 1; }
 .sidenav-foot { align-items: center; border-top: 1px solid var(--line); display: flex; gap: 6px; margin-top: auto; padding: 10px 12px; }
 .server-status { align-items: center; display: flex; flex: 1; gap: 10px; min-width: 0; padding: 4px 6px; }
+/* The ask to report problems on GitHub: above the server status in the
+   sidebar; at the foot of the page where the sidebar is icons only. */
+.issue-note { border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; line-height: 1.45; margin: auto 0 0; padding: 12px 16px; }
+.issue-note + .sidenav-foot { margin-top: 0; }
+.issue-note a, .footer-issue a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.footer { flex-wrap: wrap; gap: 6px 16px; }
+.footer-issue { display: none; flex-basis: 100%; margin: 0; color: var(--muted); line-height: 1.45; }
 .server-status strong { display: block; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .server-status small { color: var(--muted); display: block; font-size: 12px; }
 .nav-tool { align-items: center; background: transparent; border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--text-2); cursor: pointer; display: inline-flex; flex: 0 0 32px; height: 32px; justify-content: center; width: 32px; }
@@ -755,6 +762,9 @@ dialog h3 { margin-top: 18px !important; }
   .sidenav-top { padding: 14px 10px 8px; }
   .brand { justify-content: center; padding: 4px 0; }
   .brand-text, .nav-link > span, .nav-link kbd, .nav-search-text, .nav-search kbd, .server-status-text, .nav-group { display: none; }
+  .issue-note { display: none; }
+  .sidenav-foot { margin-top: auto; }
+  .footer-issue { display: block; }
   .nav { padding: 4px 10px; }
   .nav-link { justify-content: center; padding: 9px; }
   .nav-link.active::before { left: -10px; }

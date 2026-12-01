@@ -37,13 +37,13 @@ This brings the add-on to **EveJS 261130.2** (save schema 36, native package 0.2
 
 - **Local or remote Ollama, chosen on the dashboard.** The Brain page has a settings panel (mode, address, model, key, which is masked) and a "Test" button.
   - **Local:** a bundled Ollama container (compose profiles `local-brain` and `local-brain-gpu`).
-  - **Remote:** any Ollama or OpenAI-compatible server.
+  - **Remote:** any Ollama, or Open WebUI's `/ollama` proxy with its API key.
 - The brain saves its memory again (personas, grudges).
 - **It says why a call failed** (too slow, refused, unreachable). The brain uses one model for chat and decisions, so the GPU never swaps: the smaller of the two at start, or the faster one **Test connection** measures.
 
 ### Dashboard
 
-- A calmer palette and a readable layout on every one of the 15 pages.
+- A calmer palette and a readable layout on every page.
   - Each page opens with a plain verdict.
   - A **Developer details** switch shows the raw data and the API calls behind each page.
 - **New Processes page:** an at-a-glance overview, plus an Advanced tree that shows every part line by line.
@@ -56,6 +56,7 @@ This brings the add-on to **EveJS 261130.2** (save schema 36, native package 0.2
 - Ship upgrades no longer loop on modules they cannot online, and recognise an out-of-CPU or out-of-powergrid shortage.
 - The rebuild helper waits through Docker's "unhealthy" phase on a large world.
 - The Windows helpers take an `EVE_HOME` folder (default `C:\EVE`).
+- The dashboard, README, GUIDE and CONTRIBUTING ask people to report problems as GitHub issues, not in Discord.
 
 See `CHANGELOG.md` → "Unreleased: EveJS 261130.2" and "Earlier: EveJS 261126.2" for the full list.
 
@@ -73,18 +74,21 @@ See `CHANGELOG.md` → "Unreleased: EveJS 261130.2" and "Earlier: EveJS 261126.2
   - `EVEJS_PLAYER_BOTS_SEED_HEAP_PERCENT`
   - `EVEJS_PLAYERBOTS_COMPUTE_THREADS`
   - `EVEJS_PLAYER_BOTS_BRAIN_REPLY_WAIT_MS`
+  - `EVEJS_PLAYER_BOTS_LIVE_BUDGET`, `EVEJS_PLAYER_BOTS_LIVE_MAX_P95_MS`, `EVEJS_PLAYER_BOTS_LIVE_MAX_HEAP_PERCENT`
+  - `EVEJS_SCHEDULER_IDLE_ENTRY_BUDGET_MS`
   - the brain's `BRAIN_OLLAMA_URL` and `BRAIN_OLLAMA_API_KEY` (or set them on the Brain page)
 - **Breaking:** `addons/playerbots/brain/compose.override.yaml` is gone. The brain and the optional Ollama services now live in `addons/playerbots/compose.override.yaml`. Remove a copied old file if you have one.
 
 ### Testing
 
-- `node --test tests/*.test.cjs` against a 261130.2 tree with the overlay: 350 pass, 1 skipped, 0 fail.
+- `node --test tests/*.test.cjs` against a 261130.2 tree with the overlay: 355 pass, 1 skipped, 0 fail.
 - Both packages build: `build-addon-package.py` (manifest checked against a pristine 261130.2) and `build-windows-native.py`.
 - Run live on a single-player server with about 5,000 pilots:
-  - director at 25 per tick, about 2,200 working;
+  - the memory leak fix held (heap about 52% after a day's load, was climbing past 85%);
+  - director at 25 per tick, about 2,200 working before the history-save fix;
   - miners defending and fleeing as above;
-  - brain replies in local;
   - dashboard pages checked at desktop and phone width.
+- Being checked live as this is written: the director's history-save fix, the live budget, the idle step budget and the single-model brain.
 
 ### Credits
 

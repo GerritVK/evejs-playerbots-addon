@@ -538,6 +538,10 @@ guide).
 | [windows-native/README.md](windows-native/README.md) | The EVEJS Launcher package in detail |
 | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | Sources and licenses of EveJS code and the fittings |
 
+## Reporting problems
+
+For the love of the Emperor, please open an issue on [the linked GitHub](https://github.com/kroryan/evejs-playerbots-addon/issues) if something is not working as intended, rather than reporting it in Discord. Include what you did, what happened, and the output of `PlayerbotsLogs.bat` (or `python3 addons/playerbots/playerbots.py logs`) and `/playerbots test diag`.
+
 ---
 
 ## Credits

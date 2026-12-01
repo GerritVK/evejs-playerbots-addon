@@ -5,6 +5,11 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261130.2
 
+- **Report problems on GitHub.** The dashboard's sidebar (above the server
+  status, or at the foot of every page on narrow screens), the guide's
+  Troubleshooting topic, the README, GUIDE and CONTRIBUTING now ask: "For the
+  love of the Emperor, please open an issue on the linked GitHub if something
+  is not working as intended, rather than reporting it in Discord."
 - **Bots live out of sight, as far as the server can carry it.** With no
   player online every bot worked on paper: about 90 in space and 1,750
   asleep between steps. A live budget (`EVEJS_PLAYER_BOTS_LIVE_BUDGET`, 1,500

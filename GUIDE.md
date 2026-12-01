@@ -14,6 +14,9 @@ dashboard's built-in **Guide** page covers the same ground in shorter form.
 [Troubleshooting](#troubleshooting) ·
 [Community fittings](#community-fittings)
 
+
+> For the love of the Emperor, please open an issue on [the linked GitHub](https://github.com/kroryan/evejs-playerbots-addon/issues) if something is not working as intended, rather than reporting it in Discord.
+
 ## Running the server
 
 ### Everyday commands
