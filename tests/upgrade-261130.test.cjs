@@ -20,3 +20,32 @@ test("the save store retries the WAL switch while the database is busy", () => {
   assert.match(text, /db\.pragma\("journal_mode = WAL"\);\s*\n?\s*break;/);
   assert.match(text, /SQLITE_BUSY/);
 });
+
+// 261130.2 refuses the old save calls in the game process; the add-on still
+// asks for a save after its writes. The write has already armed the group
+// save, so the call is answered as deferred (warned once) instead of throwing
+// out of the bot's step and leaving it holding.
+test("a sync save call in the game process is deferred to the group save, not refused", () => {
+  const vm = require("node:vm");
+  const text = fs.readFileSync(path.join(overlay, "server/src/gameStore/index.js"), "utf8");
+  const start = text.indexOf("const deferredSaveCallsWarned");
+  const end = text.indexOf("// The shutdown save", start);
+  assert.ok(start > 0 && end > start);
+  const warnings = [];
+  const context = {
+    productionOwner: true,
+    PROCESS_ROLE: "world",
+    log: { warn: (line) => warnings.push(line) },
+    syncSaveStats: { measure: () => { throw new Error("must not save now"); } },
+    flushTableSyncNow: () => { throw new Error("must not save now"); },
+    flushTablesSyncNow: () => { throw new Error("must not save now"); },
+  };
+  vm.runInNewContext(`${text.slice(start, end)}\nthis.flushTableSync = flushTableSync; this.flushTablesSync = flushTablesSync;`, context);
+  const result = context.flushTableSync("playerBots");
+  assert.equal(result.success, true);
+  assert.equal(result.deferred, true);
+  context.flushTableSync("playerBots");
+  assert.equal(context.flushTablesSync(["playerBots", "scheduledJobs"]).success, true);
+  assert.equal(warnings.length, 3);
+  assert.match(text, /flushTableAsync: \(table\) => \(productionOwner \? deferSaveCall\(/);
+});

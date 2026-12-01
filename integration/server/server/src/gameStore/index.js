@@ -2333,13 +2333,28 @@ function refuseSaveCall(name) {
   throw error;
 }
 
+// Playerbots: the add-on still asks for a save after many writes. In a production owner the write
+// has already armed the group save on the 2 s slot, so the request is answered as deferred instead
+// of refused (a refusal threw out of bot steps and left them holding). Warned once per table.
+const deferredSaveCallsWarned = new Set();
+function deferSaveCall(name, tables) {
+  const list = (Array.isArray(tables) ? tables : [tables]).map(String);
+  for (const table of list) {
+    const key = `${name}:${table}`;
+    if (deferredSaveCallsWarned.has(key)) continue;
+    deferredSaveCallsWarned.add(key);
+    log.warn(`[DATABASE] ${name}(${table}) in the ${PROCESS_ROLE} process is deferred to the group save on the 2 s slot`);
+  }
+  return { success: true, errorMsg: null, flushed: false, deferred: true };
+}
+
 function flushTableSync(table, options = {}) {
-  if (productionOwner) refuseSaveCall("flushTableSync");
+  if (productionOwner) return deferSaveCall("flushTableSync", table);
   return syncSaveStats.measure("flushTableSync", table, flushTableSync, () => flushTableSyncNow(table, options));
 }
 
 function flushTablesSync(tables = []) {
-  if (productionOwner) refuseSaveCall("flushTablesSync");
+  if (productionOwner) return deferSaveCall("flushTablesSync", tables);
   return syncSaveStats.measure("flushTablesSync", tables, flushTablesSync, () => flushTablesSyncNow(tables));
 }
 
@@ -3015,10 +3030,10 @@ module.exports = {
   setTransientPaths,
   isTransientPath,
   preloadAll,
-  // Refused in a production owner, like flushTableSync; elsewhere they send the table to the
-  // worker now.
-  flushTableAsync: (table) => (productionOwner ? refuseSaveCall("flushTableAsync") : flushTable(table)),
-  flushTablesAsync: (tables) => (productionOwner ? refuseSaveCall("flushTablesAsync") : flushTablesAsync(tables)),
+  // Deferred to the group save in a production owner, like flushTableSync; elsewhere they send
+  // the table to the worker now.
+  flushTableAsync: (table) => (productionOwner ? deferSaveCall("flushTableAsync", table) : flushTable(table)),
+  flushTablesAsync: (tables) => (productionOwner ? deferSaveCall("flushTablesAsync", tables) : flushTablesAsync(tables)),
   flushDurable,
   flushTableDurable,
   flushTableSync,

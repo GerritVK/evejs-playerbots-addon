@@ -9,6 +9,9 @@
 // A docked pilot out of sight whose next step will really start at least
 // 30 s from now (its delay plus how late steps are starting) also naps until
 // the step runs, whatever the work (EVEJS_PLAYER_BOTS_NAP=0 turns naps off).
+// A nap lasts until the step runs, however late the scheduler is (up to
+// NAP_GRACE_MS past its expected time). After a restart, a docked pilot
+// whose work has not stepped yet naps the same way until its first step.
 //
 // Such a pilot holds no registered session (it costs the server nothing
 // between steps), its step job is scheduled for when the work wakes, and it
@@ -17,7 +20,14 @@
 
 const HOLD_WAKE_MS = 10 * 60_000;
 const NAP_MIN_MS = 30_000;
+// A step later than this past its nap's expected time is presumed lost: the
+// pilot wakes and its work is driven live again.
+const NAP_GRACE_MS = 30 * 60_000;
 const naps = new Map(); // characterID -> wake time (ms)
+// Pilots whose step has run since this process started. Until then a docked
+// pilot with work naps until its first step (its step job is already queued).
+const stepped = new Set();
+const bootedAtMs = Date.now();
 const NO_NAP_KINDS = new Set(["fleet-duty", "fleet-follow", "fleet-attack"]);
 const FILETIME_EPOCH_MS = 11_644_473_600_000n;
 
@@ -92,17 +102,26 @@ function nap(characterID, delayMs, now = Date.now()) {
 }
 
 function clearNap(characterID) {
-  naps.delete(positive(characterID));
+  const id = positive(characterID);
+  naps.delete(id);
+  if (id) stepped.add(id);
 }
 
 function napOf(id, work, systemID, now = Date.now()) {
-  const wakeAtMs = Number(naps.get(id)) || 0;
-  if (!wakeAtMs) return null;
-  if (wakeAtMs <= now + 1_000) { naps.delete(id); return null; }
-  if (!work || work.pending) return null;
+  if (!napsEnabled() || !work || work.pending) return null;
   // Fleet pilots answer to their FC at once, not after a nap.
   if (NO_NAP_KINDS.has(String(work.kind || ""))) return null;
-  return { wakeAtMs, systemIDs: [systemID], nap: true };
+  const wakeAtMs = Number(naps.get(id)) || 0;
+  if (!wakeAtMs) {
+    // Since a restart: asleep until the first step, which the step job's
+    // own time decides (wake 0).
+    if (!stepped.has(id) && now - bootedAtMs < NAP_GRACE_MS) return { wakeAtMs: 0, systemIDs: [systemID], nap: true };
+    return null;
+  }
+  // The step clears the nap when it runs; until then the pilot stays asleep,
+  // even past the expected time (the scheduler is running late).
+  if (wakeAtMs + NAP_GRACE_MS <= now) { naps.delete(id); return null; }
+  return { wakeAtMs: wakeAtMs > now + 1_000 ? wakeAtMs : 0, systemIDs: [systemID], nap: true };
 }
 
 // Whether a pilot's current work can sleep now, and until when.
@@ -132,4 +151,4 @@ function nextStepAtMs(sleep, now = Date.now(), delayMs = 0) {
   return now + Math.max(HOLD_WAKE_MS, delayMs);
 }
 
-module.exports = { check, nextStepAtMs, nap, clearNap, HOLD_WAKE_MS, NAP_MIN_MS, _testing: { deps, sleepOf, filetimeToMs, naps } };
+module.exports = { check, nextStepAtMs, nap, clearNap, HOLD_WAKE_MS, NAP_MIN_MS, NAP_GRACE_MS, _testing: { deps, sleepOf, filetimeToMs, naps, stepped } };

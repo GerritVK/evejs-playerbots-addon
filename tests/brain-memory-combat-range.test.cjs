@@ -513,6 +513,11 @@ test("dormancy: docked simulated work sleeps until it ends; watched or in space 
   assert.equal(dormancy.check(1, { operation: patrol, watched: new Set([30000001]) }), null);
   assert.equal(dormancy.check(1, { operation: patrol, record: { solarSystemID: 30000001 }, watched: new Set() }), null);
   const live = { status: "active", stage: "undock" };
+  // Since a restart, docked work naps until its first step runs.
+  const boot = dormancy.check(1, { operation: live, watched: new Set() });
+  assert.equal(boot.napOnly, true);
+  assert.equal(boot.wakeAtMs, 0);
+  dormancy.clearNap(1);
   assert.equal(dormancy.check(1, { operation: live, watched: new Set() }), null);
   const holding = dormancy.check(1, { cycle: { status: "holding", stage: "acquire-materials" }, watched: new Set() });
   assert.equal(holding.hold, true);
@@ -531,6 +536,16 @@ test("dormancy: docked simulated work sleeps until it ends; watched or in space 
   assert.equal(napped.wakeAtMs, now + 60_000);
   assert.equal(dormancy.check(2, { operation: live, watched: new Set([30000001]) }), null);
   assert.equal(dormancy.check(2, { operation: { status: "active", kind: "fleet-duty", stage: "docked" }, watched: new Set() }), null);
+  // A late step: the nap holds past its expected time until the step runs
+  // (or the grace runs out).
+  dormancy.nap(2, 60_000, now - 120_000);
+  const late = dormancy.check(2, { operation: live, watched: new Set() });
+  assert.equal(late.napOnly, true);
+  assert.equal(late.wakeAtMs, 0);
+  dormancy.nap(2, 60_000, now - dormancy.NAP_GRACE_MS - 120_000);
+  dormancy._testing.stepped.add(2);
+  assert.equal(dormancy.check(2, { operation: live, watched: new Set() }), null);
+  dormancy.nap(2, 60_000, now);
   dormancy.clearNap(2);
   assert.equal(dormancy.check(2, { operation: live, watched: new Set() }), null);
 });

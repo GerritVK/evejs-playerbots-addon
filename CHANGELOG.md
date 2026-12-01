@@ -5,6 +5,22 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261130.2
 
+- **Bots no longer stall on "flushTableSync is not allowed in the world
+  process".** 261130.2 refuses the old synchronous save calls in the game
+  process; about 45 add-on files still ask for one after their writes, so
+  steps threw and around 200 pilots sat holding (upgrades, Jita runs, travel,
+  missions). The write has already armed the group save on the 2 s slot, so
+  the store now answers those calls as deferred (warned once per table).
+- **Naps last until the step runs.** A docked pilot's nap ended at the
+  step's expected time; with steps starting minutes late, every pilot past
+  that time logged back in and waited live. The nap now holds until the step
+  clears it (or 30 minutes past its time, when the step is presumed lost).
+  After a restart, docked work also naps until its first step instead of
+  logging every working pilot in at once.
+- **Out of CPU/powergrid is recognised.** The shortage check also reads the
+  decoded user error ("NotEnoughCpu"), so the pilot gets fitting implants or
+  retires the fit instead of holding on the same error.
+
 - **The server's heap cap follows `.env` again.** 261130.2's
   `docker/entrypoint.sh` hard-codes `--max-old-space-size=8192`; the add-on
   now installs it with `EVEJS_SERVER_MAX_OLD_SPACE_MB` (default 8192) for

@@ -42,7 +42,11 @@ function shortageOf(error) {
   try { macho = JSON.stringify(error && error.machoErrorResponse, (key, value) => (typeof value === "bigint" ? String(value) : value)) || ""; } catch (_) { macho = ""; }
   let detail = "";
   try { detail = JSON.stringify(error && (error.args || error.payload || "")) || ""; } catch (_) { detail = ""; }
-  const text = `${error && (error.message || error.errorMsg || error.name) || ""} ${detail} ${macho}`;
+  // The space runtime decodes the user error's name the way the hold message
+  // shows it ("NotEnoughCpu"); the raw response may hold it only as bytes.
+  let described = "";
+  try { described = String(require("./playerBotSpaceRuntime").describeError(error) || ""); } catch (_) { described = ""; }
+  const text = `${error && (error.message || error.errorMsg || error.name) || ""} ${detail} ${macho} ${described}`;
   if (/NotEnoughCpu|NOT_ENOUGH_CPU/i.test(text)) return "cpu";
   if (/NotEnoughPower|NOT_ENOUGH_POWER/i.test(text)) return "power";
   return null;
