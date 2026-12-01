@@ -5,6 +5,35 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261130.2
 
+- **Miners fight back.** A miner shot by a rat or a pilot calls for help
+  (local and corp chat, the brain, corp security), stops its lasers, pulls
+  its mining drones in and puts its combat drones on the attacker. It warps
+  out (through normal navigation, never a teleport) only when its shield and
+  armour fall below 40%, its hull is hit, or it has nothing to fight with.
+  Before, local defense sent every attacked miner straight home.
+- **Mining drones are never sent at an attacker.** Launching for a fight now
+  recalls mining, salvage and logistic drones and launches combat drones
+  only; only combat drones are given attack orders.
+- **Bots near a player go first.** Steps of pilots in a system a player can
+  see (and the jump around it) are marked urgent: the scheduler leases them
+  ahead of out-of-sight work and may run up to 8 past its cap
+  (`EVEJS_SCHEDULER_URGENT_EXTRA_SLOTS`).
+- **Bot steps and the director no longer wait for saves.** Writes of the
+  playerBots table already sit in memory and the 2 s group save writes them;
+  waiting for that save made each step hold a scheduler slot ~10 s and the
+  director's pass ~30 s (`EVEJS_PLAYER_BOTS_WAIT_FOR_SAVES=1` restores it).
+- **Local chat.** A bot named by first or last name (3+ letters, accents
+  folded) answers; replies wait at most 10 s for the model
+  (`EVEJS_PLAYER_BOTS_BRAIN_REPLY_WAIT_MS`), then use a built-in line.
+  `/playerbots test diag` counts each stage (named, replies, held back, no
+  bots, model too slow).
+- **The brain saves its memory again** (personas, grudges): the brain
+  container runs as root so it can write its volume.
+- **`/playerbots test spawn sniper`** looks for long-range guns or missiles
+  on more hulls and falls back to non-T1 fits.
+- **Diagnostics:** the log names any table whose save holds the game loop
+  over 250 ms and any group save over 5 s.
+
 - **Bots no longer stall on "flushTableSync is not allowed in the world
   process".** 261130.2 refuses the old synchronous save calls in the game
   process; about 45 add-on files still ask for one after their writes, so

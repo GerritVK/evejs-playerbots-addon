@@ -91,7 +91,7 @@ function diag(session) {
   } catch (error) { lines.push(`- reaction loop: missing (${error.message})`); }
   try {
     const status = deps.bridge().status();
-    lines.push(`- brain: configured ${status.enabled}, online ${status.online}, paused ${status.paused}, listening ${status.listening}, heard ${status.heard || 0} local line(s) (raw local ${status.rawLocal || 0}, channel ${status.rawChannel || 0}, PMs ${status.pms || 0}; last ${status.lastLocal || "-"}), sent ${status.sent || 0} event(s), last error ${status.lastError || "none"}`);
+    lines.push(`- brain: configured ${status.enabled}, online ${status.online}, paused ${status.paused}, listening ${status.listening}, heard ${status.heard || 0} local line(s) (raw local ${status.rawLocal || 0}, channel ${status.rawChannel || 0}, PMs ${status.pms || 0}; named ${status.named || 0}, replies ${status.replies || 0}, held back ${status.throttled || 0}, no bots ${status.noBots || 0}, model too slow ${status.lineTimeouts || 0}; last ${status.lastLocal || "-"}), sent ${status.sent || 0} event(s), last error ${status.lastError || "none"}`);
   } catch (error) { lines.push(`- brain bridge: error ${error.message}`); }
   try {
     const recent = deps.chat()._testing.recent.slice(-4);
@@ -123,7 +123,8 @@ function fitForRole(role) {
   const catalog = deps.catalog();
   const roleFits = {
     brawler: (names) => /Blaster|Pulse Laser|AutoCannon|Autocannon/.test(names) && !/Warp Scrambler|Stasis Webifier/.test(names),
-    sniper: (names) => /Railgun|Beam Laser|Artillery/.test(names) && !/Microwarpdrive|MicroWarpdrive/.test(names),
+    // Long-range guns or missiles; snipers often carry a MWD to reposition.
+    sniper: (names) => /Railgun|Beam Laser|Tachyon|Artillery|Heavy Missile|Cruise Missile/.test(names) && !/Blaster|Pulse Laser|AutoCannon|Autocannon|Rocket/.test(names),
     kiter: (names) => /Microwarpdrive|MicroWarpdrive/.test(names) && /AutoCannon|Autocannon|Launcher/.test(names),
     tackle: (names) => /Warp Scrambler|Warp Disruptor|Stasis Webifier/.test(names),
     drone: (names, rung) => rung.weapons === 0 && rung.droneTypeIDs.length >= 4,
@@ -132,7 +133,7 @@ function fitForRole(role) {
   };
   const groups = {
     brawler: ["Assault Frigate", "Heavy Assault Cruiser", "Cruiser", "Destroyer"],
-    sniper: ["Cruiser", "Combat Battlecruiser", "Attack Battlecruiser", "Destroyer"],
+    sniper: ["Cruiser", "Attack Battlecruiser", "Combat Battlecruiser", "Destroyer", "Battleship", "Tactical Destroyer"],
     kiter: ["Assault Frigate", "Heavy Assault Cruiser", "Cruiser", "Frigate"],
     tackle: ["Interceptor", "Frigate", "Assault Frigate", "Interdictor"],
     drone: ["Cruiser", "Heavy Assault Cruiser", "Battleship"],
@@ -141,12 +142,17 @@ function fitForRole(role) {
   }[role];
   const index = catalog._testing.index();
   const asRole = role === "miner" ? "mining" : role === "logi" ? "trade" : "security";
-  for (const group of groups) {
-    for (const entry of (index.get(group) || []).slice(0, 80)) {
-      const rung = catalog._testing.rungFor(entry.index, 3, asRole);
-      if (!rung) continue;
-      const names = rung.moduleTypeIDs.map(typeName).join("|");
-      if (roleFits[role](names, rung) && [rung.hullTypeID, ...rung.moduleTypeIDs, ...rung.droneTypeIDs].every(catalog._testing.plainTech)) return rung;
+  // T1 fits first; then any fit of the role (a test bot is outfitted by GM).
+  for (const plainOnly of [true, false]) {
+    for (const group of groups) {
+      for (const entry of (index.get(group) || []).slice(0, 200)) {
+        const rung = catalog._testing.rungFor(entry.index, 3, asRole) || catalog._testing.rungFor(entry.index, 2, asRole);
+        if (!rung) continue;
+        const names = rung.moduleTypeIDs.map(typeName).join("|");
+        if (!roleFits[role](names, rung)) continue;
+        if (plainOnly && ![rung.hullTypeID, ...rung.moduleTypeIDs, ...rung.droneTypeIDs].every(catalog._testing.plainTech)) continue;
+        return rung;
+      }
     }
   }
   return null;

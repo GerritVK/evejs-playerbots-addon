@@ -161,8 +161,9 @@ function armament(bot, attached) {
   const shipID = positive(attached.entity.itemID);
   const items = deps.itemStore().listCharacterItems(bot.characterID, { locationID: shipID });
   const weapons = deps.fleet()._combatKit.weaponModules(items).length;
-  const dronesInSpace = deps.combat().getControlledDrones(attached.scene, shipID).length;
-  const dronesInBay = items.filter((item) => Number(item.flagID) === Number(deps.itemStore().ITEM_FLAGS.DRONE_BAY)).length;
+  const dronesInSpace = deps.combat().getControlledCombatDrones(attached.scene, shipID).length;
+  const dronesInBay = items.filter((item) => Number(item.flagID) === Number(deps.itemStore().ITEM_FLAGS.DRONE_BAY) &&
+    deps.combat().isCombatDroneType(item.typeID)).length;
   return { weapons, drones: dronesInSpace + dronesInBay, armed: weapons + dronesInSpace + dronesInBay > 0 };
 }
 
@@ -196,7 +197,7 @@ function engage(bot, targetEntityID, options = {}) {
   }
   // Ammo that reaches the target where it is now; the orbit then follows that ammo's optimal.
   try { if (deps.ranges().pickAmmo(bot, attached, Number.isFinite(distance) ? distance : 0)) ranges = deps.ranges().profile(bot, attached.entity.itemID, attached.entity) || ranges; } catch (_) { /* keeps the loaded charge */ }
-  let drones = deps.combat().getControlledDrones(attached.scene, attached.entity.itemID);
+  let drones = deps.combat().getControlledCombatDrones(attached.scene, attached.entity.itemID);
   if (!drones.length && kit.drones && !far(ranges && ranges.droneControlRange)) {
     try {
       const launched = deps.combat().launchDrones(bot, session, attached.scene, attached.entity.itemID);

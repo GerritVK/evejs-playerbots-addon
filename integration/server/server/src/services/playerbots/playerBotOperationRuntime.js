@@ -1477,6 +1477,34 @@ async function advanceMining(operation, bot) {
         await (typeof saveOperationDurable === "function" ? saveOperationDurable : saveOperation)(operation);
         return { delayMs: STEP_DELAY_MS };
       }
+    } else if (threat.action === "defend") {
+      const defense = require("./playerBotMinerDefenseRuntime");
+      let attached = null;
+      let attacker = null;
+      try {
+        attached = space.getActorSpace(bot);
+        attacker = attached && attached.scene && attached.scene.getEntityByID(threatID);
+      } catch (_) { attached = null; }
+      if (!attached || !attacker || attacker.destructionState === "destroying" || attacker.destroying === true) {
+        delete operation.incomingThreat;
+        defense.recallCombatDrones(bot);
+        record(operation, "The attacker is gone; combat drones recalled and the miner goes back to its ore.");
+        await (typeof saveOperationDurable === "function" ? saveOperationDurable : saveOperation)(operation);
+        return { delayMs: 3_000 };
+      }
+      if (defense.tankLeft(attached.entity) < defense.FLEE_TANK) {
+        operation.incomingThreat.action = "retreat";
+        operation.threatReturnStationID = findThreatEvacuationStation(bot);
+        operation.dangerousBelts = { ...(operation.dangerousBelts || {}), [String(operation.beltID)]: now };
+        operation.stage = "return";
+        record(operation, "Tank below 40%; the miner pulls its drones and warps out.");
+        defense.recallCombatDrones(bot);
+        await (typeof saveOperationDurable === "function" ? saveOperationDurable : saveOperation)(operation);
+        return { delayMs: STEP_DELAY_MS };
+      }
+      space.stopMining(bot);
+      defense.engage(bot, threatID);
+      return { delayMs: 2_000 };
     } else {
       let scene = null;
       let attacker = null;
@@ -6996,7 +7024,7 @@ function setMiningIncomingThreat(characterID, attackerEntityID, details = {}) {
     attackerName: String(details.attackerName || "").slice(0, 80),
     escortCharacterID: normalizePositiveInteger(details.escortCharacterID) || null,
     receivedAtMs: Number(details.receivedAtMs) || Date.now(),
-    action: details.action === "escort" ? "escort" : "retreat",
+    action: ["escort", "defend"].includes(details.action) ? details.action : "retreat",
   };
   const bot = resolveBotByID(characterID);
   if (bot) getSpace().stopMining(bot);
@@ -7007,7 +7035,9 @@ function setMiningIncomingThreat(characterID, attackerEntityID, details = {}) {
   }
   record(operation, operation.incomingThreat.action === "escort"
     ? `Incoming hostile ship ${id}; mining lasers paused while security escort ${operation.incomingThreat.escortCharacterID} responds.`
-    : `Incoming hostile ship ${id}; no capable escort is available, so mining lasers stop and the ship returns to station.`);
+    : operation.incomingThreat.action === "defend"
+      ? `Attacked by ${operation.incomingThreat.attackerName || id}; lasers off, combat drones out, calling for help.`
+      : `Incoming hostile ship ${id}; nothing to fight with or tank too low, so mining lasers stop and the ship returns to station.`);
   (typeof saveOperationAsyncFlush === "function" ? saveOperationAsyncFlush : saveOperation)(operation);
   wakeThreatenedBot(characterID, "mining");
   return true;

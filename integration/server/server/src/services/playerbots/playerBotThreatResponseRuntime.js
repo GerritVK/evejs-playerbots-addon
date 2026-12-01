@@ -73,6 +73,30 @@ async function handleIncomingThreat(payload, dependencies = {}) {
   const attackerEntityID = positiveID(attacker && attacker.itemID);
   if (!attackerEntityID) return { handled: false, reason: "attacker-entity-unavailable" };
   let operation = operationRuntime.getOperation(bot.characterID);
+  // A miner, shot by a rat or a pilot, fights with its combat drones and
+  // calls for help; it leaves only when its tank runs low or it has nothing
+  // to fight with (playerBotMinerDefenseRuntime).
+  let minerDefense = dependencies.minerDefense || null;
+  if (!minerDefense) { try { minerDefense = require("./playerBotMinerDefenseRuntime"); } catch (_) { minerDefense = null; } }
+  if (minerDefense && operation && operation.kind === "mine" && ["active", "holding"].includes(operation.status) && minerDefense.enabled()) {
+    const details = { attackerCharacterID: characterIDForEntity(attacker) || null, receivedAtMs: Number(payload.whenMs) || Date.now(),
+      escortCharacterID: positiveID(operation.escortCharacterID) || null };
+    const action = minerDefense.respond(bot, attacker, payload.scene, operation, operationRuntime, details);
+    const escortID = positiveID(operation.escortCharacterID);
+    if (escortID) {
+      try {
+        const escortBot = playerBots.getBotByCharacterID(escortID);
+        const escortOperation = operationRuntime.getOperation(escortID);
+        if (escortBot && escortOperation && escortOperation.kind === "combat" && ["active", "holding"].includes(escortOperation.status)) {
+          const decision = combatRuntime.assessDefensiveResponse(escortBot, attacker, payload.scene, escortOperation);
+          if (decision.action === "engage") operationRuntime.setDefensiveCombatTarget(escortID, attackerEntityID, `protecting miner ${bot.characterName}`);
+          wake(escortID);
+        }
+      } catch (_) { /* the miner fights on its own */ }
+    }
+    wake(bot.characterID);
+    return { handled: true, action: `miner-${action}`, attackerEntityID };
+  }
   // A pilot (not an NPC) shooting a bot: it calls for help, talks back and,
   // when its ship can, fights with everything it has instead of running
   // (playerBotFightBackRuntime). Corp security answers through local defense.

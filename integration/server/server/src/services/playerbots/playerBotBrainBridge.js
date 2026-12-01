@@ -145,20 +145,26 @@ function onLocalMessage(event) {
   if (bots.getBotByCharacterID(authorID)) return; // bots do not answer bots here
   state.stats.heard += 1;
   const candidates = botsInSystem(systemID);
-  if (!candidates.length) return;
+  if (!candidates.length) { state.stats.noBots = (state.stats.noBots || 0) + 1; return; }
   const local = log.slice(0, -1);
   // A bot named in the message answers, outside the per-system limit.
   const text = String(event.message || "").toLowerCase();
-  const named = text.length >= 3 && candidates.find((bot) => {
-    const name = String(bot.characterName || "").toLowerCase();
-    const first = (name.split(/\s+/)[0] || "").replace(/[^a-z0-9]/g, "");
-    return (name.length >= 3 && text.includes(name)) || (first.length >= 4 && new RegExp(`\\b${first}\\b`).test(text));
-  });
+  // The full name, or a first or last name of 3+ letters as a whole word
+  // (accents folded: "Bjornsson" matches "Bjørnsson").
+  const fold = (value) => String(value || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/ø/g, "o").replace(/æ/g, "ae");
+  const folded = fold(text);
+  const words = new Set(folded.split(/[^a-z0-9]+/).filter(Boolean));
+  const named = text.length >= 3 && (candidates.find((bot) => {
+    const name = fold(bot.characterName);
+    return name.length >= 3 && folded.includes(name);
+  }) || candidates.find((bot) => fold(bot.characterName).split(/[^a-z0-9]+/).some((part) => part.length >= 3 && words.has(part))));
   if (named) {
+    state.stats.named = (state.stats.named || 0) + 1;
     require("./playerBotChatRuntime").onMentioned(named, { authorCharacterID: authorID, message: event.message, local }).catch(() => {});
     return;
   }
-  if (Date.now() - Number(state.lastReplyBySystem.get(systemID) || 0) < REPLY_EVERY_MS) return;
+  if (Date.now() - Number(state.lastReplyBySystem.get(systemID) || 0) < REPLY_EVERY_MS) { state.stats.throttled = (state.stats.throttled || 0) + 1; return; }
+  state.stats.replies = (state.stats.replies || 0) + 1;
   state.lastReplyBySystem.set(systemID, Date.now());
   const bot = candidates[Math.floor(Math.random() * candidates.length)];
   require("./playerBotChatRuntime")._testing.said.delete(positive(bot.characterID));
@@ -358,8 +364,13 @@ function enqueue(event) {
 }
 
 // A line of chat for a bot; resolves to null when the brain cannot answer in time.
+// A player who talks to a bot expects an answer in seconds: replies wait at
+// most REPLY_WAIT_MS for the model, then the bot uses its own line.
+const REPLY_WAIT_MS = () => Math.max(250, Number(process.env.EVEJS_PLAYER_BOTS_BRAIN_REPLY_WAIT_MS) || 10_000);
+const REPLY_KINDS = new Set(["reply", "mention", "pm"]);
 function requestLine(bot, kind, values = {}) {
   if (!enabled()) return Promise.resolve(null);
+  const waitMs = REPLY_KINDS.has(String(kind)) ? Math.min(REPLY_WAIT_MS(), LINE_WAIT_MS()) : LINE_WAIT_MS();
   return new Promise((resolve) => {
     const id = enqueue({
       type: "line",
@@ -368,7 +379,7 @@ function requestLine(bot, kind, values = {}) {
       persona: { name: bot.characterName, specialty: bot.specialty, corporationID: positive(bot.corporationID) },
       context: values,
     });
-    const timer = setTimeout(() => settle(id, null), LINE_WAIT_MS());
+    const timer = setTimeout(() => { state.stats.lineTimeouts = (state.stats.lineTimeouts || 0) + 1; settle(id, null); }, waitMs);
     if (timer.unref) timer.unref();
     state.waiting.set(id, { resolve, timer });
   });

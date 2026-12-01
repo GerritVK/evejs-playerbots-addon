@@ -442,7 +442,7 @@ function step(bot, targetEntityID, options = {}) {
       try { fired = deps.fleet()._combatKit.fireWeapons(bot, attached, targetID); } catch (_) { fired = 0; }
     }
     if (fired && profile) noteIncoming(targetID, positive(bot.characterID), profile.weapons.reduce((sum, weapon) => sum + (Number(weapon.dps) || 0), 0));
-    let drones = deps.combat().getControlledDrones(attached.scene, attached.entity.itemID);
+    let drones = deps.combat().getControlledCombatDrones(attached.scene, attached.entity.itemID);
     const controlRange = (profile && profile.droneControlRange) || 20_000;
     if (!drones.length && (!Number.isFinite(distance) || distance <= controlRange)) {
       try {

@@ -1699,7 +1699,29 @@ function handlePersistenceWorkerRecovered(operations = []) {
 // Persist a SQLite-backed table by diffing its current cache state against
 // the last-persisted baseline and upserting/deleting only the rows that
 // actually changed — no whole-table rewrite.
+// Playerbots diagnostics: a save of one table that holds the game loop for
+// long is named in the log (at most once a minute per table), with how it
+// diffed (partial rows or the whole table) and how many rows it wrote.
+const SLOW_FLUSH_MS = Math.max(50, Number(process.env.EVEJS_SLOW_FLUSH_LOG_MS) || 250);
+const slowFlushLoggedAt = new Map();
 function flushSqliteTable(table, options = {}) {
+  const startedAt = performance.now();
+  const before = { partial: flushStats.partial, full: flushStats.full };
+  let written = 0;
+  try {
+    written = flushSqliteTableNow(table, options);
+    return written;
+  } finally {
+    const ms = performance.now() - startedAt;
+    if (ms >= SLOW_FLUSH_MS && Date.now() - Number(slowFlushLoggedAt.get(table) || 0) >= 60_000) {
+      slowFlushLoggedAt.set(table, Date.now());
+      const mode = flushStats.full > before.full ? "whole table" : flushStats.partial > before.partial ? "touched rows" : "no diff";
+      try { log.warn(`[DATABASE] Slow save of ${table}: ${Math.round(ms)} ms (${mode}, ${Number(written) || 0} row(s) written)`); } catch (_) { /* logging is best effort */ }
+    }
+  }
+}
+
+function flushSqliteTableNow(table, options = {}) {
   persistenceRoles.assertRoleMayMutateTable(PROCESS_ROLE, table, "flush");
   assertPersistenceOwnerHealthy();
   ensureSqliteReady();
@@ -2028,10 +2050,11 @@ function saveGroupNow() {
   for (const table of tables) {
     if (!isSqliteTable(table)) flushTable(table);
   }
-  const group = { seq, covered: seq, done: false };
+  const group = { seq, covered: seq, done: false, startedAt: performance.now(), tables: sqliteTables.length };
   const handle = sqliteTables.length
     ? flushTablesAsync(sqliteTables, (ok) => finishGroup(group, ok))
     : null;
+  group.diffMs = performance.now() - group.startedAt;
   // A table still dirty was not diffed into this group (an unconfirmed batch of it was sent
   // again instead), so the group covers only the writes before that table's oldest one.
   for (const table of dirty) {
@@ -2050,9 +2073,17 @@ function saveGroupNow() {
   if (saveWaiters.length > 0) handle.waitAsync();
 }
 
+// Playerbots diagnostics: a group save that keeps its waiters (bot steps,
+// the director) waiting for long is logged at most once a minute.
+let slowGroupLoggedAt = 0;
 function finishGroup(group, ok) {
   if (group.done) return;
   group.done = true;
+  const totalMs = group.startedAt ? performance.now() - group.startedAt : 0;
+  if (totalMs >= 5_000 && Date.now() - slowGroupLoggedAt >= 60_000) {
+    slowGroupLoggedAt = Date.now();
+    try { log.warn(`[DATABASE] Slow group save: ${Math.round(totalMs)} ms for ${group.tables || 0} table(s) (diff on the game thread ${Math.round(group.diffMs || 0)} ms), ${saveWaiters.length} waiter(s)`); } catch (_) { /* best effort */ }
+  }
   if (groupInFlight === group) groupInFlight = null;
   if (ok) settleSaveWaiters(group.covered, true);
   else failSaveWaiters(group.seq);
@@ -2430,10 +2461,22 @@ function durableFlushFailure(options, error) {
 
 // Resolves once the table's writes, and every other write made before the call, are on disk. It
 // waits for the next group; see flushDurable.
+// Playerbots: bot steps and the director waited for the next group save
+// after almost every write of the playerBots table (each wait up to a full
+// group, which on a large world took many seconds), so a step held its
+// scheduler slot for ~10 s and the director pass for ~30 s. The write is
+// already in memory and the group save on the 2 s slot writes it; a hard
+// kill can lose those last seconds of bot state, which bots accept.
+// EVEJS_PLAYER_BOTS_WAIT_FOR_SAVES=1 restores the wait.
+const NO_WAIT_TABLES = new Set(["playerBots"]);
 async function flushTableDurable(table) {
   persistenceRoles.assertRoleMayMutateTable(PROCESS_ROLE, table, "flush");
   assertPersistenceOwnerHealthy();
   if (!ensureCached(table)) return { success: false, errorMsg: "TABLE_NOT_FOUND", flushed: false };
+  if (NO_WAIT_TABLES.has(table) && productionOwner && String(process.env.EVEJS_PLAYER_BOTS_WAIT_FOR_SAVES || "").trim() !== "1") {
+    if (dirty.has(table)) scheduleFlush(table);
+    return { success: true, errorMsg: null, flushed: false, deferred: true };
+  }
   return flushDurable();
 }
 

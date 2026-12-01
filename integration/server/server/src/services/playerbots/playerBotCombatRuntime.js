@@ -716,17 +716,43 @@ function getDroneBayItems(bot, shipID) {
   });
 }
 
+// Mining (101), salvage (1159) and logistic (640) drones cannot attack. A
+// pilot under fire recalls them and puts its combat drones out instead.
+const NON_COMBAT_DRONE_GROUPS = new Set([101, 1159, 640]);
+const droneGroupCache = new Map();
+function isCombatDroneType(typeID) {
+  const id = Number(typeID) || 0;
+  if (!id) return true; // unknown type: never hold a drone back from a fight
+  if (droneGroupCache.has(id)) return droneGroupCache.get(id);
+  let combat = true;
+  try {
+    const type = require("../inventory/itemTypeRegistry").resolveItemByTypeID(id) || {};
+    combat = !NON_COMBAT_DRONE_GROUPS.has(Number(type.groupID));
+  } catch (_) { combat = true; }
+  droneGroupCache.set(id, combat);
+  return combat;
+}
+
+function getControlledCombatDrones(scene, shipID) {
+  return getControlledDrones(scene, shipID).filter((drone) => isCombatDroneType(drone.typeID));
+}
+
 function launchDrones(bot, session, scene, shipID, selectedTypeID = 0) {
   // selectedTypeID was formerly used to launch only the faction-preferred
   // drone. A site flight is checked as a complete, validated set; launch the
   // complete set so the bot does not enter a wave with one drone's DPS.
   void selectedTypeID;
-  const bay = getDroneBayItems(bot, shipID);
+  // Mining drones out: bring them home first, they hold the bandwidth.
+  const workers = getControlledDrones(scene, shipID).filter((drone) => !isCombatDroneType(drone.typeID));
+  if (workers.length) {
+    try { require("../drone/droneRuntime").commandReturnBay(session, workers.map((drone) => Number(drone.itemID))); } catch (_) { /* retried next step */ }
+  }
+  const bay = getDroneBayItems(bot, shipID).filter((item) => isCombatDroneType(item.typeID));
   if (!bay.length) return { success: false, message: "The ship has no combat drones in its bay." };
   const inventory = require("./playerBotInventoryRuntime");
   const requests = bay.map((item) => [Number(item.itemID), inventory.unitsOf(item)]);
   const result = require("../drone/droneRuntime").launchDronesForSession(session, requests);
-  const launched = getControlledDrones(scene, shipID);
+  const launched = getControlledCombatDrones(scene, shipID);
   return launched.length
     ? { success: true, drones: launched, requested: requests, response: result && result.response }
     : { success: false, message: "The drone service did not launch a controllable drone.", response: result && result.response };
@@ -2682,6 +2708,8 @@ module.exports = {
   botVersusBotCombatEnabled,
   getCombatContext,
   getControlledDrones,
+  getControlledCombatDrones,
+  isCombatDroneType,
   launchDrones,
   estimateEffectiveHitPoints,
   advanceCombat,

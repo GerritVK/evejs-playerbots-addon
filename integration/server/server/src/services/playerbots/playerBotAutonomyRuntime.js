@@ -310,11 +310,17 @@ async function scheduleNavigationTask(taskID, dueAtMs = Date.now() + 1000) {
   const normalizedTaskID = String(taskID || "").trim().toUpperCase();
   if (!normalizedTaskID) throw new Error("PLAYERBOT_NAVIGATION_TASK_ID_REQUIRED");
   const normalizedDueAtMs = Math.max(Date.now() + 1, Math.trunc(Number(dueAtMs)));
+  const payload = { taskID: normalizedTaskID };
+  try {
+    const task = require("./playerBotTaskRuntime").getTask(normalizedTaskID) || {};
+    const pilotID = Math.trunc(Number(task.characterID || (task.payload && task.payload.characterID) || (task.provider && task.provider.characterID)) || 0);
+    if (pilotID > 0 && urgentPilot(pilotID)) payload.urgent = true;
+  } catch (_) { /* not urgent */ }
   return durableScheduler.schedule({
     jobID: `playerbots:navigation:${normalizedTaskID}:${normalizedDueAtMs}`,
     type: NAVIGATION_JOB_TYPE,
     dueAtMs: normalizedDueAtMs,
-    payload: { taskID: normalizedTaskID },
+    payload,
   });
 }
 
@@ -554,15 +560,31 @@ async function handleNavigationJob(job = {}) {
   }
 }
 
+// A pilot in a system a player can see: its steps jump the scheduler queue
+// (payload.urgent), so it reacts in seconds, not behind out-of-sight work.
+function urgentPilot(characterID) {
+  try {
+    const record = require("../character/characterState").getCharacterRecord(characterID) || {};
+    const systemID = Math.trunc(Number(record.solarSystemID) || 0);
+    if (!systemID) return false;
+    const watched = require("./playerBotQuietTravelRuntime").watchedSystems();
+    return watched.has(systemID);
+  } catch (_) {
+    return false;
+  }
+}
+
 function createIndustryCycleStepJob(characterID, dueAtMs = Date.now() + 1000) {
   const normalizedID = Math.trunc(Number(characterID));
   if (!Number.isSafeInteger(normalizedID) || normalizedID <= 0) throw new Error("PLAYERBOT_INDUSTRY_CYCLE_BOT_REQUIRED");
   const normalizedDueAtMs = Math.max(Date.now() + 1, Math.trunc(Number(dueAtMs)));
+  const payload = { characterID: normalizedID };
+  if (urgentPilot(normalizedID)) payload.urgent = true;
   return {
     jobID: `playerbots:industry-cycle:${normalizedID}:${normalizedDueAtMs}`,
     type: INDUSTRY_CYCLE_JOB_TYPE,
     dueAtMs: normalizedDueAtMs,
-    payload: { characterID: normalizedID },
+    payload,
   };
 }
 
@@ -605,7 +627,7 @@ async function wakeIndustryCycleStep(characterID, options = {}) {
     const current=jobs.filter(j=>j&&j.type===INDUSTRY_CYCLE_JOB_TYPE&&Number(j.payload?.characterID)===id&&
       ["scheduled","running"].includes(j.state)).sort((a,b)=>a.dueAtMs-b.dueAtMs)[0];
     if(current){
-      const result=await durableScheduler.wakeEarlier(current.jobID,dueAtMs);
+      const result=await durableScheduler.wakeEarlier(current.jobID,dueAtMs,{urgent:options.immediate===true||urgentPilot(id)});
       if(result&&["scheduled","running"].includes(result.state))return result;
     }
     return ensureIndustryCycleStep(id,dueAtMs);

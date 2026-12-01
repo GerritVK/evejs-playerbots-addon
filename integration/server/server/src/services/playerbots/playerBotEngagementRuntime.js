@@ -76,7 +76,7 @@ function rangesFor(fit, entity, rangePolicy, lock) {
 
 function readDrones(input, deps) {
   return input.fleetDrones ? input.fleetDrones.read()
-    : deps.combat.getControlledDrones(input.attached.scene, input.attached.entity.itemID);
+    : (deps.combat.getControlledCombatDrones || deps.combat.getControlledDrones)(input.attached.scene, input.attached.entity.itemID);
 }
 
 function report(status, delayMs, reason = null, detail = null) {

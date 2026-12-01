@@ -492,7 +492,7 @@ function createDurableScheduler(options = {}) {
         Promise.resolve({ scheduled: 0, jobs: [] });
     },
     cancel: (jobID) => call("cancel", { jobID }),
-    wakeEarlier: (jobID, dueAtMs) => call("wakeEarlier", { jobID, dueAtMs }),
+    wakeEarlier: (jobID, dueAtMs, options = {}) => call("wakeEarlier", { jobID, dueAtMs, urgent: options && options.urgent === true }),
     list: (query = {}) => call("list", query && typeof query === "object" ? query : {}),
     register(type, handler) {
       const normalizedType = String(type || "").trim();

@@ -89,6 +89,9 @@ services:
     pull_policy: never
     entrypoint: ["node", "/app/addons/playerbots/brain/index.js"]
     command: []
+    # The image runs as "node", but a new named volume is created root-owned,
+    # so the brain could not save its memory (personas, grudges) to /data.
+    user: "0:0"
     environment:
       BRAIN_OLLAMA_URL: ${BRAIN_OLLAMA_URL:-}
       BRAIN_OLLAMA_API_KEY: ${BRAIN_OLLAMA_API_KEY:-}

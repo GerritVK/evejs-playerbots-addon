@@ -61,6 +61,13 @@ const MAX_CONCURRENT_DISPATCH = Math.max(
   1,
   Math.min(128, Math.trunc(Number(process.env.EVEJS_SCHEDULER_MAX_CONCURRENT_DISPATCH)) || DEFAULT_MAX_CONCURRENT_DISPATCH),
 );
+// Playerbots: steps of pilots a player can see (payload.urgent) go first and
+// may use a few slots beyond the cap, so a bot under fire near a player is
+// not stuck behind minutes of out-of-sight work.
+const URGENT_EXTRA_SLOTS = Math.max(0, Math.min(64, Math.trunc(Number(process.env.EVEJS_SCHEDULER_URGENT_EXTRA_SLOTS)) || 8));
+function isUrgentJob(job) {
+  return Boolean(job && job.payload && job.payload.urgent === true);
+}
 const { listScheduledJobs } = require(path.join(__dirname, "./scheduledJobQuery"));
 let dispatchPaused = process.env.EVEJS_SCHEDULER_START_PAUSED === "1";
 let publishEvent = null;
@@ -167,16 +174,18 @@ function nextWakeAtMs(nowMs = Date.now()) {
     job.state === "running" && Number(job.leaseUntilMs || 0) > nowMs,
   ).length;
   const availableSlots = Math.max(0, MAX_CONCURRENT_DISPATCH - activeLeases);
+  const urgentSlots = Math.max(0, MAX_CONCURRENT_DISPATCH + URGENT_EXTRA_SLOTS - activeLeases);
   let next = Number.POSITIVE_INFINITY;
   for (const job of jobs) {
     if (job.state === DEAD_LETTER_STATE) continue;
     let candidate = Number.POSITIVE_INFINITY;
+    const slots = isUrgentJob(job) ? urgentSlots : availableSlots;
     if (job.state === "running") {
       // A full dispatcher wakes when the first live lease runs out.
       const leaseUntilMs = Number(job.leaseUntilMs || 0);
-      if (leaseUntilMs <= nowMs && availableSlots > 0) candidate = nowMs;
+      if (leaseUntilMs <= nowMs && slots > 0) candidate = nowMs;
       else if (leaseUntilMs > nowMs) candidate = leaseUntilMs;
-    } else if (job.state === "scheduled" && availableSlots > 0) {
+    } else if (job.state === "scheduled" && slots > 0) {
       candidate = Number(job.dueAtMs || 0);
     }
     if (candidate >= 0 && candidate < next) next = candidate;
@@ -243,13 +252,20 @@ async function leaseDueJobs() {
   const nowMs = Date.now();
   const jobs = Object.values(readJobs())
     .filter(Boolean)
-    .sort((left, right) => Number(left.dueAtMs) - Number(right.dueAtMs));
+    .sort((left, right) => (Number(isUrgentJob(right)) - Number(isUrgentJob(left))) ||
+      (Number(left.dueAtMs) - Number(right.dueAtMs)));
   const activeLeases = jobs.filter((job) =>
     job.state === "running" && Number(job.leaseUntilMs || 0) > nowMs,
   ).length;
   let availableSlots = Math.max(0, MAX_CONCURRENT_DISPATCH - activeLeases);
+  // Urgent jobs sort first and may run up to URGENT_EXTRA_SLOTS past the cap.
+  let urgentSlots = Math.max(0, MAX_CONCURRENT_DISPATCH + URGENT_EXTRA_SLOTS - activeLeases);
   for (const current of jobs) {
-    if (availableSlots <= 0) break;
+    const urgent = isUrgentJob(current);
+    if (urgent ? urgentSlots <= 0 : availableSlots <= 0) {
+      if (urgent) continue;
+      break;
+    }
     let job = current;
     if (job.state === DEAD_LETTER_STATE) continue;
     if (job.state === "running") {
@@ -274,6 +290,7 @@ async function leaseDueJobs() {
     writeJob(leased.jobID, leased);
     leasedJobs.push(leased);
     availableSlots -= 1;
+    urgentSlots -= 1;
   }
   return leasedJobs;
 }
@@ -428,8 +445,10 @@ async function handleCommand(command, payload = {}, { metadata }) {
     const dueAtMs = normalizeDueAtMs(payload.dueAtMs);
     const current = readJob(jobID);
     if (!current) return null;
-    if (current.state !== "scheduled" || current.dueAtMs <= dueAtMs) return cloneValue(current);
-    const next = { ...current, dueAtMs, updatedAtMs: Date.now() };
+    const markUrgent = payload.urgent === true && current.state === "scheduled" && !isUrgentJob(current);
+    if (current.state !== "scheduled" || (current.dueAtMs <= dueAtMs && !markUrgent)) return cloneValue(current);
+    const next = { ...current, dueAtMs: Math.min(current.dueAtMs, dueAtMs), updatedAtMs: Date.now(),
+      ...(markUrgent ? { payload: { ...(current.payload || {}), urgent: true } } : {}) };
     writeJob(jobID, next);
     armTimerAt(dueAtMs);
     return cloneValue(next);
