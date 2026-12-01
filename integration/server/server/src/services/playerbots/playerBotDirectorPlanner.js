@@ -13,8 +13,10 @@
 // - Load: the working cap follows the server's tick lag, up to the Work
 //   slots setting.
 
-const FILL_SECONDS = 15 * 60;
-const MIN_PER_TICK = 5;
+// Every idle pilot is tried within 10 minutes; a batch of at least 10 spreads
+// the pass's fixed cost (roster indexes, capacity, about half a second).
+const FILL_SECONDS = 10 * 60;
+const MIN_PER_TICK = 10;
 // Up to 1,440 jobs a minute (25,000 pilots within the 15-minute fill); a slow
 // last batch halves the next one.
 const MAX_PER_TICK = 120;
@@ -122,6 +124,12 @@ function createPlanner(options = {}) {
     for (const bot of ready) {
       const id = positive(bot.id);
       if (urgent.has(id) && chosen.length < perTick) { chosen.push(id); taken.add(id); urgent.delete(id); }
+    }
+    // Idle pilots where a player can see them go next: a pilot sitting docked
+    // near a player is the one that looks dead.
+    for (const bot of ready) {
+      const id = positive(bot.id);
+      if (bot.near === true && !taken.has(id) && chosen.length < perTick) { chosen.push(id); taken.add(id); }
     }
     // Even mix: queue per specialty, longest idle first.
     const queues = new Map();

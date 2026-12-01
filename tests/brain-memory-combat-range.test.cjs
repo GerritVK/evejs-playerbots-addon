@@ -389,7 +389,7 @@ test("director planner: paces, mixes specialties, backs off and follows load", (
   const snap = (extra = {}) => ({ now: 1_000_000, tickSeconds: 5, maxOnline: 5000, load: {}, working: 0, idle,
     rosterBySpecialty: { mining: 600, security: 300 }, workingBySpecialty: { mining: 0, security: 0 }, ...extra });
   const first = planner.plan(snap());
-  assert.equal(first.length, 5); // 900 idle over 15 min at 5 s ticks
+  assert.equal(first.length, 10); // 900 idle over 10 min at 5 s ticks is 8; at least 10
   // Even mix: both specialties get turns although mining has twice the bots.
   assert.ok(first.some((id) => id > 600) && first.some((id) => id <= 600));
   planner.report(first.map((id) => ({ id, outcome: "nothing" })), 1_000_000);

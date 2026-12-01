@@ -27,6 +27,13 @@ the Windows launcher package adds a fourth number for its own releases.
   (`EVEJS_PLAYER_BOTS_FLEET_NAP=0` keeps them connected); in sight they still
   answer their FC at once. Station work (industry, refining, selling) stays
   docked as before.
+- **More pilots at work, and the ones near a player first.** The director now
+  offers work to every idle pilot within 10 minutes (was 15) and to at least
+  10 a tick (was 5), which spreads its fixed cost per pass. Idle pilots in a
+  player's area (their system and the few jumps around it) are offered work
+  right after pilots that just finished a job, ahead of everyone else, so the
+  space a player can see fills first. Those pilots are live: they undock and
+  fly, while pilots elsewhere are simulated until a player comes near.
 - **Mixed jobs in every corporation.** Each bot corporation was all one
   specialty, so a planetary corporation's space was nothing but mining barges.
   Each one now keeps its own trade for most members, and a share take up
