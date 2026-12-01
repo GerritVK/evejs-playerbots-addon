@@ -93,7 +93,7 @@ AutonomyRuntime 2.0k.
 ## 6. How to run and check
 
 ```
-EVEJS_ROOT=/home/claude/combined261130 node --test tests/*.test.cjs
+EVEJS_ROOT=<workdir>/combined261130 node --test tests/*.test.cjs
 python3 tools/playerbots/build-addon-package.py --compat-root <PRISTINE EveJS release>
 python3 tools/playerbots/build-windows-native.py
 ```

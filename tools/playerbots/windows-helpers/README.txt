@@ -1,6 +1,8 @@
-Playerbots helpers. Each one finds the newest EveJS folder in C:\EVE
-(C:\EVE\evejs-<version>, highest version with a compose.yaml) and acts only
-on that one, wherever it is started from.
+Playerbots helpers. Each one finds the newest EveJS folder in EVE_HOME
+(EVE_HOME\evejs-<version>, highest version with a compose.yaml) and acts only
+on that one, wherever it is started from. EVE_HOME is C:\EVE unless you set
+it first (for example: set EVE_HOME=D:\Games\EVE). Keep find-newest.cmd in
+the same folder as the helpers; they call it from there.
 
   RebuildPlayerbots.bat   rebuild the image with the current code and start
                           server, brain and bots

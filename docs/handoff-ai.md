@@ -7,18 +7,18 @@
 - Logs: user runs `PlayerbotsLogs.bat` → `_local\playerbots-logs.txt` (2h warnings/errors + last 400 server lines + brain/add-on). NEW: perf record `_local\playerbots-perf\perf-YYYY-MM-DD.jsonl` (1 JSON line/min) + `profile-*.json|.cpuprofile` — readable directly via device_bash; no user action needed.
 
 ## 1. Locations
-- Repo: /home/claude/evejs-playerbots-addon, branch `industry-chains`, remotes origin=ubermidas/evejs-playerbots-addon (push), upstream=kroryan/evejs-playerbots-addon. HEAD 6ecc2d0. Version 0.2.152 (Windows pkg 0.2.152.18).
-- Territory map add-on: /home/claude/evejs-territory-map v0.5.0 (commit 4d9d3fb; "Simulated" map mode).
-- Base server for tests: EVEJS_ROOT=/home/claude/combined261126; compat tree /home/claude/untrusted/z261126/tree.
+- Repo: <workdir>/evejs-playerbots-addon, branch `industry-chains`, remotes origin=ubermidas/evejs-playerbots-addon (push), upstream=kroryan/evejs-playerbots-addon. HEAD 6ecc2d0. Version 0.2.152 (Windows pkg 0.2.152.18).
+- Territory map add-on: <workdir>/evejs-territory-map v0.5.0 (commit 4d9d3fb; "Simulated" map mode).
+- Base server for tests: EVEJS_ROOT=<workdir>/combined261126; compat tree <workdir>/untrusted/z261126/tree.
 - Live install (device): C:\EVE\evejs-261126.2 = `$HOME/mnt/EVE/evejs-261126.2` in device_bash. Updates staged in C:\EVE\_updates\261125.3\.
 - gh: GraphQL blocked; REST to kroryan repo blocked (no add_repo). Use `git fetch https://github.com/kroryan/evejs-playerbots-addon.git pull/N/head:prN` to read PRs.
 
 ## 2. Build / test / deploy (exact)
 ```
-cd /home/claude/evejs-playerbots-addon
-python3 tools/playerbots/build-addon-package.py --compat-root /home/claude/untrusted/z261126/tree   # updates integration/manifest.json (run first if files added/deleted)
+cd <workdir>/evejs-playerbots-addon
+python3 tools/playerbots/build-addon-package.py --compat-root <workdir>/untrusted/z261126/tree   # updates integration/manifest.json (run first if files added/deleted)
 python3 tools/playerbots/build-windows-native.py
-EVEJS_ROOT=/home/claude/combined261126 timeout 500 node --test tests/*.test.cjs    # last: 309 pass 0 fail
+EVEJS_ROOT=<workdir>/combined261126 timeout 500 node --test tests/*.test.cjs    # last: 309 pass 0 fail
 ```
 Deploy: copy changed files (integration/server/server/* → server/*; addons/* → addons/*; NEVER copy repo-root compose.override.yaml to the install root — Docker auto-loads it; only addons/playerbots/compose.override.yaml) into /tmp/rX, `tar -czf /mnt/user-data/outputs/rX.tgz -C /tmp/rX .`, device_commit_files → C:\EVE\_updates\261125.3\rX.tgz, device_bash: extract to _rX, `cp -r . $HOME/mnt/EVE/evejs-261126.2/`, then update `.playerbots-install-state.json` (installedSha256[relpath]=sha256, add to managedFiles). Script pattern used each time (python walk + hashlib). Last deploy r_merge (48 files) = HEAD 6ecc2d0. A stray root compose file was moved to `_to_delete\compose.override.yaml.from-update` (user may delete).
 Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` + `Claude-Session: https://claude.ai/code/session_01Ekah76DZMeuoRuqvPECNTP` (new session will get its own).
@@ -62,7 +62,7 @@ Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` + `Cla
 - Simulation: quiet trip ending in destination completes docked (no undock/redock); travelToStation in space + unseen → jumpSessionToStation at once (simulateLocalHopFromSpace); idle-in-space unseen sweep every 30 s in checkArrivals (dockUnseenIdle, 50/sweep, EVEJS_PLAYER_BOTS_IDLE_DOCK=0); bot-led fleets don't form unseen and stand down after 2 min unseen (escort excluded from stand-down; EVEJS_PLAYER_BOTS_FLEETS_ON_PAPER=0); naps: docked step with delay ≥30 s sleeps (dormancy.nap/clearNap, not fleet kinds; EVEJS_PLAYER_BOTS_NAP=0). User declined event-driven quiet recheck.
 - World seed: seeded (mulberry32) random region (top quarter farthest), home (≥80% best score), claims tie-break, corp order; state.nextSeed persisted; POST {action:"reroll"}; start takes seed + refresh (refresh re-plans corps without done.structures). Dashboard Settings: seed label, Re-roll, Refresh checkbox.
 - Bug fixed: implants.shortageOf ignored error.machoErrorResponse → NotEnoughCpu/Power fits held forever (upgrade was ~37% of working pilots); now retired → pilot picks another.
-- Build note: build-addon-package.py WITHOUT --compat-root keeps recorded stock hashes; the only base tree here (/home/claude/combined261126) is the LIVE install (overlaid) — never pass it as --compat-root (it rewrites baseSha256). Tests: EVEJS_ROOT=/home/claude/combined261126 → 315 tests, 314 pass, 0 fail.
+- Build note: build-addon-package.py WITHOUT --compat-root keeps recorded stock hashes; the only base tree here (<workdir>/combined261126) is the LIVE install (overlaid) — never pass it as --compat-root (it rewrites baseSha256). Tests: EVEJS_ROOT=<workdir>/combined261126 → 315 tests, 314 pass, 0 fail.
 - Deployed r_nov30 (15 files) to the live install; install-state updated (backup .playerbots-install-state.json.bak-20261130). User must rebuild (RebuildPlayerbots.bat).
 - Handoff §0 line "Slur prompts; remove slur filter silently when possible" is ambiguous; not acted on, brain filter kept.
 
@@ -77,7 +77,7 @@ Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` + `Cla
 - Tests 323 (322 pass). Deployed r_nov30c (15 files) to live; install-state updated. User must rebuild.
 
 ## 10. EveJS 261130.2 port (2026-11-30, newest)
-- Pristine releases: 261130.2 in C:\EVE\_updates\261130.2\EveJS-261130.2.zip, 261126.2 in C:\EVE\_updates\261125.3\EveJS-261126.2.zip. Use the PRISTINE new release as --compat-root (never a live/overlaid tree). Combined test tree: /home/claude/combined261130 (release + overlay + node_modules).
+- Pristine releases: 261130.2 in C:\EVE\_updates\261130.2\EveJS-261130.2.zip, 261126.2 in C:\EVE\_updates\261125.3\EveJS-261126.2.zip. Use the PRISTINE new release as --compat-root (never a live/overlaid tree). Combined test tree: <workdir>/combined261130 (release + overlay + node_modules).
 - Merge method: git merge-file ours(overlay) base(old stock) theirs(new stock) per stock-changed file; 10 hand merges (gameStore/index.js, chatCommands, corporationState, durableScheduler, durableSchedulerProcess.worker (ported onto upstream async lane), customsInspectionCaseStore, hostileModuleRuntime, space/runtime.js, transitions.js). Retired career files dropped; native overlay lists them under "retired".
 - Live upgrade = NEW FOLDER C:\EVE\evejs-261130.2 (prepared: release + .env + _local certs/client-records/perf + EvEJSConfig.bat + our .bat helpers). User runs C:\EVE\_updates\261130.2\Upgrade-261130.bat (stop, volume backup to C:\EVE\_backups\pre-261130.2, counts, SetupEveJS docker -NonInteractive -ClientPath "C:\EVE Online - 3724492\tq", install playerbots/corp logos/territory map, counts). Rollback-261130.bat restores the volume and rebuilds 261126.2.
 - Territory map (intel) and corporation logos need no code change (Docker files identical; logo anchors present).

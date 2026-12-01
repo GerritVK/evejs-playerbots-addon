@@ -2,9 +2,9 @@
 rem Rebuild the EveJS image with the current Playerbots code, start the
 rem server, the brain and the bots, and write everything to a log Claude can
 rem read: <newest EveJS>\_local\playerbots-rebuild.log
-rem Always targets the NEWEST EveJS folder in C:\EVE, never an older one.
+rem Always targets the NEWEST EveJS folder in EVE_HOME (default C:\EVE), never an older one.
 setlocal
-call "C:\EVE\playerbots-tools\find-newest.cmd" || (pause & exit /b 1)
+call "%~dp0find-newest.cmd" || (pause & exit /b 1)
 cd /d "%EVEJS%"
 set "LOG=%EVEJS%\_local\playerbots-rebuild.log"
 set "COMPOSE=docker compose -f compose.yaml -f addons/playerbots/compose.override.yaml"

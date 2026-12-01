@@ -59,7 +59,7 @@ function settingsPanel(cfg) {
       <label class="check"><input type="radio" name="mode" value="remote"${remote ? " checked" : ""}> <span><strong>Remote Ollama</strong><br><small>An Ollama (<code>http://host:11434</code>) or Open WebUI (<code>http://host:3000/ollama</code>, with its API key) on another machine.</small></span></label>
     </div>
     <div class="form-grid mt-14" id="brain-remote"${remote ? "" : " hidden"}>
-      <label>Address<input class="field" name="remoteUrl" type="url" placeholder="http://192.168.1.20:11434" value="${esc(cfg.remoteUrl || "")}"><small>Kept in the brain's own volume, not in the add-on.</small></label>
+      <label>Address<input class="field" name="remoteUrl" type="url" placeholder="http://ollama-host.example:11434" value="${esc(cfg.remoteUrl || "")}"><small>Kept in the brain's own volume, not in the add-on.</small></label>
       <label>API key<input class="field" name="apiKey" type="password" placeholder="${cfg.apiKey ? "saved (leave as is to keep it)" : "only for Open WebUI"}" value="${esc(cfg.apiKey || "")}"><small>Never shown again once saved.</small></label>
     </div>
     <div class="form-grid mt-14">

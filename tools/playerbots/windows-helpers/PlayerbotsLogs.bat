@@ -1,8 +1,8 @@
 @echo off
 rem Saves recent server, brain and add-on logs of the NEWEST EveJS folder in
-rem C:\EVE to <newest EveJS>\_local\playerbots-logs.txt.
+rem EVE_HOME (default C:\EVE) to <newest EveJS>\_local\playerbots-logs.txt.
 setlocal
-call "C:\EVE\playerbots-tools\find-newest.cmd" || (pause & exit /b 1)
+call "%~dp0find-newest.cmd" || (pause & exit /b 1)
 cd /d "%EVEJS%"
 set "COMPOSE=docker compose -f compose.yaml -f addons/playerbots/compose.override.yaml"
 set "OUT=_local\playerbots-logs.txt"

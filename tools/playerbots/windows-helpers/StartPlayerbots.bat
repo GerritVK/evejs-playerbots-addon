@@ -1,9 +1,9 @@
 @echo off
 rem Starts the server (if needed), waits until it is healthy (up to 30 minutes;
 rem a large world takes a while), then the brain and the bots. Always the
-rem NEWEST EveJS folder in C:\EVE. Log: <newest EveJS>\_local\playerbots-start.log
+rem NEWEST EveJS folder in EVE_HOME (default C:\EVE). Log: <newest EveJS>\_local\playerbots-start.log
 setlocal
-call "C:\EVE\playerbots-tools\find-newest.cmd" || (pause & exit /b 1)
+call "%~dp0find-newest.cmd" || (pause & exit /b 1)
 cd /d "%EVEJS%"
 set "PY=python"
 where python >nul 2>&1 || set "PY=py -3"
