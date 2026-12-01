@@ -143,7 +143,8 @@ function siteEligibility(site, fit) {
   }
   if (doctrine) {
     const minimumResistance = MIN_SITE_RESIST_BY_TIER[Math.min(5, difficulty)] || MIN_SITE_RESIST_BY_TIER[5];
-    const resistances = fit.shieldResistances || {};
+    // The tank that matters: shield or armor, whichever resists more.
+    const resistances = fit.tankResistances || fit.shieldResistances || {};
     const weakestIncomingResistance = doctrine.damageTypes.reduce((weakest, damageType) => {
       const value = Number(resistances[damageType]);
       return Number.isFinite(value) ? Math.min(weakest, value) : Number.NEGATIVE_INFINITY;
@@ -159,7 +160,9 @@ function siteEligibility(site, fit) {
     const droneDamageByTypeID = fit.droneDamageTypeByID || {};
     const preferredDrone = Object.entries(droneDamageByTypeID)
       .find(([, damageType]) => normalized(damageType) === doctrine.preferredDroneDamage);
-    if (!preferredDrone && (fit.weaponDoctrine || fit.isCarrier)) {
+    // Gun, missile and carrier ships pick charges or fighters for damage
+    // type; only drone boats need the right drones.
+    if (!preferredDrone && (number(fit.weapons, 0) > 0 || fit.weaponDoctrine || fit.isCarrier)) {
       return { eligible: true, difficulty, encounterLoad, doctrine, selectedDroneTypeID: 0, selectedDroneDamageType: null };
     }
     if (!preferredDrone) {

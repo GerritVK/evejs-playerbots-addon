@@ -385,8 +385,9 @@ async function advanceFleetAttack(operation, bot, dependencies = {}) {
   if (!Number.isFinite(distance)) return { delayMs: COMBAT_POLL_MS };
   const effectiveDroneRange = Math.max(1_000, Math.min(15_000,
     Number(fit.droneAttackRange) || 15_000,
-    Number(fit.droneControlRange) || 15_000));
-  const maxTargetRange = Math.max(1_000, Number(entity.maxTargetRange) || effectiveDroneRange);
+    Number(fit.droneControlRange) || 15_000,
+    Number(fit.weaponRange) > 0 ? Number(fit.weaponRange) : Infinity));
+  const maxTargetRange = Math.max(1_000, Number(fit.lockRange) || Number(entity.maxTargetRange) || effectiveDroneRange);
   const approachRange = Math.max(1_000, Math.min(effectiveDroneRange * 0.7, maxTargetRange * 0.8));
   if (distance > WARP_RANGE_METERS) {
     const warp = kit.space.warp(bot, Number(target.itemID));
@@ -475,7 +476,11 @@ async function advanceFleetAttack(operation, bot, dependencies = {}) {
     }
     return { delayMs: COMBAT_POLL_MS };
   }
-  const fleetVolley = fitDoctrines()?.engageCombatStep(bot, { session, scene, entity, target, space: kit.space, mode: operation.mode || "war" });
+  // The shared combat step leads; the tactical engine alone is the fallback.
+  let ownStep = false;
+  try { ownStep = require("./playerBotFightBackRuntime").gunSupport(bot, target.itemID); } catch (_) { ownStep = false; }
+  const fleetVolley = ownStep ? { delayMs: COMBAT_POLL_MS }
+    : fitDoctrines()?.engageCombatStep(bot, { session, scene, entity, target, space: kit.space, mode: operation.mode || "war" });
   if (fleetVolley && !requiredDroneTypes.length) return { delayMs: COMBAT_POLL_MS };
   let currentDrones = drones;
   if (!currentDrones.length) {
@@ -485,6 +490,7 @@ async function advanceFleetAttack(operation, bot, dependencies = {}) {
     kit.record(operation, `Launched ${currentDrones.length} fitted combat drone(s) for locked target ${operation.targetID}.`);
     kit.save(operation);
   }
+  try { require("./playerBotFightBackRuntime").gunSupport(bot, target.itemID); } catch (_) { /* drones still fight */ }
   if (!currentDrones.some((drone) => Number(drone.targetID) === Number(target.itemID))) {
     const response = kit.droneRuntime.commandEngage(session,
       currentDrones.map((drone) => Number(drone.itemID)), Number(target.itemID));

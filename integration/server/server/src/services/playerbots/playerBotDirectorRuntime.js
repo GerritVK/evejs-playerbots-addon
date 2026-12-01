@@ -28,7 +28,10 @@ const INDUSTRY_MAX_RUNS = 5;
 // 0 lets the cycle's planner pick the most profitable product at the station.
 const AUTO_PRODUCT = 0;
 const MINING_TRIPS_PER_ASSIGNMENT = 2;
-const FAILURE_COOLDOWN_MS = 60 * 60 * 1000;
+// A failed start waits ten minutes (was an hour) before the pilot is tried again.
+// A failed start is retried soon; the director process doubles the wait for
+// a pilot that keeps failing.
+const FAILURE_COOLDOWN_MS = 90 * 1000;
 const LOSS_COOLDOWN_MS = 2 * 60 * 60 * 1000;
 const NO_OPPORTUNITY_COOLDOWN_MS = 30 * 60 * 1000;
 const MARKET_ORDER_CAPACITY_RETRY_COOLDOWN_MS = 5 * 60 * 1000;
@@ -38,12 +41,18 @@ const EMPTY_SALE_RETRY_COOLDOWN_MS = 2 * 60 * 60 * 1000;
 const UPGRADE_RETRY_COOLDOWN_MS = 60 * 60 * 1000;
 const UPGRADE_MARKET_QUEUE_RETRY_MS = 5 * 60 * 1000;
 const MIN_PRODUCTIVE_BOTS_PER_HUMAN_CORP = 3;
-const DEFAULT_MAX_CONCURRENT_WORK = 5_000;
+const DEFAULT_MAX_CONCURRENT_WORK = 25_000;
 // A light director pass may run every few seconds for a large connected
 // roster. Resume and start work in bounded waves so filling the work queue
 // cannot turn one pass into hundreds of synchronous authority mutations.
-const MAX_CAPACITY_RESUMES_PER_PASS = 20;
-const MAX_DIRECTOR_ASSIGNMENT_ATTEMPTS_PER_PASS = 20;
+const MAX_CAPACITY_RESUMES_PER_PASS = 40;
+// Assignments started per director pass. Passes run every 15 s or so; at 20 a
+// pass a 5,000-pilot roster could not keep up with finished work, so the
+// default is 60 and EVEJS_PLAYER_BOTS_DIRECTOR_ASSIGNMENTS_PER_PASS tunes it.
+const MAX_DIRECTOR_ASSIGNMENT_ATTEMPTS_PER_PASS = (() => {
+  const value = Math.trunc(Number(process.env.EVEJS_PLAYER_BOTS_DIRECTOR_ASSIGNMENTS_PER_PASS));
+  return Number.isFinite(value) && value >= 1 ? Math.min(500, value) : 60;
+})();
 // A pass stops yielding after this much time parked, so a saturated event
 // loop cannot stretch one pass across minutes.
 // 0: a director pass keeps yielding however long it has been parked. A limit
@@ -53,7 +62,12 @@ const MAX_DIRECTOR_ASSIGNMENT_ATTEMPTS_PER_PASS = 20;
 const MAX_DIRECTOR_PASS_PARKED_MS = 0;
 // Refit a small capsule cohort per pass so recovery buys never create a market
 // burst. Deferred/existing recoveries do not consume this start budget.
-const MAX_CAPSULE_RECOVERIES_PER_PASS = 20;
+const MAX_CAPSULE_RECOVERIES_PER_PASS = 40;
+const ROSTER_INDEX_TTL_MS = 30_000;
+let rosterIndexCache = null;
+// A pilot with no work in any priority is looked at again after this long,
+// instead of on every pass (each look is a full assignment search).
+const NO_WORK_RECHECK_MS = 90_000;
 // Initial rosters and recovery can place many pilots in one station system.
 // Relocation itself is durable, paced navigation; cap it at the fleet size so
 // over-limit pilots do not have to wait through repeated small waves.
@@ -117,6 +131,15 @@ function readDirectorBotAssignments() {
 
 function getBotDirectorAssignment(characterID) {
   return readDirectorBotAssignments()[String(Math.trunc(Number(characterID) || 0))] || {};
+}
+
+// Recall all bots: forget failure cooldowns and "no work" waits.
+function clearAssignmentCooldowns(characterID) {
+  const entry = { ...getBotDirectorAssignment(characterID) };
+  if (!entry.cooldownUntil && !entry.noWorkUntil) return false;
+  entry.cooldownUntil = 0;
+  entry.noWorkUntil = 0;
+  return saveBotDirectorAssignment(characterID, entry);
 }
 
 function createDashboardAssignmentReader() {
@@ -505,9 +528,12 @@ function canAssignAtCapacity(options = {}) {
   // full; the regular per-bot operation and route limits still apply.
   if (options.assignmentKind === "structure-core-install" || options.structureMaintenance === true ||
       options.headquartersStructure === true) return true;
-  if (options.assignmentKind === "relocate") {
-    return options.overSystemLimit === true &&
-      options.humanControlled !== true &&
+  // Leaving a crowded system takes a relocation slot. Any other move (to the
+  // corporation's home region, to where its work is) is ordinary work: it was
+  // refused outright here unless the pilot sat in a crowded system, so those
+  // pilots were skipped every pass ("all relocation slots in use").
+  if (options.assignmentKind === "relocate" && options.overSystemLimit === true) {
+    return options.humanControlled !== true &&
       Number(options.activeRelocations) < getMaxConcurrentCapacityRelocations();
   }
   if (options.needsMinimumProductiveWork === true || active < limit) return true;
@@ -593,7 +619,7 @@ function clearColonySetupAssignment(characterID) {
 
 function isProductiveWorkEntry(entry) {
   return entry.source === "cycle" ||
-    ["mine", "sell", "haul", "fulfill", "trade-run", "pi-collect", "combat", "sovereignty", "alliance-courier", "structure-procurement", "structure-deployment", "structure-core-install", "structure-service-provision"]
+    ["mine", "sell", "haul", "fulfill", "trade-run", "pi-collect", "combat", "sovereignty", "alliance-courier", "structure-procurement", "structure-deployment", "structure-core-install", "structure-service-provision", "industry-chain", "gather"]
       .includes(entry.kind);
 }
 
@@ -652,6 +678,19 @@ function choosePostCapacityAssignment(assignment, systemCount, limit, humanContr
 // How many jumps beyond the nearest free system a relocating pilot may go to
 // reach a less crowded one.
 const RELOCATION_SPREAD_HOPS = 4;
+
+// With GM assistance on, a docked pilot leaving a crowded system is moved
+// at once instead of flying out. Returns true when it was moved.
+function gmRelocate(bot, stationID) {
+  try {
+    if (require("./playerBotConfigurationRuntime").getSettings().gmAssistEnabled !== true) return false;
+    const character = readSharedCharacterRecord(bot.characterID) || {};
+    if (!Number(character.stationID || character.structureID) || !Number(stationID)) return false;
+    const session = require("./playerBotSpaceRuntime").getActorSession(bot);
+    const result = require("../../space/transitions").jumpSessionToStation(session, Number(stationID));
+    return !(result && result.success === false);
+  } catch (_) { return false; }
+}
 
 function findRelocationStation(bot, rosterCounts, options = {}) {
   const worldData = require("../../space/worldData");
@@ -984,7 +1023,11 @@ function enforceConcurrentWorkLimit(options = {}) {
     Number(isFiniteDestinationWork(right)) - Number(isFiniteDestinationWork(left)) ||
     workStagePriority(right) - workStagePriority(left) ||
     (Date.parse(left.work.createdAt || "") || 0) - (Date.parse(right.work.createdAt || "") || 0));
-  const entriesToPause = new Set(selectWorkToPause(entries, capacity.limit, protectedEntries, humanControlledBotIDs));
+  // With the director process, its lag-based working cap bounds the work;
+  // this old global cap pausing running jobs would fight it.
+  let processOwnsWork = false;
+  try { processOwnsWork = require("./playerBotDirectorProcessRuntime").enabled(); } catch (_) { processOwnsWork = false; }
+  const entriesToPause = new Set(processOwnsWork ? [] : selectWorkToPause(entries, capacity.limit, protectedEntries, humanControlledBotIDs));
   // Per-system overflow is resolved by relocating idle bots. Do not pause
   // in-flight work just because an order temporarily brings in a visitor.
   let paused = 0;
@@ -1627,6 +1670,35 @@ function chooseAssignment(bot, options = {}) {
   if (expiredCorporateOutput && !marketCapacityRetryCoolingDown) {
     return { kind: "sell", corporateListing: true, originStationID: Number(expiredCorporateOutput.stationID) };
   }
+  // Work priorities (playerBotWorkPriorityRuntime): the specialty is the first
+  // priority, not the only one. Pilots in the secondary share lead with
+  // another priority; everyone falls through the list when one has no work.
+  // Simulated pilots start in the ship their job needs (playerBotGmOutfitRuntime).
+  let gmPlan = null;
+  try { gmPlan = require("./playerBotGmOutfitRuntime").plan(bot); } catch (_) { gmPlan = null; }
+  if (gmPlan) return { kind: "gm-outfit", plan: gmPlan };
+  const workPriority = require("./playerBotWorkPriorityRuntime");
+  const workOrder = workPriority.workOrder(bot);
+  const primaryKind = workPriority.primaryKind(bot);
+  const workContext = { operations, balance, lastCycle, structureRuntime };
+  if (workOrder[0] !== primaryKind) {
+    const lead = tryWorkKind(workOrder[0], bot, options, workContext);
+    if (lead) return lead;
+  }
+  if (primaryKind === "planetary") {
+    const planetary = tryWorkKind("planetary", bot, options, workContext);
+    if (planetary) return planetary;
+  }
+  // Raw materials mining and PI do not cover (gas, moon materials, relics,
+  // datacores) for a corporation's industry plan (playerBotGatheringRuntime).
+  // Both are optional layers: a failure there never blocks ordinary work.
+  let gathering = null;
+  try { gathering = require("./playerBotGatheringRuntime").chooseGathering(bot); } catch (_) { gathering = null; }
+  if (gathering) return { kind: "gather", plan: gathering };
+  // Bot-run corporations build their production tree (playerBotIndustryChainRuntime).
+  let chainWork = false;
+  try { chainWork = bot.specialty === "industry" && require("./playerBotIndustryChainRuntime").shouldAssign(bot); } catch (_) { chainWork = false; }
+  if (chainWork) return { kind: "industry-chain" };
   if (bot.specialty === "industry" && balance >= INDUSTRY_MIN_BALANCE &&
       !industryCycleNeedsManualReview(lastCycle) &&
       !industryCoolingDown(lastCycle)) {
@@ -1641,7 +1713,8 @@ function chooseAssignment(bot, options = {}) {
   // own a hauler they work like everyone else.
   if (bot.specialty === "trade") {
     const tradeAssignment = chooseTradeAssignment(bot, options, balance, operations);
-    if (tradeAssignment !== undefined) return tradeAssignment;
+    if (tradeAssignment) return tradeAssignment;
+    if (tradeAssignment === null) return chooseByWorkOrder(workOrder, ["trade"], bot, options, workContext);
   }
   // Complete a mining assignment after fitting its ship before reconsidering a combat hull.
   if (options.prioritizeProductiveWork === true ||
@@ -1704,9 +1777,94 @@ function chooseAssignment(bot, options = {}) {
     const objective = require("./playerBotSovereigntyRuntime").findSovereigntyObjective(bot);
     if (objective && operationRuntime.hasRoleShipFit(bot, role)) return { kind: "sovereignty", objective };
   }
-  // A negative cash flow, including unsold stock, delays reinvestment to
-  // prevent repeatedly tying up capital before the market clears.
-  return chooseMiningAssignment(bot, options);
+  // Nothing in the specialty right now: the corporation's other priorities.
+  return chooseByWorkOrder(workOrder, [primaryKind, workOrder[0]], bot, options, workContext);
+}
+
+// When nothing in the pilot's priorities fits: a haul for a pilot with a
+// hauler, else belt ratting in a combat ship (a first T1 hull bought when the
+// pilot can pay for it). Null: the pilot has nothing and logs off.
+function chooseFallbackAssignment(bot, operations) {
+  try {
+    const last = operations.getOperation(bot.characterID);
+    if (operations.hasRoleShipFit(bot, "trade")) {
+      const plan = require("./playerBotTradeRunRuntime").planTradeRun(bot);
+      if (plan) return { kind: "trade-run", plan };
+    }
+    if (operations.hasRoleShipFit(bot, "security")) {
+      return combatCoolingDown(last) ? null : { kind: "combat", mode: "security" };
+    }
+    const balance = Number(getCharacterWallet(bot.characterID)?.balance) || 0;
+    const hull = operations.nextShipUpgrade(bot, "security", { skipDoctrine: true });
+    if (hull && balance >= Number(hull.minBalance) && !upgradeCoolingDown(last)) {
+      return { kind: "upgrade", role: "security", rung: hull, marketStationID: operations.findUpgradeMarketStation(bot, hull) };
+    }
+  } catch (_) { /* nothing fits */ }
+  return null;
+}
+
+// The first kind of work in the pilot's order that has a job for it.
+function chooseByWorkOrder(workOrder, tried, bot, options, context) {
+  for (const kind of workOrder) {
+    if (tried.includes(kind)) continue;
+    const assignment = tryWorkKind(kind, bot, options, context);
+    if (assignment) return assignment;
+  }
+  return tried.includes("mining") ? null : chooseMiningAssignment(bot, options);
+}
+
+function hasOtherRoleFit(bot, operations) {
+  if (typeof operations.hasRoleShipFit !== "function") return false;
+  return ["trade", "security", "piracy", "sovereignty"].some((role) => {
+    try { return operations.hasRoleShipFit(bot, role); } catch (_) { return false; }
+  });
+}
+
+// One kind of work, without changing the pilot's ship for a role it does
+// not fly (only mining, the general ladder, may buy a first hull).
+function tryWorkKind(kind, bot, options, context) {
+  const operations = context.operations;
+  try {
+    switch (kind) {
+      case "mining":
+        if (operations.hasRoleShipFit(bot, "mining") || !hasOtherRoleFit(bot, operations)) return chooseMiningAssignment(bot, options);
+        return null;
+      case "industry": {
+        if (require("./playerBotIndustryChainRuntime").shouldAssign(bot, { anySpecialty: true })) return { kind: "industry-chain" };
+        const lastCycle = context.lastCycle;
+        if (bot.specialty === "industry" && context.balance >= INDUSTRY_MIN_BALANCE &&
+            !industryCycleNeedsManualReview(lastCycle) && !industryCoolingDown(lastCycle)) {
+          const facility = typeof context.structureRuntime.findAccessibleManufacturingFacility === "function"
+            ? context.structureRuntime.findAccessibleManufacturingFacility(bot)
+            : null;
+          return { kind: "industry", runs: INDUSTRY_MAX_RUNS, maxSpend: Math.min(INDUSTRY_MAX_SPEND, Math.floor(context.balance * INDUSTRY_SPEND_SHARE)),
+            ...(facility ? { facilityID: facility.facilityID } : {}) };
+        }
+        return null;
+      }
+      case "trade": {
+        if (bot.specialty === "trade") return chooseTradeAssignment(bot, options, context.balance, operations) || null;
+        if (!operations.hasRoleShipFit(bot, "trade")) return null;
+        const plan = require("./playerBotTradeRunRuntime").planTradeRun(bot);
+        return plan ? { kind: "trade-run", plan } : null;
+      }
+      case "planetary": {
+        if (options.prioritizeHeadquarters) return null;
+        if (typeof operations.nextPlanetaryLaunch === "function" && operations.nextPlanetaryLaunch(bot)) return { kind: "pi-collect" };
+        if (!options.skipColony && needsColonySetup(bot)) return { kind: "colony" };
+        return null;
+      }
+      case "combat": {
+        if (["security", "piracy"].includes(bot.specialty)) return null;
+        if (!operations.hasRoleShipFit(bot, "security") || combatCoolingDown(operations.getOperation(bot.characterID))) return null;
+        return { kind: "combat", mode: "security" };
+      }
+      default:
+        return null;
+    }
+  } catch (_) {
+    return null;
+  }
 }
 
 function onlineHumanCorporationIDs() {
@@ -1735,7 +1893,7 @@ function getProductiveBotCountsByCorporation(corporationIDs, entries = listActiv
   const productiveKinds = new Set([
     "mine", "sell", "haul", "fulfill", "trade-run", "pi-collect", "combat", "agent-mission", "sovereignty",
     "alliance-courier", "structure-procurement", "structure-deployment",
-    "structure-core-install", "structure-service-provision",
+    "structure-core-install", "structure-service-provision", "industry-chain", "gather",
   ]);
   for (const entry of entries) {
     const corporationID = Number(entry.corporationID) || 0;
@@ -1750,9 +1908,10 @@ function getProductiveBotCountsByCorporation(corporationIDs, entries = listActiv
 }
 
 function isProductiveAssignment(assignment) {
+  if (!assignment) return false;
   return assignment.headquarters === true || assignment.headquartersStructureUpgrade === true ||
     ["mine", "industry", "sell", "haul", "fulfill", "trade-run", "pi-collect", "combat", "sovereignty",
-      "alliance-courier", "alliance-founding", "structure-procurement", "structure-deployment", "structure-core-install", "structure-service-provision", "order-build", "order-courier"]
+      "alliance-courier", "alliance-founding", "structure-procurement", "structure-deployment", "structure-core-install", "structure-service-provision", "order-build", "order-courier", "industry-chain", "gather"]
       .includes(assignment.kind);
 }
 
@@ -1767,6 +1926,7 @@ async function runDirectorInternal(bots = [], options = {}) {
   const summary = { enabled: isEnabled(), active: 0, assigned: 0, mine: 0, industry: 0, upgrade: 0,
     sell: 0, "trade-run": 0, "order-courier": 0, "order-build": 0, "alliance-courier": 0, "structure-procurement": 0, "structure-deployment": 0, "structure-core-install": 0, "structure-service-provision": 0, colony: 0,
     "alliance-founding": 0, combat: 0, "agent-mission": 0, sovereignty: 0, relocate: 0, activeRelocations: 0,
+    "industry-chain": 0, gather: 0, "gm-outfit": 0,
     recoveredColonyReviews: 0, recoveredLegacyPIExports: 0, capsuleRecoveries: 0, structureConflictWarsDeclared: 0,
     firstWarGrants: 0, warShipBudgetsFunded: 0, warPilotsRecruited: 0, failures: 0 };
   const skipGlobalMaintenance = options.skipGlobalMaintenance === true;
@@ -1906,7 +2066,13 @@ async function runDirectorInternal(bots = [], options = {}) {
   activeWorkEntries ||= listActiveWorkEntries();
   const productiveByCorporation = getProductiveBotCountsByCorporation(humanCorporations, activeWorkEntries);
   const maxAgentMissions = Math.min(32, Math.max(0, Number(process.env.EVEJS_PLAYER_BOTS_MAX_AGENT_MISSIONS ?? 12) || 0));
-  let activeAgentMissions = activeWorkEntries.reduce((count, entry) => count + Number(entry.work?.kind === "agent-mission"), 0);
+  // The limit is for missions flown live where players can see; out of sight
+  // the site is simulated, so those missions do not count and are not limited.
+  let watchedForMissions = new Set();
+  try { watchedForMissions = require("./playerBotQuietTravelRuntime").watchedSystems(); } catch (_) { watchedForMissions = new Set(); }
+  const missionIsLive = (systemID) => watchedForMissions.has(Number(systemID) || 0);
+  let activeAgentMissions = activeWorkEntries.reduce((count, entry) => count + Number(entry.work?.kind === "agent-mission" &&
+    (missionIsLive(entry.work.missionSystemID) || missionIsLive(BOT_CAPACITY.getBotSystemID(entry.work)))), 0);
   if (!skipGlobalMaintenance) {
     try {
       const mobilization = await require("./playerBotWarMobilizationRuntime")
@@ -2036,7 +2202,16 @@ async function runDirectorInternal(bots = [], options = {}) {
   }
   budget.switchStage("roster-indexes");
   await budget.checkpoint();
-  const botSystemIDs = new Map(allRosterBots.map((bot) => [Number(bot.characterID), BOT_CAPACITY.getBotSystemID(bot)]));
+  // The director process runs small batches every few seconds: the
+  // roster-wide indexes (every pilot's system, the capsule scan) are reused
+  // for ROSTER_INDEX_TTL_MS instead of rebuilt for each batch.
+  const reuseIndexes = options.plannedByProcess === true && skipGlobalMaintenance;
+  const cachedIndexes = reuseIndexes && rosterIndexCache && Date.now() - rosterIndexCache.at < ROSTER_INDEX_TTL_MS &&
+    rosterIndexCache.size === allRosterBots.length ? rosterIndexCache : null;
+  const botSystemIDs = cachedIndexes ? cachedIndexes.botSystemIDs
+    : new Map(allRosterBots.map((bot) => [Number(bot.characterID), BOT_CAPACITY.getBotSystemID(bot)]));
+  const scanCapsules = !cachedIndexes;
+  if (reuseIndexes && !cachedIndexes) rosterIndexCache = { at: Date.now(), size: allRosterBots.length, botSystemIDs };
   if (!activeWorkEntries) activeWorkEntries = listActiveWorkEntries();
   const capacityWorkEntries = getCapacityWorkEntries(activeWorkEntries);
   const activeSystemCounts = countActiveEntriesBySystem(capacityWorkEntries, botSystemIDs, humanControlledBotIDs);
@@ -2063,7 +2238,7 @@ async function runDirectorInternal(bots = [], options = {}) {
     activeWorkEntries, botSystemIDs, jitaSystemID, humanControlledBotIDs,
   );
   const miningIncomingBySystem = countMiningArrivals(
-    listActiveWorkEntries(), botSystemIDs, humanControlledBotIDs,
+    activeWorkEntries, botSystemIDs, humanControlledBotIDs,
   );
   let activeRelocations = countActiveCapacityRelocations(activeWorkEntries);
   // Pilots working in each system (relocations are leaving, so they do not
@@ -2079,7 +2254,7 @@ async function runDirectorInternal(bots = [], options = {}) {
     entry.source === "operation" && entry.kind === "colony").length;
   summary.activeRelocations = activeRelocations;
   const operationRuntime = require("./playerBotOperationRuntime");
-  const capsuleCandidates = allRosterBots.map((bot) => {
+  const capsuleCandidates = (scanCapsules ? allRosterBots : []).map((bot) => {
     if (!bot || bot.status === "paused" || bot.autonomyPaused === true ||
         humanControlledBotIDs.has(Number(bot.characterID))) return null;
     const character = readSharedCharacterRecord(bot.characterID) || {};
@@ -2111,6 +2286,34 @@ async function runDirectorInternal(bots = [], options = {}) {
     },
   });
   summary.capsuleRecoveryAttempts = capsuleRecoveryBatch.attempts;
+  // Stranded pilots: in space with no job (a failed start or a blocked job
+  // leaves the ship coasting on its undock heading). Dock them at the nearest
+  // station so they can take work again instead of drifting off for an hour.
+  summary.strandedDocked = 0;
+  for (const bot of bots) {
+    if (summary.strandedDocked >= MAX_CAPSULE_RECOVERIES_PER_PASS) break;
+    if (!bot || bot.status === "paused" || bot.autonomyPaused === true || isBusy(bot.characterID)) continue;
+    if (humanControlledBotIDs.has(Number(bot.characterID))) continue;
+    if (operationRuntime.hasActiveOperation(bot.characterID)) continue;
+    const character = readSharedCharacterRecord(bot.characterID) || {};
+    if (Number(character.stationID || character.structureID) > 0 || Number(character.shipTypeID) === 670) continue;
+    const systemID = Number(character.solarSystemID) || 0;
+    if (!systemID) continue;
+    const local = (require("../../space/worldData").getStationsForSystem(systemID) || [])[0];
+    const stationID = Number(local && (local.stationID || local.itemID)) || hubStationFor(bot);
+    if (!stationID) continue;
+    try {
+      const result = operationRuntime.startRelocation(bot.characterName, stationID);
+      if (result && result.success) {
+        summary.strandedDocked += 1;
+        const entry = { ...getBotDirectorAssignment(bot.characterID) };
+        entry.cooldownUntil = 0;
+        entry.lastAssignment = "relocate";
+        entry.lastMessage = `Was idle in space; docking at ${stationID} to take new work.`;
+        saveBotDirectorAssignment(bot.characterID, entry);
+      }
+    } catch (_) { /* next pass */ }
+  }
   budget.switchStage("roster-recovery");
   for (const bot of bots) {
     await budget.checkpoint();
@@ -2204,7 +2407,7 @@ async function runDirectorInternal(bots = [], options = {}) {
         assignment.lastMessage = "Released a stale cooldown so the director can assign another runnable job.";
         saveBotDirectorAssignment(bot.characterID, assignment);
       }
-      return Number(assignment.cooldownUntil || 0) <= now;
+      return Number(assignment.cooldownUntil || 0) <= now && !(Number(assignment.noWorkUntil || 0) > now);
     });
   const candidates = sortDirectorCandidates(eligibleCandidates, {
     getCorporationID: (bot) =>
@@ -2249,11 +2452,33 @@ async function runDirectorInternal(bots = [], options = {}) {
     return entry;
   };
   let assignmentAttempts = 0;
+  const maxAttemptsPerPass = Number(options.maxAttempts) || MAX_DIRECTOR_ASSIGNMENT_ATTEMPTS_PER_PASS;
+  // Why a planned bot got nothing, for the director process's dashboard.
+  const skipped = (bot, why) => { if (options.skipReasons) options.skipReasons.set(Number(bot.characterID), why); };
   const maxCapacityRelocations = getMaxConcurrentCapacityRelocations();
   if (typeof prewarmDirectorWorkerCaches === "function") prewarmDirectorWorkerCaches();
   budget.switchStage("assignment");
+  // Each pilot's assignment time (own time, waiting after yields left out) by
+  // the job it got, for the performance record.
+  const perfLog = require("./playerBotPerfLogRuntime");
+  const clock = require("node:perf_hooks").performance;
+  let timing = null;
+  const flushTiming = () => {
+    if (!timing) return;
+    let kind = "no-job";
+    try {
+      const entry = getBotDirectorAssignment(timing.id) || {};
+      if (Number(entry.lastAssignedAt) >= now) kind = String(entry.lastAssignment || "assigned");
+      else if (options.skipReasons && options.skipReasons.has(timing.id)) kind = "skipped";
+    } catch (_) { /* label only */ }
+    const waited = typeof budget.waitedMs === "function" ? budget.waitedMs() - timing.waited : 0;
+    try { perfLog.noteUpkeep(`assign.${kind}`, Math.max(0, clock.now() - timing.at - waited)); } catch (_) { /* record only */ }
+    timing = null;
+  };
   for (const bot of candidates) {
-    if (assignmentAttempts >= MAX_DIRECTOR_ASSIGNMENT_ATTEMPTS_PER_PASS) break;
+    flushTiming();
+    if (assignmentAttempts >= maxAttemptsPerPass) break;
+    timing = { id: Number(bot.characterID), at: clock.now(), waited: typeof budget.waitedMs === "function" ? budget.waitedMs() : 0 };
     if (await budget.checkpoint()) {
       // Another scheduler job may have started work for this pilot while the
       // pass was parked.
@@ -2277,7 +2502,7 @@ async function runDirectorInternal(bots = [], options = {}) {
     // thousands of pilots in crowded starter systems it made each pass take so
     // long that the pilots who could work were reached rarely or never.
     if (overSystemLimit && !needsMinimumProductiveWork &&
-        activeRelocations >= maxCapacityRelocations) continue;
+        activeRelocations >= maxCapacityRelocations) { skipped(bot, "crowded system, all relocation slots in use"); continue; }
     const escortAssignment = humanControlled ? null : chooseMiningEscortAssignment(bot);
     const coreInstallPlan = escortAssignment ? null : findCoreInstallPlan(structureRuntime, bot);
     const rawStructureMaintenancePlan = escortAssignment || coreInstallPlan ? null :
@@ -2328,7 +2553,7 @@ async function runDirectorInternal(bots = [], options = {}) {
       coreInstallPlan,
       structureMaintenancePlan,
       headquartersStructure: headquartersWorkCanStart,
-    })) continue;
+    })) { skipped(bot, "human corporation pilot, held for its players"); continue; }
     // A live belt-rat request has priority over new market work so a fitted
     // security pilot can respond as soon as its current operation completes.
     // A small deterministic cohort handles PI launches automatically; other
@@ -2398,10 +2623,13 @@ async function runDirectorInternal(bots = [], options = {}) {
         shouldResumeQueuedColonySetup(queuedColonySetup, activeColonySetups)) {
       assignment = { kind: "colony" };
     }
-    if (!assignment && headquartersWorkCanStart && structureRuntime.isMissingCorporationHeadquarters?.(bot)) continue;
-    if (!assignment && !humanControlled && !overSystemLimit && activeAgentMissions < maxAgentMissions &&
-        summary["agent-mission"] < 4 && ["security", "trade", "industry"].includes(bot.specialty) &&
-        require("./playerBotSpaceRuntime").isBotConnectedForWork(bot.characterID, allRosterBots)) {
+    if (!assignment && headquartersWorkCanStart && structureRuntime.isMissingCorporationHeadquarters?.(bot)) { skipped(bot, "waiting for corporation headquarters work"); continue; }
+    const liveMission = missionIsLive(BOT_CAPACITY.getBotSystemID(bot));
+    if (!assignment && !humanControlled && !overSystemLimit &&
+        (!liveMission || (activeAgentMissions < maxAgentMissions && summary["agent-mission"] < 4)) &&
+        ["security", "trade", "industry"].includes(bot.specialty) &&
+        (options.plannedByProcess === true ||
+          require("./playerBotSpaceRuntime").isBotConnectedForWork(bot.characterID, allRosterBots))) {
       const plan = require("./playerBotAgentMissionRuntime").getPlan(bot, readSharedCharacterRecord(bot.characterID), operationRuntime);
       if (plan) assignment = { kind: "agent-mission", plan };
     }
@@ -2411,6 +2639,7 @@ async function runDirectorInternal(bots = [], options = {}) {
       skipColony: hasReviewCycleLock || !canResumeColonySetup(activeColonySetups),
       allowTerritorialMining: true,
     });
+    if (!assignment && options.fallback === true && !humanControlled) assignment = chooseFallbackAssignment(bot, operationRuntime);
     const colonySetupLimit = getMaxConcurrentColonySetups();
     let colonyMarketCapacityBlocked = null;
     let upgradeMarketCapacityBlocked = null;
@@ -2490,7 +2719,7 @@ async function runDirectorInternal(bots = [], options = {}) {
         const residents = Number(marketResidentSystemCounts.get(destinationSystemID)) || 0;
         const arrivals = Number(upgradeIncomingBySystem.get(destinationSystemID)) || 0;
         if (!canReserveSystemArrival(residents, arrivals, marketArrivalLimit(destinationSystemID, autonomousSystemLimit))) {
-          if (assignment.headquarters === true || assignment.headquartersStructureUpgrade === true) continue;
+          if (assignment.headquarters === true || assignment.headquartersStructureUpgrade === true) { skipped(bot, "headquarters ship: market system full"); continue; }
           upgradeMarketCapacityBlocked = { systemID: destinationSystemID, residents, arrivals };
           assignment = chooseAssignment(bot, {
             prioritizeProductiveWork: needsMinimumProductiveWork,
@@ -2526,11 +2755,17 @@ async function runDirectorInternal(bots = [], options = {}) {
           colonyMarketCapacityBlocked ? "jita-market-capacity" : "colony-setup-limit",
           now,
         );
-      }
+      } else if (!assignment) {
+        const entry = { ...getBotDirectorAssignment(bot.characterID) };
+        entry.noWorkUntil = now + NO_WORK_RECHECK_MS;
+        entry.lastMessage = "No work in any of its corporation's priorities right now; looking again shortly.";
+        saveBotDirectorAssignment(bot.characterID, entry);
+      } else skipped(bot, "crowded system, no station with room nearby");
       continue;
     }
     if (!canAssignAtCapacity({
-      active: summary.active,
+      // The director process keeps its own load-scaled working cap.
+      active: options.plannedByProcess === true ? 0 : summary.active,
       limit: summary.capacityLimit,
       needsMinimumProductiveWork,
       assignmentKind: assignment.kind,
@@ -2542,10 +2777,14 @@ async function runDirectorInternal(bots = [], options = {}) {
       }),
       structureMaintenance: assignment.structureMaintenanceUpgrade === true ||
         (assignment.kind === "structure-service-provision" && assignment.plan?.purpose === "maintenance"),
-      overSystemLimit: residentOverLimit,
+      overSystemLimit: overSystemLimit || (assignment.kind === "relocate" && residentCount > autonomousSystemLimit),
       humanControlled,
       activeRelocations,
-    })) continue;
+    })) {
+      skipped(bot, assignment.kind === "relocate" && (overSystemLimit || residentCount > autonomousSystemLimit)
+        ? "crowded system, all relocation slots in use" : `at work capacity (${assignment.kind})`);
+      continue;
+    }
     assignmentAttempts += 1;
     let result = assignment.kind === "order-courier"
       ? require("./playerBotOperationRuntime").startFulfill(bot.characterName, assignment.order)
@@ -2604,6 +2843,7 @@ async function runDirectorInternal(bots = [], options = {}) {
       ? require("./playerBotOperationRuntime").startShipUpgrade(bot.characterName,
         assignment.role || (["security", "piracy", "sovereignty"].includes(bot.specialty) ? bot.specialty : "mining"),
         { autonomous: true, marketStationID: assignment.marketStationID,
+          ...(assignment.rung ? { rung: assignment.rung } : {}),
           ...((industryReviewFallback || canBypassIndustryReview) ? { industryReviewFallback: true } : {}),
           ...(assignment.warMobilizationSupportID ? {
             maxSpend: assignment.maxSpend,
@@ -2617,6 +2857,12 @@ async function runDirectorInternal(bots = [], options = {}) {
       )
       : assignment.kind === "trade-run"
       ? operationRuntime.startTradeRun(bot.characterName, assignment.plan)
+      : assignment.kind === "industry-chain"
+      ? operationRuntime.startIndustryChain(bot.characterName)
+      : assignment.kind === "gm-outfit"
+      ? null
+      : assignment.kind === "gather"
+      ? operationRuntime.startGathering(bot.characterName, assignment.plan)
       : assignment.kind === "combat"
       ? require("./playerBotOperationRuntime").startCombat(bot.characterName, assignment.mode, {
         autonomous: true,
@@ -2626,6 +2872,8 @@ async function runDirectorInternal(bots = [], options = {}) {
       })
       : assignment.kind === "sovereignty"
       ? require("./playerBotSovereigntyRuntime").startOperation(bot.characterName, assignment.objective, { autonomous: true })
+      : assignment.kind === "relocate" && gmRelocate(bot, assignment.stationID)
+      ? { success: true, message: `GM assistance moved ${bot.characterName} to station ${assignment.stationID} out of a crowded system.` }
       : assignment.kind === "relocate"
       ? operationRuntime.startRelocation(bot.characterName, assignment.stationID, {
         ...(assignment.home === true ? { home: true } : {}),
@@ -2652,6 +2900,12 @@ async function runDirectorInternal(bots = [], options = {}) {
         autonomous: true,
         ...((industryReviewFallback || canBypassIndustryReview) ? { industryReviewFallback: true } : {}),
       });
+    // GM outfitting is asynchronous (it charges the wallet).
+    if (assignment.kind === "gm-outfit") {
+      try { result = await require("./playerBotGmOutfitRuntime").outfit(bot, assignment.plan); } catch (error) {
+        result = { success: false, message: `GM outfitting failed: ${String(error && error.message || error).slice(0, 160)}` };
+      }
+    }
     let combatFallbackFailed = false;
     if (assignment.kind === "combat" && isCombatOpportunityUnavailable(result)) {
       const combatUnavailableMessage = String(result.message || "no patrol site was available");
@@ -2718,7 +2972,7 @@ async function runDirectorInternal(bots = [], options = {}) {
         workingBySystem.set(assignedSystemID, (workingBySystem.get(assignedSystemID) || 0) + 1);
       }
       if (assignment.kind === "colony") activeColonySetups += 1;
-      if (assignment.kind === "agent-mission") activeAgentMissions += 1;
+      if (assignment.kind === "agent-mission" && missionIsLive(BOT_CAPACITY.getBotSystemID(bot))) activeAgentMissions += 1;
       if (assignment.kind === "colony" && reservedColonyDestinationSystemID) {
         colonyIncomingBySystem.set(
           reservedColonyDestinationSystemID,
@@ -2758,6 +3012,7 @@ async function runDirectorInternal(bots = [], options = {}) {
     }
     saveBotDirectorAssignment(bot.characterID, entry);
   }
+  flushTiming();
   budget.switchStage("finalize");
   summary.assignmentAttempts = assignmentAttempts;
   summary.assignmentAttemptLimit = MAX_DIRECTOR_ASSIGNMENT_ATTEMPTS_PER_PASS;
@@ -2958,6 +3213,7 @@ function formatPlayerOrders() {
 }
 
 module.exports = {
+  clearAssignmentCooldowns,
   _testing: { saveState, saveStateDurable, flushDirectorTableDurable, industryCoolingDown, marketOrderCapacityCoolingDown, emptySaleCoolingDown, upgradeCoolingDown, combatCoolingDown, countProductiveBots, onlineHumanCorporationIDs,
     chooseAssignment, chooseMiningAssignment, isFiniteDestinationWork, countBotRosterBySystem, applyRelocationReservations,
     chooseStructureMaintenanceAssignment,
@@ -2985,9 +3241,12 @@ module.exports = {
   enforceConcurrentWorkLimit,
   ensureMinimumProductiveWork,
   getMaxConcurrentWork,
+  isBusy,
   getMaxConcurrentCapacityRelocations,
   getMaxConcurrentColonySetups,
   getBotDirectorAssignment,
+  listActiveWorkEntries,
+  chooseFallbackAssignment,
   createDashboardAssignmentReader,
   getQueuedColonySetupCount,
   listQueuedColonySetupAssignments,

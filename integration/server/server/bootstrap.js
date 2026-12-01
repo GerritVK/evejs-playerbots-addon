@@ -509,6 +509,8 @@ async function bootWorld(options = {}) {
   // Structure reads tick every structure; with pilots living in structures
   // that has to be rate-limited (see the module).
   try { require("./src/services/playerbots/playerBotStructureReadThrottle").install(); } catch (_) { /* stock behaviour */ }
+  // Fight-back scans, kill chat and the brain's chat listener on their own beat.
+  try { require("./src/services/playerbots/playerBotReactionLoop").install(); } catch (_) { /* reacts on director steps only */ }
   const playerBotSpaceRuntime = require("./src/services/playerbots/playerBotSpaceRuntime");
   const unregisterPlayerBotSpaceShutdown = database.registerShutdownHook(
     "playerbot-space-actors",
@@ -539,13 +541,11 @@ async function bootWorld(options = {}) {
   try {
     const { pruneLegacyMarketTransactions } = require("./src/services/account/walletMarketTransactionRetention");
     const legacyMarketEntriesRemoved = pruneLegacyMarketTransactions();
-    const walletResult = await productionWalletAuthorityRuntime.start();
+    await productionWalletAuthorityRuntime.start();
     if (legacyMarketEntriesRemoved > 0) {
       log.info(`[WalletAuthority] Removed ${legacyMarketEntriesRemoved} expired legacy wallet market transaction(s).`);
     }
-    log.info(
-      `[WalletAuthority] Process owner ready after flushing ${walletResult.preflightTables} parent table(s).`,
-    );
+    log.info("[WalletAuthority] Process owner ready.");
     // Before anything can pay or spend: a balance edited while the server was
     // down (Config Editor, player import) never passed the wallet limit.
     const walletLimit = await require(path.join(

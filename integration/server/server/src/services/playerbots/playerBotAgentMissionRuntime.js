@@ -22,8 +22,14 @@ const recentAttempts = new Map();
 const rejectedAgents = new Map();
 const nearbyAgents = new Map();
 
+// Levels 1-4 (level 5 agents send pilots into low security). Standings gate
+// the level the way they gate players (the agent authority checks them), and
+// the pilot's ship must suit it.
+const MAX_AGENT_LEVEL = 4;
+
 function kindOfAgent(agent) {
-  if (!agent?.stationID || Number(agent.level) !== 1 || agent.importantMission ||
+  const level = Number(agent?.level) || 0;
+  if (!agent?.stationID || level < 1 || level > MAX_AGENT_LEVEL || agent.importantMission ||
       /storyline|career|epic|research/i.test(String(agent.missionTypeLabel || ""))) return null;
   const kind = String(agent.missionKind || "").toLowerCase();
   if (kind === "mining") return "mining";
@@ -77,6 +83,28 @@ function supportsMission(record, kind) {
     : kind === "security" && SECURITY_KINDS.has(missionKind) && !record.cargo;
 }
 
+// The highest agent level the pilot's ship suits: security by doctrine tier
+// (frigates and destroyers level 1, cruisers 2, battlecruisers and heavy
+// cruisers 3, battleships 4); haulers and mining ships run any level.
+const LEVEL_BY_TIER = [1, 1, 2, 3, 3, 4];
+function maxLevelFor(bot, character, kind) {
+  if (kind !== "security") {
+    const role = kind === "mining" ? "mining" : "trade";
+    try {
+      const entry = require("./playerBotFitCatalogRuntime").assignment(bot);
+      if (entry && entry.role === role && Number(entry.hullTypeID) === Number(character.shipTypeID)) return MAX_AGENT_LEVEL;
+    } catch (_) { /* no catalog fit */ }
+    return 2;
+  }
+  try {
+    const entry = require("./playerBotFitCatalogRuntime").assignment(bot);
+    if (entry && Number(entry.hullTypeID) === Number(character.shipTypeID)) {
+      return LEVEL_BY_TIER[Math.max(0, Math.min(5, Number(entry.tier) || 1))];
+    }
+  } catch (_) { /* no catalog fit */ }
+  return 1;
+}
+
 function getPlan(bot, character, operations, requestedKind = null) {
   if (!bot || !character?.shipID || Number(character.shipTypeID) === 670) return null;
   const now = Date.now();
@@ -97,6 +125,7 @@ function getPlan(bot, character, operations, requestedKind = null) {
   const saved = missionState.getCharacterStateSnapshot(id)?.missionsByAgentID || {};
   for (const kind of kinds) {
     if (kind !== "transport" && !operations.hasRoleShipFit(bot, kind === "mining" ? "mining" : "security")) continue;
+    const maxLevel = maxLevelFor(bot, character, kind);
     let transportFreeCargo = Infinity;
     let transportInventory = null;
     if (kind === "transport") {
@@ -109,6 +138,8 @@ function getPlan(bot, character, operations, requestedKind = null) {
     for (const entry of candidates) {
       const { agent } = entry;
       if (entry.kind !== kind || (rejectedAgents.get(`${id}:${agent.agentID}`) || 0) > now) continue;
+      const level = Number(agent.level) || 1;
+      if (level > maxLevel) continue;
       const previous = saved[agent.agentID];
       if (previous && !supportsMission(previous, kind)) continue;
       if (previous && kind === "transport" && transportInventory &&
@@ -116,11 +147,13 @@ function getPlan(bot, character, operations, requestedKind = null) {
           transportInventory.getUnitVolume({ typeID: Number(previous.cargo.typeID) }) * Number(previous.cargo.quantity) > transportFreeCargo + 1e-6) {
         continue;
       }
-      const score = (previous?.runtimeStatus === "accepted" ? 4 : 0) +
+      // Like a player: the highest level the standings and the ship allow,
+      // then the nearest agent.
+      const score = level * 10 + (previous?.runtimeStatus === "accepted" ? 4 : 0) +
         (Number(agent.stationID) === Number(character.stationID) ? 2 : 0) +
         (Number(agent.solarSystemID) === systemID ? 1 : 0);
       if (score <= bestScore || !native.canUseAgent(id, agent)) continue;
-      best = { kind, agentID: Number(agent.agentID), stationID: Number(agent.stationID) };
+      best = { kind, agentID: Number(agent.agentID), stationID: Number(agent.stationID), level };
       bestScore = score;
     }
     if (best) return best;
@@ -261,6 +294,16 @@ async function advanceCombat(operation, bot, attached, context, state, kit) {
     operation.roomQuietSince = Date.now();
     await saveMissionKit(kit, operation);
   }
+  // Guns, missiles, drones and movement by role, like every other fight;
+  // the drone-only routine below is the fallback.
+  try {
+    const stepped = require("./playerBotCombatStepRuntime").step(bot, targetID);
+    if (stepped && stepped.withdraw) {
+      operation.withdrawReason = `Left the mission site: ${stepped.withdraw}.`;
+      return setStage(operation, kit, "withdraw", operation.withdrawReason);
+    }
+    if (stepped && stepped.handled) return { delayMs: WAIT };
+  } catch (_) { /* drone-only fallback */ }
   const drones = kit.combat.getControlledDrones(attached.scene, attached.entity.itemID);
   const volley = fitDoctrines()?.engageCombatStep(bot, {
     session: attached.session,
@@ -309,6 +352,68 @@ function rewardFromJournal(journal, operation) {
     Number(row.transactionID) > Number(operation.journalBefore) && Number(row.referenceID) === operation.agentID &&
     MISSION_REWARD_ENTRY_TYPES.has(Number(row.entryTypeID))
       ? total + (Number(row.amount) || 0) : total, 0) * 100) / 100;
+}
+
+// Out of sight a security mission's site is flown on paper: the pilot stays
+// docked for the site's learned time, earns its learned bounties, and the
+// native mission objective is marked done so the agent hand-in (and its real
+// reward and standings) happens as usual. A learned loss rate can cost the
+// ship; the pilot then withdraws as it would live.
+async function simulateSecuritySite(operation, bot, kit, native, wallet) {
+  if (!["site", "objective"].includes(operation.stage) || operation.simLiveOnly) return null;
+  let simulate = false;
+  try { simulate = require("./playerBotFidelityRuntime").shouldSimulate(operation.missionSystemID, { characterID: bot.characterID }); } catch (_) { simulate = false; }
+  if (!simulate) {
+    if (operation.simSite) { delete operation.simSite; kit.save(operation); }
+    return null;
+  }
+  const sim = require("./playerBotSimJobRuntime");
+  const now = Date.now();
+  if (!operation.simSite) {
+    const trip = sim.plan(missionJobKind(operation), operation.missionSystemID);
+    operation.simSite = { startedAt: now, endsAt: now + trip.durationMs, isk: trip.isk, lost: trip.lost, durationMs: trip.durationMs };
+    kit.record(operation, `Out of sight: the mission site in system ${operation.missionSystemID} is flown on paper (${Math.round(trip.durationMs / 60_000)} min).`);
+    kit.save(operation);
+    return { delayMs: Math.min(trip.durationMs, 60_000) };
+  }
+  if (now < Number(operation.simSite.endsAt)) return { delayMs: Math.min(Number(operation.simSite.endsAt) - now, 60_000) };
+  const trip = operation.simSite;
+  delete operation.simSite;
+  sim.noteSimulated(missionJobKind(operation), operation.missionSystemID, { isk: trip.lost ? 0 : trip.isk, lost: trip.lost, durationMs: trip.durationMs });
+  if (trip.lost) {
+    await sim.paperLoss(bot, { systemID: operation.missionSystemID, reason: "mission site" });
+    operation.withdrawReason = "The pilot lost its ship in the mission site (simulated).";
+    return setStage(operation, kit, "withdraw", operation.withdrawReason);
+  }
+  // Mark the objective first: if the mission system refuses, the site is
+  // flown live and its bounties are paid there, not twice.
+  const done = native.markMissionObjectiveComplete(Number(bot.characterID), { agentID: operation.agentID });
+  if (!done || done.success === false) {
+    kit.record(operation, `The simulated site could not mark the objective (${done && done.errorMsg || "unknown"}); flying it live.`);
+    operation.simLiveOnly = true;
+    kit.save(operation);
+    return null;
+  }
+  await sim.pay(bot, trip.isk, `Bounty prizes, mission in system ${operation.missionSystemID} (simulated)`,
+    `playerbots.sim-mission:${operation.operationID || bot.characterID}:${trip.startedAt}`);
+  return setStage(operation, kit, "turn-in", `Mission site done on paper: ${Number(trip.isk).toLocaleString("en-US")} ISK in bounties.`);
+}
+
+function missionJobKind(operation) {
+  return `mission-security-l${Math.max(1, Math.min(MAX_AGENT_LEVEL, Number(operation.agentLevel) || 1))}`;
+}
+
+function learnFromLiveSite(operation, bot, wallet) {
+  if (!operation.siteStartedAt) return;
+  try {
+    const sim = require("./playerBotSimJobRuntime");
+    sim.observeLive(missionJobKind(operation), operation.missionSystemID, {
+      seconds: (Date.now() - Number(operation.siteStartedAt)) / 1000,
+      isk: Math.max(0, sim.earnings(Number(bot.characterID)) - (Number(operation.siteWalletStart) || 0)),
+    });
+  } catch (_) { /* learning only */ }
+  delete operation.siteStartedAt;
+  delete operation.siteWalletStart;
 }
 
 async function advance(operation, bot, kit) {
@@ -474,6 +579,10 @@ async function advance(operation, bot, kit) {
   const travel = await kit.travelToSystem(operation, bot, operation.missionSystemID);
   if (travel) return travel;
   const state = space.getSpaceState(bot);
+  if (state.docked && operation.missionKind === "security") {
+    const simulated = await simulateSecuritySite(operation, bot, kit, native, wallet);
+    if (simulated) return simulated;
+  }
   if (state.docked) {
     const undock = space.undock(bot, { allowOverCapacityDeparture: true });
     return undock.success ? { delayMs: WAIT } : undock.capacityQueued
@@ -487,6 +596,7 @@ async function advance(operation, bot, kit) {
     return await setStageDurable(operation, kit, "withdraw", operation.withdrawReason);
   }
   if (operation.missionKind === "security" && native.evaluateMissionProgress(id, record)?.objectiveCompleted) {
+    learnFromLiveSite(operation, bot, wallet);
     return await setStageDurable(operation, kit, "turn-in", "The objective is ready for the agent's hand-in check.");
   }
   const context = currentContext(attached, operation.instanceID, id);
@@ -501,6 +611,8 @@ async function advance(operation, bot, kit) {
     return { delayMs: RETRY };
   }
   if (operation.stage === "site") {
+    operation.siteStartedAt = Date.now();
+    operation.siteWalletStart = require("./playerBotSimJobRuntime").earnings(id);
     operation.lastProgressAt = Date.now();
     operation.currentRoom = null;
     operation.visitedRooms = [];

@@ -199,17 +199,32 @@ function forceFor(corporationID, action) {
 
 // ------------------------------------------------------ operation wiring
 
+function industryDemand(corporationID, kind) {
+  try {
+    return require("./playerBotIndustryChainRuntime").wantsDelivery(corporationID, kind);
+  } catch (error) {
+    return false;
+  }
+}
+
 function decorateOperation(operation, bot) {
   if (!operation || !DEPOSIT_KINDS.has(operation.kind)) return;
   const corporationID = positive(operation.corporationID || (bot && bot.corporationID));
   if (!corporationID) return;
-  if (!state.forced.has(corporationID) && !isEnabled(corporationID)) return;
+  // Corporations building their production tree want raw goods delivered
+  // while their plan needs them (playerBotIndustryChainRuntime), unless
+  // deposits were turned off by hand.
+  const industryWants = !state.forced.has(corporationID) && getSettings(corporationID).enabled !== false &&
+    industryDemand(corporationID, operation.kind);
+  if (!state.forced.has(corporationID) && !isEnabled(corporationID) && !industryWants) return;
   const depot = resolveDepot(corporationID);
   if (!depot) return;
   operation.depositToCorporation = true;
   operation.depositStationID = depot.stationID;
   if (operation.kind === "mine") {
     operation.sell = false;
+    // Builders need minerals: refine before handing over.
+    if (industryWants) operation.refine = true;
   } else {
     operation.marketStationID = depot.stationID;
     operation.homeStationID = depot.stationID;
@@ -433,6 +448,7 @@ module.exports = {
   forceFor,
   decorateOperation,
   shouldDeposit,
+  resolveDepot,
   begin,
   beginDurable,
   advance,

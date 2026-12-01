@@ -551,6 +551,15 @@ function listQueuedTasksOfKind(kind) {
   return out;
 }
 
+// Pilots that alone can do a queued task (the owner of a PI colony, say).
+function listQueuedResourceOwners() {
+  const owners = new Set();
+  for (const task of Object.values(readQueue().tasks)) {
+    if (task && task.status === "queued" && Number(task.resourceOwnerCharacterID) > 0) owners.add(Number(task.resourceOwnerCharacterID));
+  }
+  return owners;
+}
+
 const routeTaskIndex = (() => {
   let cached = null;
   return {
@@ -1339,6 +1348,7 @@ async function requestExtractorMaintenanceBatchDurable(bots = []) {
 
 module.exports = {
   listQueuedTasksOfKind,
+  listQueuedResourceOwners,
   hasBlockingLease(characterID) {
     const queue = readQueue();
     return getActiveTaskIndex(queue).leased.some(({ key, task: indexedTask }) => {

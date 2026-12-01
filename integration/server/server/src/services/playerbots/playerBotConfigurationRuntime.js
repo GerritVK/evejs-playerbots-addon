@@ -11,10 +11,14 @@ const launcherOverrides = require("fs").existsSync(nativePlayerbotsPath)
 
 const TABLE = "playerBots";
 const PATH = "/_dashboardSettings";
-const MAX_ROSTER = 15_000;
-const MAX_ONLINE = 5_000;
+// Built for a roster of 25,000: online sessions and running work up to that.
+const MAX_ROSTER = 25_000;
+const MAX_ONLINE = 25_000;
 const MAX_PER_SYSTEM = 300;
-const DEFAULT_PER_SYSTEM = 30;
+const DEFAULT_PER_SYSTEM = 100;
+// Settings saved before the default rose from 30 hold 30 only as the old
+// default: they read as unset until someone saves this setting again.
+const PER_SYSTEM_DEFAULT_MARK = 100;
 const DEFAULT_ONLINE = 300;
 const ROSTER_SEED_SAFETY_LIMITS = Object.freeze({
   batchSize: 10,
@@ -49,7 +53,7 @@ function defaults() {
     maxPerSystem: envInteger("EVEJS_PLAYER_BOTS_MAX_PER_SYSTEM", DEFAULT_PER_SYSTEM, 1, MAX_PER_SYSTEM),
     // The active-work ceiling must cover every pilot the connection scheduler
     // is allowed to keep online; director mutations themselves stay batched.
-    maxConcurrentWork: envInteger("EVEJS_PLAYER_BOTS_MAX_CONCURRENT_WORK", Math.min(rosterTarget, maxOnline), 1, 5_000),
+    maxConcurrentWork: envInteger("EVEJS_PLAYER_BOTS_MAX_CONCURRENT_WORK", rosterTarget, 1, MAX_ROSTER),
     maxConcurrentRelocations: envInteger("EVEJS_PLAYER_BOTS_MAX_CONCURRENT_CAPACITY_RELOCATIONS", 100, 1, 1_000),
     maxConcurrentColonySetups: envInteger("EVEJS_PLAYER_BOTS_MAX_CONCURRENT_COLONY_SETUPS", 10, 1, 500),
     directorThinkMinMs: envInteger("EVEJS_PLAYER_BOTS_DIRECTOR_THINK_MIN_MS", 90_000, 15_000, 60 * 60 * 1000),
@@ -65,6 +69,16 @@ function defaults() {
     autoworkEnabled: process.env.EVEJS_PLAYER_BOTS_AUTOWORK !== "0",
     // Bot corporations form their own mining and combat fleets.
     botFleetsEnabled: process.env.EVEJS_PLAYER_BOTS_BOT_FLEETS !== "0",
+    // Off: no feature that needs GM powers (free skills and ships for GM
+    // outfitting and restocks, faster bot industry jobs).
+    gmAssistEnabled: process.env.EVEJS_PLAYER_BOTS_GM_ASSIST === "1",
+    // On: a separate director process gives out jobs and only pilots with work
+    // (or near players) are online. Off: the in-server director and rotation.
+    directorProcessEnabled: process.env.EVEJS_PLAYER_BOTS_DIRECTOR_PROCESS !== "0",
+    // The director's working cap shrinks while tick lag stays above this and
+    // grows while it stays under 40% of it, never below the floor.
+    directorLagLimitMs: envInteger("EVEJS_PLAYER_BOTS_DIRECTOR_LAG_LIMIT_MS", 1000, 100, 10_000),
+    directorCapFloor: envInteger("EVEJS_PLAYER_BOTS_DIRECTOR_CAP_FLOOR", 1000, 1, MAX_ROSTER),
     smartAiEnabled: process.env.EVEJS_PLAYER_BOTS_SMART_AI !== "0",
     skillInjectorsEnabled: process.env.EVEJS_PLAYER_BOTS_SKILL_INJECTORS !== "0",
     capitalShipsEnabled: process.env.EVEJS_PLAYER_BOTS_CAPITAL_SHIPS === "1",
@@ -81,6 +95,8 @@ const BOUNDS = Object.freeze({
   rosterTarget: [30, MAX_ROSTER],
   rosterCeiling: [30, MAX_ROSTER],
   maxOnline: [1, MAX_ONLINE],
+  directorLagLimitMs: [100, 10_000],
+  directorCapFloor: [1, MAX_ROSTER],
   rosterSeedBatchSize: [1, ROSTER_SEED_SAFETY_LIMITS.batchSize],
   rosterSeedIntervalMs: [5_000, 5 * 60 * 1000],
   rosterSeedMaxEventLoopP95Ms: [25, ROSTER_SEED_SAFETY_LIMITS.eventLoopP95Ms],
@@ -88,7 +104,7 @@ const BOUNDS = Object.freeze({
   rosterSeedMaximumSingleBotMs: [25, ROSTER_SEED_SAFETY_LIMITS.maximumSingleBotMs],
   connectionWindowMs: [5 * 60 * 1000, 7 * 24 * 60 * 60 * 1000],
   maxPerSystem: [1, MAX_PER_SYSTEM],
-  maxConcurrentWork: [1, 5_000],
+  maxConcurrentWork: [1, MAX_ROSTER],
   maxConcurrentRelocations: [1, 1_000],
   maxConcurrentColonySetups: [1, 500],
   directorThinkMinMs: [15_000, 60 * 60 * 1000],
@@ -118,12 +134,15 @@ function getSettings() {
   const settings = { ...baseline };
   for (const [key, [minimum, maximum]] of Object.entries(BOUNDS)) {
     const value = Math.trunc(Number(stored[key]));
+    if (key === "maxPerSystem" && value === 30 && stored.perSystemDefault !== PER_SYSTEM_DEFAULT_MARK) continue;
     if (Number.isSafeInteger(value)) settings[key] = Math.max(minimum, Math.min(maximum, value));
   }
   if (typeof stored.autoworkEnabled === "boolean") settings.autoworkEnabled = stored.autoworkEnabled;
   if (typeof stored.rosterSeedEnabled === "boolean") settings.rosterSeedEnabled = stored.rosterSeedEnabled;
   if (typeof stored.directorWhileSeeding === "boolean") settings.directorWhileSeeding = stored.directorWhileSeeding;
   if (typeof stored.botFleetsEnabled === "boolean") settings.botFleetsEnabled = stored.botFleetsEnabled;
+  if (typeof stored.gmAssistEnabled === "boolean") settings.gmAssistEnabled = stored.gmAssistEnabled;
+  if (typeof stored.directorProcessEnabled === "boolean") settings.directorProcessEnabled = stored.directorProcessEnabled;
   if (typeof stored.smartAiEnabled === "boolean") settings.smartAiEnabled = stored.smartAiEnabled;
   if (typeof stored.skillInjectorsEnabled === "boolean") settings.skillInjectorsEnabled = stored.skillInjectorsEnabled;
   if (typeof stored.capitalShipsEnabled === "boolean") settings.capitalShipsEnabled = stored.capitalShipsEnabled;
@@ -164,6 +183,8 @@ function updateSettings(patch = {}) {
     "rosterSeedEnabled",
     "directorWhileSeeding",
     "botFleetsEnabled",
+    "gmAssistEnabled",
+    "directorProcessEnabled",
     "smartAiEnabled",
     "skillInjectorsEnabled",
     "capitalShipsEnabled",
@@ -201,6 +222,7 @@ function updateSettings(patch = {}) {
     if (Object.hasOwn(stored, key)) next[key] = stored[key];
     else delete next[key];
   }
+  next.perSystemDefault = PER_SYSTEM_DEFAULT_MARK;
   next.updatedAt = new Date().toISOString();
   const result = repo.write(TABLE, PATH, next);
   if (!result.success) return { success: false, message: result.errorMsg || "Could not save playerbot settings." };

@@ -317,6 +317,12 @@ function getCycle(characterID) {
   return cycle ? JSON.parse(JSON.stringify(cycle)) : null;
 }
 
+// Stage and status only, without copying the record (for timing logs).
+function peekCycle(characterID) {
+  const cycle = readCycleRecord(characterID);
+  return cycle ? { stage: cycle.stage, status: cycle.status } : null;
+}
+
 function findExpiredCorporateOutput(bot) {
   const characterID = normalizePositiveInteger(bot && bot.characterID);
   const corporationID = normalizePositiveInteger(
@@ -1070,6 +1076,9 @@ async function stepTravel(cycle, bot) {
 
   const space = getSpace();
   if (dockedStationID) {
+    // Out of sight the hop is done on paper, as for operations.
+    const simulated = require("./playerBotOperationRuntime").simulateLocalHop(cycle, bot, cycle.stationID, currentSystemID, { save: saveCycle });
+    if (simulated) return simulated;
     const result = space.undock(bot, { allowOverCapacityDeparture: true });
     if (!result.success) return result.capacityQueued
       ? { delayMs: TRAVEL_DELAY_MS, capacityQueued: true, capacityReason: result.message }
@@ -2466,7 +2475,7 @@ async function stepSell(cycle, bot) {
       return finishWithCorpShare(cycle, bot, `Cycle closed with unsold output after ${cycle.sellAttempts} attempts: ${reason} The product remains in the personal hangar.`);
     }
     const listingDetail = listingFailure ? ` Market listing rejected: ${listingFailure}.` : "";
-    return block(cycle, "holding", `${reason}${listingDetail} Reintento ${cycle.sellAttempts}/${MAX_SELL_ATTEMPTS}.`);
+    return block(cycle, "holding", `${reason}${listingDetail} Attempt ${cycle.sellAttempts}/${MAX_SELL_ATTEMPTS}.`);
   }
   const stack = stacks[0];
   const stackUnits = Number(stack.singleton) > 0 ? 1 : Math.max(1, Math.trunc(Number(stack.stacksize ?? stack.quantity) || 1));
@@ -2725,5 +2734,6 @@ module.exports = {
   resumeCycle,
   startCycle,
   stopCycle,
+  peekCycle,
 };
 

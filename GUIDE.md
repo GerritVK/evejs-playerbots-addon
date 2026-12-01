@@ -14,6 +14,9 @@ dashboard's built-in **Guide** page covers the same ground in shorter form.
 [Troubleshooting](#troubleshooting) ·
 [Community fittings](#community-fittings)
 
+
+> For the love of the Emperor, please open an issue on [the linked GitHub](https://github.com/kroryan/evejs-playerbots-addon/issues) if something is not working as intended, rather than reporting it in Discord.
+
 ## Running the server
 
 ### Everyday commands
@@ -145,6 +148,39 @@ For a manual rollback, restore the files listed in the install's
 run, remove only the `EVEJS_PLAYER_BOTS_ADDON_TOKEN` line from `.env`. Keep the
 backup directory until the rollback is confirmed.
 
+### What an install creates and changes
+
+**Docker install** (`install.py`):
+
+| What | Where | Removed by |
+|---|---|---|
+| Add-on files (dashboard, brain, add-on service, `compose.override.yaml`) | `addons/playerbots/` | `rollback.py` |
+| Server source files the add-on replaces or adds | `server/src/...` (listed in `.playerbots-install-state.json`) | `rollback.py` restores the originals |
+| `EVEJS_PLAYER_BOTS_ADDON_TOKEN` (one line) | `.env` | `rollback.py`, or delete the line |
+| Backups of everything replaced | `.playerbots-install-backup-<time>/` | delete by hand once you are happy |
+| Install record | `.playerbots-install-state.json` | `rollback.py` |
+| Containers `playerbots-addon` and `playerbots-brain` (plus `playerbots-ollama` with the `local-brain` profiles) | the EveJS Compose project | `docker compose ... rm -sf playerbots-addon playerbots-brain playerbots-ollama` |
+| Volumes `playerbots-brain-memory` and `playerbots-ollama` (models, several GB) | Docker | `docker volume rm <project>_playerbots-brain-memory <project>_playerbots-ollama` |
+| Performance record (kept 3 days) | `_local/playerbots-perf/` | delete the folder |
+| Dashboard port | `127.0.0.1:8080` only, unless `EVEJS_PLAYER_BOTS_DASHBOARD_BIND` says otherwise | — |
+| The `evejs-local` image | rebuilt with the add-on's server files | rebuilt again after a rollback |
+
+Bot pilots, jobs and corporations live in the game store with the rest of the world. Rolling back leaves them there. To remove them too, see [Delete all bots and start over](#delete-all-bots-and-start-over) **before** rolling back.
+
+**Native install** (`--native`):
+
+- Through EVEJS Launcher, the launcher imports the package as a mod, and **Mods** removes it.
+- With `--method direct`, the installer writes the package's files, keeps the originals and its record under `_local/playerbots-native/`, and creates `config/playerbots-native.json`. Running it again with `--remove` restores the originals.
+
+Nothing is installed system-wide, no service starts at boot, and the Windows helpers (`tools/playerbots/windows-helpers`) are plain `.bat` files you copy where you like.
+
+### Uninstall
+
+1. Stop the bots and the server: `python3 addons/playerbots/playerbots.py stop --all` (in the EveJS folder).
+2. Run `python3 rollback.py /path/to/evejs` from the release you installed.
+3. Remove the add-on containers and, if you want the space back, the brain and Ollama volumes (see the table above).
+4. Rebuild and start EveJS as usual: `docker compose build init && docker compose up -d`.
+
 ### Delete all bots and start over
 
 **Delete all bots** at the bottom of the Settings page removes every playerbot.
@@ -200,6 +236,19 @@ and step, so running it again only finishes what is missing, including after
 a restart part-way through. It cannot be undone except from a backup of the
 save, so take one first.
 
+Regions, home systems and claims are picked at random from a **seed**, shown
+next to **Preview the plan**: any free null-sec region and any valid home,
+never closer than **Minimum jumps between corporations** (default 8) to
+another corporation's home. A corporation the gap leaves no room for is shown
+with that reason in the preview. The same seed always gives the same plan, so
+the run does exactly what the preview showed. **Re-roll** picks a new seed
+(and previews it). Tick **Refresh** before running to plan again, with the
+current seed, every corporation that has no seeded structures yet:
+corporations that joined since the last run, ones that failed ("No free
+null-sec region"), and ones that were planned but never built. Corporations
+with seeded structures keep their region, and structures, claims and the 2B
+ISK are never given twice.
+
 ### Keeping the API private
 
 The Compose override does not publish port `26004`. Confirm the rendered
@@ -237,15 +286,20 @@ Starting values can also be set in `.env` before the first start:
 EVEJS_PLAYER_BOTS_TARGET=500
 EVEJS_PLAYER_BOTS_ROSTER_CEILING=1500
 EVEJS_PLAYER_BOTS_MAX_ONLINE=300
-EVEJS_PLAYER_BOTS_MAX_PER_SYSTEM=30
+EVEJS_PLAYER_BOTS_MAX_PER_SYSTEM=100
+# 1 (default): a separate director process gives out jobs and only bots with work
+# (or near players) are online. 0: the old in-server director and idle rotation.
+EVEJS_PLAYER_BOTS_DIRECTOR_PROCESS=1
 EVEJS_PLAYER_BOTS_ROSTER_SEED_ENABLED=1
 EVEJS_PLAYER_BOTS_CONNECTION_WINDOW_MS=28800000
-EVEJS_PLAYER_BOTS_MAX_CONCURRENT_WORK=5000
+EVEJS_PLAYER_BOTS_MAX_CONCURRENT_WORK=25000
+# Save lease: startup recovery must finish inside it (15 minutes).
+EVEJS_PERSISTENCE_OWNER_LEASE_MS=900000
 EVEJS_PLAYER_BOTS_ADDON_CONCURRENCY=16
 EVEJS_PLAYER_BOTS_DIRECTOR_THINK_MIN_MS=90000
 EVEJS_PLAYER_BOTS_DIRECTOR_THINK_MAX_MS=210000
 EVEJS_PLAYER_BOTS_DIRECTOR_INITIAL_SPREAD_MS=90000
-EVEJS_SCHEDULER_MAX_CONCURRENT_DISPATCH=24
+EVEJS_SCHEDULER_MAX_CONCURRENT_DISPATCH=64
 ```
 
 Recreate the services after editing `.env` (`playerbots.py restart`). The
@@ -260,7 +314,7 @@ CPU (100% is one CPU core; the default threshold is 85%), or when one pilot
 takes over a second to create. Settings and `.env` can
 make seeding more cautious but cannot raise those caps. The seeder never
 removes bots; a roster above the target is reported and left alone.
-`/playerbots seed <30-15000>` (staff) sets the target and switches seeding on;
+`/playerbots seed <30-25000>` (staff) sets the target and switches seeding on;
 it does not create pilots in one go. Startup seeding is off unless
 `EVEJS_PLAYER_BOTS_STARTUP_SEED_BATCH_SIZE` (1–25) asks for one small batch.
 
@@ -284,13 +338,15 @@ each profitable job.
 
 ### Work limits and director timing
 
-The active-work ceiling defaults to 5,000, matching the online hard maximum, so
-the connection scheduler does not leave connected pilots without an assignment
-solely because of a lower work cap. The director resumes paused jobs and starts
-new ones in waves of at most 20 per pass; this bounds the burst while the roster
-fills. Set `EVEJS_PLAYER_BOTS_MAX_CONCURRENT_WORK` or the matching dashboard
-setting below the online population only when intentionally queueing some
-pilots behind a lower active-work ceiling.
+Work slots (`EVEJS_PLAYER_BOTS_MAX_CONCURRENT_WORK`, default 25,000) is the
+ceiling for running jobs; the director's working cap follows tick lag up to it.
+Max online bounds how many pilots hold a session at once, which is separate:
+a docked pilot whose job is simulated out of sight, waiting on a build, or
+holding on stock logs off between steps (it still shows online in
+watchlists), so the roster and the work can be far larger than Max online.
+The roster, Max online and Work slots go up to 25,000. Each startup logs
+"Startup timing" with seconds per 1,000 bots: startup recovery must finish
+inside the save lease (`EVEJS_PERSISTENCE_OWNER_LEASE_MS`, 15 minutes).
 The dashboard's add-on cycle interval controls both how long the sidecar waits
 after a pass and when EveJS permits the next pass; lowering it takes effect
 without waiting for an old five-minute deadline.
@@ -324,6 +380,25 @@ The **Headquarters** panel holds Stay within (jumps of HQ, default 5),
 Risk tolerance (default 2, null-sec) and Alliance mode (default 1, karma);
 the **Bot fleets** panel holds Bot fleets on/off, Bot fleets at once (20) and
 Pilots per bot fleet (5). Each is explained in its own section below.
+
+### Who looks online
+
+A working bot is always online. An idle bot with no session is shown online
+during its own play hours: about 30% of idle bots around 08:00 and 70% around
+20:00 in the server's time zone (`EVEJS_PLAYER_BOTS_ONLINE_TZ`, default
+America/Denver), one unbroken session a day each, changing from day to day.
+It costs the server nothing. Bots in a real player's own system still hold a
+session, as before.
+
+### Which ship a combat pilot flies
+
+The job decides the hull size: a gate camp takes a frigate or destroyer, belt
+piracy a frigate to cruiser, war and null-sec roams a cruiser, ratting and
+anomalies the biggest ship the pilot can fly and afford. Docked at the start
+of a job, the pilot boards a fitted ship of that size from its hangar. A pilot
+whose jobs want a size it has no fitted ship of buys that size's doctrine fit
+instead of climbing a tier, and capped jobs never climb past their cap. Ships
+are never sold on upgrade, so pilots collect a few hulls over time.
 
 ### Where bots live
 
@@ -1508,7 +1583,7 @@ approval flow. Alliances also form without a sovereignty founder; see
 
 ### Agent missions
 
-Since Luna 0.2.152.14 (by @xrizonx), idle pilots can run level 1 missions for
+Since Luna 0.2.152.14 (by @ubermidas), idle pilots can run level 1 missions for
 EveJS's own agents: **Security** (combat sites) for security pilots, **Mining**
 for industry pilots and **Distribution** (courier) for trade pilots. A pilot
 takes a mission only from a high-security agent (0.45 or better) within 10
@@ -1760,7 +1835,7 @@ each pass in one slice, as earlier releases did; the pass is still measured.
 
 ### Disk writes
 
-Luna 0.2.152.15 (by @xrizonx) cut the server's routine disk writes:
+Luna 0.2.152.15 (by @ubermidas) cut the server's routine disk writes:
 
 - **Bot tasks are saved one row each.** Earlier releases rewrote the whole
   task queue, history included, on every task change; a busy server wrote
@@ -1871,7 +1946,7 @@ connection.
 
 ### Installer says the EveJS version is unsupported
 
-This release is pinned to EveJS `261126.2`. Confirm both root and
+This release is pinned to EveJS `261130.2`. Confirm both root and
 `server/package.json` versions. Do not bypass the check or force-copy the
 overlay over a different checkout. Use a matching source archive or build a
 new package with a reviewed compatibility manifest.

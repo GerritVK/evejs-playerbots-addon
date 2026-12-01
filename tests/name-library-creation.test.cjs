@@ -228,7 +228,10 @@ test("the unchanged director makes the same six specialty decisions when only th
     "./playerBotAllianceRuntime": { getAllianceFoundingPlan: () => null },
     "./playerBotSovereigntyRuntime": { findSovereigntyObjective: () => ({ systemID: 42 }) },
     "./playerBotPiWorkPolicy": require(path.join(root, "playerBotPiWorkPolicy")),
+    "./playerBotWorkPriorityRuntime": require(path.join(root, "playerBotWorkPriorityRuntime")),
   });
+  // Specialty-first for every pilot here: the test is about names only.
+  process.env.EVEJS_PLAYER_BOTS_SECONDARY_WORK_SHARE = "0";
   for (const [specialty, expected] of [["trade", "mine"], ["industry", "industry"], ["planetary", "colony"],
     ["security", "combat"], ["piracy", "combat"], ["sovereignty", "sovereignty"]]) {
     const bot = { characterID: 1000, corporationID: 2000, specialtyCorporationID: 2000, specialty };

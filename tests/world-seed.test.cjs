@@ -50,3 +50,31 @@ test("a run needs the typed confirmation", () => {
   assert.match(result.message, /SEED NEW EDEN/);
   assert.equal(seed.isRunning(), false);
 });
+
+test("the world seed value is repeatable, re-rolls to a new one, and is reported", () => {
+  const rows = new Map();
+  seed._testing.setDeps({ repo: () => ({
+    read: (table, key) => (rows.has(key) ? { success: true, data: JSON.parse(rows.get(key)) } : { success: false }),
+    write: (table, key, value) => { rows.set(key, JSON.stringify(value)); },
+    ensureTable() {}, flushTableSync() {},
+  }) });
+  const a = seed._testing.seededRandom(1234);
+  const b = seed._testing.seededRandom(1234);
+  const c = seed._testing.seededRandom(1235);
+  const first = [a(), a(), a()];
+  assert.deepEqual(first, [b(), b(), b()]);
+  assert.notDeepEqual(first, [c(), c(), c()]);
+  assert.ok(first.every((value) => value >= 0 && value < 1));
+  assert.equal(seed._testing.normalizeSeed(0), 0);
+  assert.equal(seed._testing.normalizeSeed(-5), 0);
+  assert.equal(seed._testing.normalizeSeed(2 ** 33), 0);
+  assert.equal(seed._testing.normalizeSeed("77"), 77);
+
+  const next = seed.nextSeed();
+  assert.ok(next > 0);
+  assert.equal(seed.nextSeed(), next, "the next seed stays until re-rolled");
+  const rerolled = seed.rerollSeed();
+  assert.equal(rerolled.success, true);
+  assert.notEqual(rerolled.seed, next);
+  assert.equal(seed.getStatus().nextSeed, rerolled.seed);
+});

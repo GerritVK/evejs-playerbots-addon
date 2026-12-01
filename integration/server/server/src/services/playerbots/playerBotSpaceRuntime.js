@@ -462,8 +462,26 @@ function registerPresence(session, characterID) {
   registeredActors.set(id, session);
   connectedActorCount += 1;
   (spacePortraitRuntimeRef || (spacePortraitRuntimeRef = require("./playerBotPortraitRuntime"))).queuePortrait(id, true);
-  (spaceOnlineStatusRef || (spaceOnlineStatusRef = require("../online/onlineStatusRuntime"))).notifyCharacterOnlineState(id, true);
+  // A pilot waking for the next step of its job never looked offline.
+  if (!announcedOnline.has(id)) {
+    announcedOnline.add(id);
+    (spaceOnlineStatusRef || (spaceOnlineStatusRef = require("../online/onlineStatusRuntime"))).notifyCharacterOnlineState(id, true);
+  }
   return true;
+}
+
+const announcedOnline = new Set();
+
+// Tells watchers a pilot logged off, unless it is still at work (sleeping
+// between steps).
+function announceOffline(characterID, force = false) {
+  const id = normalizePositiveID(characterID);
+  if (!id || !announcedOnline.has(id) || registeredActors.has(id)) return;
+  if (!force) {
+    try { if (workingIDs().has(id)) return; } catch (_) { /* announce */ }
+  }
+  announcedOnline.delete(id);
+  require("../online/onlineStatusRuntime").notifyCharacterOnlineState(id, false);
 }
 
 function unregisterPresence(session, characterID) {
@@ -483,7 +501,7 @@ function unregisterPresence(session, characterID) {
   if (session && sessionRegistry.isRegisteredSession(session)) {
     sessionRegistry.unregister(session);
     connectedActorCount = Math.max(0, connectedActorCount - 1);
-    require("../online/onlineStatusRuntime").notifyCharacterOnlineState(characterID, false);
+    announceOffline(characterID);
   }
 }
 
@@ -633,6 +651,81 @@ function activeWorkCharacterIDs() {
   return new Set([...operations, ...cycles].map((work) => normalizePositiveID(work.characterID)).filter(Boolean));
 }
 
+// Working pilots split into those whose work needs a session now (live) and
+// those sleeping between steps (playerBotDormancyRuntime): docked, simulated
+// or waiting, out of sight. Cached briefly: the plan, the online check and
+// the arrival watcher all read it.
+const WORK_SPLIT_TTL_MS = 15_000;
+let workSplit = null;
+function splitWork(watched = null) {
+  const now = Date.now();
+  if (!watched && workSplit && now - workSplit.at < WORK_SPLIT_TTL_MS) return workSplit;
+  const operations = require("./playerBotOperationRecords").listReadOnlyActiveOperations(require("./playerBotOperationRuntime"));
+  const cycleRuntime = require("./playerBotIndustryCycleRuntime");
+  const cycles = typeof cycleRuntime.listActiveCycleRecords === "function" ? cycleRuntime.listActiveCycleRecords() : cycleRuntime.listActiveCycles();
+  const byID = new Map();
+  for (const operation of operations) {
+    const id = normalizePositiveID(operation.characterID);
+    if (id) byID.set(id, { operation, cycle: null });
+  }
+  for (const cycle of cycles) {
+    const id = normalizePositiveID(cycle.characterID);
+    if (!id) continue;
+    const row = byID.get(id) || { operation: null, cycle: null };
+    row.cycle = cycle;
+    byID.set(id, row);
+  }
+  let seen = watched;
+  if (!seen) { try { seen = require("./playerBotQuietTravelRuntime").watchedSystems(); } catch (_) { seen = new Set(); } }
+  const dormancy = require("./playerBotDormancyRuntime");
+  const live = new Set();
+  const sleeping = new Map(); // characterID -> sleep
+  for (const [id, row] of byID) {
+    let sleep = null;
+    if (directorProcessOwnsWork()) {
+      try { sleep = dormancy.check(id, { ...row, watched: seen }); } catch (_) { sleep = null; }
+    }
+    if (sleep) sleeping.set(id, sleep); else live.add(id);
+  }
+  const split = { at: now, live, sleeping, all: new Set(byID.keys()) };
+  if (!watched) workSplit = split;
+  return split;
+}
+
+function invalidateWorkSplit() { workSplit = null; }
+
+// Pilots with work under way (live or sleeping), cached briefly.
+let workingCache = null;
+function workingIDs() {
+  const now = Date.now();
+  if (workingCache && now - workingCache.at < WORK_SPLIT_TTL_MS) return workingCache.ids;
+  workingCache = { at: now, ids: activeWorkCharacterIDs() };
+  return workingCache.ids;
+}
+
+// Shown online to players: a registered session, work under way (a pilot
+// sleeping between steps of its job is still at work), or an idle pilot in
+// its play hours (playerBotOnlineCurveRuntime: no session, no cost).
+function isShownOnline(characterID) {
+  const id = normalizePositiveID(characterID);
+  if (!id) return false;
+  if (registeredActors.has(id)) return true;
+  try { if (workingIDs().has(id)) return true; } catch (_) { /* fall through */ }
+  try {
+    if (!playerBots.getBotByCharacterID(id)) return false;
+    return require("./playerBotOnlineCurveRuntime").inPlayHours(id);
+  } catch (_) { return false; }
+}
+
+// The pilot's work sleeps until its next step: drop the admission that kept
+// it online, so the next reconcile lets the session go.
+function releaseAdmission(characterID) {
+  const id = normalizePositiveID(characterID);
+  if (!id) return;
+  admittedForWork.delete(id);
+  invalidateWorkSplit();
+}
+
 function getHumanConnectedCorporationIDs() {
   const capacity = spaceCapacityRuntimeRef || (spaceCapacityRuntimeRef = require("./playerBotCapacityRuntime"));
   const sessionRegistry = spaceSessionRegistryRef || (spaceSessionRegistryRef = require("../chat/sessionRegistry"));
@@ -648,6 +741,43 @@ function getHumanConnectedCorporationIDs() {
   return corporationIDs;
 }
 
+// Pilots with a ship in space now, with the system they are in (no session
+// is created and nothing is attached).
+function inSpaceActors() {
+  const out = new Map();
+  for (const [key, session] of actorSessions) {
+    if (!session || isDockedSession(session)) continue;
+    const id = normalizePositiveID(session.characterID || session.charid || key);
+    if (id) out.set(id, normalizePositiveID(session.solarsystemid2 || session.solarsystemid));
+  }
+  return out;
+}
+
+const ADMITTED_TTL_MS = 10 * 60_000;
+const admittedForWork = new Map(); // characterID -> admittedAt
+
+function directorProcessOwnsWork() {
+  try { return require("./playerBotDirectorProcessRuntime").enabled(); } catch (_) { return false; }
+}
+
+// The director process started work for these pilots: put them online now
+// instead of at the next 30-second reconcile.
+function admitForWork(characterIDs = []) {
+  const now = Date.now();
+  let connected = 0;
+  for (const raw of characterIDs) {
+    const id = normalizePositiveID(raw);
+    if (!id) continue;
+    admittedForWork.set(id, now);
+    if (started) desiredConnectedCharacterIDs.add(id);
+    unstartedPlan = null;
+    const bot = playerBots.getBotByCharacterID(id);
+    if (!bot || !started) continue;
+    try { getActorSession(bot); connected += 1; } catch (error) { log.warn(`[PlayerBots] Could not connect char=${id} for new work: ${error.message}`); }
+  }
+  return connected;
+}
+
 function buildConnectionPlan(bots = playerBots.listBots(), options = {}) {
   const capacity = spaceCapacityRuntimeRef || (spaceCapacityRuntimeRef = require("./playerBotCapacityRuntime"));
   const humanCorporations = options.humanCorporations || getHumanConnectedCorporationIDs();
@@ -658,20 +788,85 @@ function buildConnectionPlan(bots = playerBots.listBots(), options = {}) {
   try {
     fleetDutyBots = require("./playerBotFleetCommandRuntime").enrolledIDs();
   } catch (_) { /* fleet duty unavailable */ }
+  const priorityOnly = directorProcessOwnsWork();
+  // With the director process, only work that needs a session now keeps a
+  // pilot online; work sleeping between steps does not.
+  const work = priorityOnly ? splitWork().live
+    : (options.activeWork instanceof Set ? options.activeWork : activeWorkCharacterIDs());
   const priorityGroups = [
     capacity.getHumanControlledBotIDs(bots),
+    // Bots spawned by /playerbots test must stay online to reach the tester.
+    (() => { try { return require("./playerBotTestCommands").pendingIDs(); } catch (_) { return []; } })(),
     // Bots working for a human fleet commander stay online with that FC.
     fleetDutyBots,
     humanCorpBots,
-    [...(options.activeWork instanceof Set ? options.activeWork : activeWorkCharacterIDs())],
+    [...work],
   ];
   if (Array.isArray(options.priorityGroups)) priorityGroups.push(...options.priorityGroups);
+  if (priorityOnly) {
+    // Pilots the director process just gave a job, until it shows as work.
+    const now = Date.now();
+    for (const [id, at] of admittedForWork) if (now - at > ADMITTED_TTL_MS) admittedForWork.delete(id);
+    priorityGroups.splice(1, 0, [...admittedForWork.keys()]);
+    // Pilots where a player can see them stay online: those in a player's
+    // own system before the live work, the 1-3 jump ring after it.
+    const near = playerAreaBots(bots);
+    priorityGroups.splice(priorityGroups.indexOf(humanCorpBots) + 1, 0, near.own);
+    priorityGroups.push(near.ring);
+    lastRingIDs = new Set(near.ring);
+  }
   return require("./playerBotConnectionScheduleRuntime").buildConnectionPlan(bots, {
+    priorityOnly,
     priorityGroups,
     nowMs: options.nowMs,
     maxConnected: options.maxConnected,
     windowMs: options.windowMs,
   });
+}
+
+let lastRingIDs = new Set();
+
+// New sessions per reconcile for the 1-3 jump ring around players: a player
+// arriving near a busy hub fills the ring over a few passes, fewer while the
+// server lags. Bots in the player's own system are not limited.
+const RING_CONNECTS_PER_PASS = 400;
+function ringConnectBudget() {
+  try {
+    const load = require("./playerBotLoadController").getPlayerBotLoadController().getStatus() || {};
+    const limit = Number(require("./playerBotConfigurationRuntime").getSettings().directorLagLimitMs) || 1000;
+    const lag = Number(load.eventLoopP95Ms) || 0;
+    if (lag > limit) return Math.round(RING_CONNECTS_PER_PASS / 8);
+    if (lag > limit / 2) return Math.round(RING_CONNECTS_PER_PASS / 2);
+  } catch (_) { /* full budget */ }
+  return RING_CONNECTS_PER_PASS;
+}
+
+// Bots docked or flying in a player's own system, and in the 1-3 jump ring
+// around players.
+function playerAreaBots(bots) {
+  let watched = new Set();
+  try { watched = require("./playerBotQuietTravelRuntime").watchedSystems(); } catch (_) { watched = new Set(); }
+  const own = [];
+  const ring = [];
+  if (!watched.size) return { own, ring };
+  const playerSystems = playerSystemIDs();
+  for (const bot of bots) {
+    const systemID = normalizePositiveID((getCharacterRecord(bot.characterID) || {}).solarSystemID);
+    if (!watched.has(systemID)) continue;
+    (playerSystems.has(systemID) ? own : ring).push(Number(bot.characterID));
+  }
+  return { own, ring };
+}
+
+function playerSystemIDs() {
+  const out = new Set();
+  const capacity = require("./playerBotCapacityRuntime");
+  for (const session of require("../chat/sessionRegistry").getSessions()) {
+    if (!session || capacity.isPlayerBotSession(session)) continue;
+    const systemID = normalizePositiveID(session.solarsystemid2 || session.solarsystemid);
+    if (systemID) out.add(systemID);
+  }
+  return out;
 }
 
 function getConnectedBotCharacterIDs() {
@@ -700,6 +895,8 @@ function isBotConnectedForWork(characterID, bots = null) {
 }
 
 function nextBotConnectionAtMs(characterID, bots = playerBots.listBots(), nowMs = Date.now()) {
+  // No idle rotation: a pilot with work is online by the next reconcile.
+  if (directorProcessOwnsWork()) return nowMs + 30_000;
   return require("./playerBotConnectionScheduleRuntime").getNextScheduledAtMs(
     characterID,
     bots,
@@ -717,6 +914,16 @@ function reconcileActorConnections(options = {}) {
   const activeWork = options.activeWork instanceof Set ? options.activeWork : activeWorkCharacterIDs();
   const plan = buildConnectionPlan(bots, { ...options, humanCorporations, activeWork });
   desiredConnectedCharacterIDs = new Set(plan.characterIDs);
+  if (directorProcessOwnsWork() && lastRingIDs.size) {
+    let budget = ringConnectBudget();
+    let live = new Set();
+    try { live = splitWork().live; } catch (_) { live = new Set(); }
+    for (const id of lastRingIDs) {
+      if (!desiredConnectedCharacterIDs.has(id) || registeredActors.has(id) || admittedForWork.has(id) || live.has(id)) continue;
+      if (budget > 0) budget -= 1;
+      else desiredConnectedCharacterIDs.delete(id);
+    }
+  }
   lastConnectionPlan = plan;
   const sessionRegistry = spaceSessionRegistryRef || (spaceSessionRegistryRef = require("../chat/sessionRegistry"));
   connectedActorCount = sessionRegistry.getSessions().filter((session) =>
@@ -1751,9 +1958,144 @@ function getStatusSummary() {
   };
 }
 
+// Every few seconds: a player who arrived in a new system gets the bots
+// there online at once (and the ring paced), and work that was sleeping
+// where a player now is wakes to be flown live.
+const ARRIVAL_CHECK_MS = 5_000;
+const WAKES_PER_CHECK = 200;
+// Pilots with no job, in space where no player can see them (a job that
+// ended in space, a failed start): moved straight into a station in their
+// system (or their corporation's structure) instead of drifting or flying
+// there for nobody. Their session then goes at the next reconcile.
+const IDLE_DOCK_EVERY_MS = 30_000;
+const IDLE_DOCKS_PER_SWEEP = 50;
+// Memory: EveJS keeps every character's full skill map once read (about a
+// quarter MB for a trained pilot), and dogma caches keyed by that map keep
+// fitting graphs alive with it. Bot checks (upgrades, fits, implants) read it
+// for every pilot they touch, so with thousands of bots it grew without end
+// (44% -> 86% of the heap in four hours). A bot out of space needs neither
+// between steps: once a minute their cached maps are dropped (the next check
+// rebuilds one in a few ms). Pilots in space keep theirs for combat.
+const SKILL_CACHE_RELEASE_MS = 60_000;
+let lastSkillCacheReleaseAt = 0;
+let skillCachesReleased = 0;
+function releaseBotSkillCaches(now = Date.now()) {
+  if (now - lastSkillCacheReleaseAt < SKILL_CACHE_RELEASE_MS) return 0;
+  lastSkillCacheReleaseAt = now;
+  let skillState = null;
+  try { skillState = require("../skills/skillState"); } catch (_) { return 0; }
+  if (!skillState || typeof skillState.evictCachedCharacterSkillMap !== "function") return 0;
+  const inSpace = new Set([...inSpaceActors().keys()].map(Number));
+  let released = 0;
+  const roster = typeof playerBots.getPlanningRoster === "function" ? playerBots.getPlanningRoster() : playerBots.listBots();
+  for (const bot of roster) {
+    const id = Number(bot && bot.characterID) || 0;
+    if (!id || inSpace.has(id)) continue;
+    if (typeof skillState.isCharacterSkillMapCached === "function" && !skillState.isCharacterSkillMapCached(id)) continue;
+    skillState.evictCachedCharacterSkillMap(id);
+    released += 1;
+  }
+  skillCachesReleased += released;
+  return released;
+}
+
+let lastIdleDockAt = 0;
+function dockUnseenIdle(watched, working, now = Date.now()) {
+  if (now - lastIdleDockAt < IDLE_DOCK_EVERY_MS) return 0;
+  lastIdleDockAt = now;
+  if (process.env.EVEJS_PLAYER_BOTS_IDLE_DOCK === "0" || process.env.EVEJS_PLAYER_BOTS_OFFLINE_SIM === "0") return 0;
+  let humanControlled = new Set();
+  try { humanControlled = require("./playerBotCapacityRuntime").getHumanControlledBotIDs(); } catch (_) { humanControlled = new Set(); }
+  const quiet = require("./playerBotQuietTravelRuntime");
+  let docked = 0;
+  for (const [id, systemID] of inSpaceActors()) {
+    if (docked >= IDLE_DOCKS_PER_SWEEP) break;
+    if (!systemID || watched.has(systemID) || working.has(id) || humanControlled.has(id)) continue;
+    try {
+      if (require("./playerBotFleetCommandRuntime").isEnrolled(id)) continue;
+      if (require("./playerBotLocalDefenseAdapter").hasLease(id)) continue;
+      if (require("./playerBotInterruptRuntime").isBusy?.(id)) continue;
+    } catch (_) { continue; }
+    const bot = playerBots.getBotByCharacterID(id);
+    if (!bot || bot.status === "paused") continue;
+    const session = actorSessions.get(id);
+    if (!session || isDockedSession(session) || session._transitionState) continue;
+    // Read the ship where it is; never attach a detached one just to look.
+    try {
+      if (!session._space) continue;
+      const scene = spaceRuntime.getSceneForSession(session);
+      const entity = scene && scene.getShipEntityForSession(session);
+      if (!entity) continue;
+      if (Number(entity.warpScrambleStatus) > 0 || entity.mode === "WARP" || entity.pendingWarp) continue;
+      if (require("./playerBotCombatRuntime").getControlledDrones(scene, entity.itemID).length > 0) continue;
+    } catch (_) { continue; }
+    const corporationID = normalizePositiveID(session.corporationID || session.corpid || bot.corporationID);
+    const dockableID = quiet._testing.dockableIn(systemID, corporationID);
+    if (!dockableID) continue;
+    try {
+      const moved = require("../../space/transitions").jumpSessionToDockableLocation(session, dockableID);
+      if (moved && moved.success === false) continue;
+      docked += 1;
+    } catch (_) { /* flown later by the director's stranded-pilot pass */ }
+  }
+  if (docked) {
+    invalidateWorkSplit();
+    log.info(`[PlayerBots] Docked ${docked} idle pilot(s) that were in space out of sight.`);
+  }
+  return docked;
+}
+
+let arrivalTimer = null;
+let lastPlayerSystems = new Set();
+let lastSleeping = new Map();
+let arrivalReconcile = null;
+let lastWatchedKey = "";
+function checkArrivals() {
+  if (!started || !directorProcessOwnsWork()) return;
+  try {
+    // Re-split the work only when the watched area changed (or the cache ran
+    // out): it reads every running job.
+    let watched = new Set();
+    try { watched = require("./playerBotQuietTravelRuntime").watchedSystems(); } catch (_) { watched = new Set(); }
+    const key = [...watched].sort((a, b) => a - b).join(",");
+    if (key !== lastWatchedKey) { lastWatchedKey = key; invalidateWorkSplit(); }
+    const split = splitWork();
+    let woken = 0;
+    for (const id of lastSleeping.keys()) {
+      if (woken >= WAKES_PER_CHECK) break;
+      if (!split.live.has(id)) continue;
+      woken += 1;
+      require("./playerBotAutonomyRuntime").wakeStep(id).catch(() => {});
+    }
+    lastSleeping = split.sleeping;
+    try { dockUnseenIdle(watched, split.all); } catch (error) { log.warn(`[PlayerBots] Idle docking failed: ${error.message}`); }
+    try { releaseBotSkillCaches(); } catch (error) { log.warn(`[PlayerBots] Skill cache release failed: ${error.message}`); }
+    const systems = playerSystemIDs();
+    const arrived = [...systems].some((systemID) => !lastPlayerSystems.has(systemID));
+    lastPlayerSystems = systems;
+    // Nobody online: bot steps may use more of each game-loop turn
+    // (EVEJS_SCHEDULER_IDLE_ENTRY_BUDGET_MS, default 100 ms; 0 keeps the normal budget).
+    try {
+      const idleBudget = Number(process.env.EVEJS_SCHEDULER_IDLE_ENTRY_BUDGET_MS ?? 100);
+      require("../scheduler/durableScheduler").setIdleHandlerEntryBudgetMs(systems.size || !(idleBudget > 0) ? null : idleBudget);
+    } catch (_) { /* the stock scheduler has no idle budget */ }
+    if ((arrived || woken) && !arrivalReconcile && !startupConnection) {
+      arrivalReconcile = Promise.resolve(reconcileActorConnections({ gradual: true }))
+        .catch((error) => log.warn(`[PlayerBots] Arrival connection pass failed: ${error.message}`))
+        .finally(() => { arrivalReconcile = null; });
+    }
+  } catch (error) {
+    log.warn(`[PlayerBots] Arrival check failed: ${error.message}`);
+  }
+}
+
 function start() {
   if (started) return startupConnection || Promise.resolve({ ...getStatusSummary(), attachedCount: 0, failedCount: 0 });
   started = true;
+  arrivalTimer = setInterval(checkArrivals, ARRIVAL_CHECK_MS);
+  if (typeof arrivalTimer.unref === "function") arrivalTimer.unref();
+  try { require("./playerBotProfilerRuntime").startWatch(); } catch (_) { /* profiling is optional */ }
+  try { require("./playerBotPerfLogRuntime").start(); } catch (_) { /* the record is optional */ }
   require("./playerBotPortraitRuntime").startPortraitRepair(playerBots.listBotProfiles());
   const bots = playerBots.listBots();
   const capacity = require("./playerBotDirectorRuntime").enforceConcurrentWorkLimit();
@@ -1778,6 +2120,15 @@ function start() {
         `${status.totalBots} across ${status.connectionSchedule && status.connectionSchedule.groupCount || 0} groups, ` +
         `next=${status.connectionSchedule && status.connectionSchedule.nextRotationAt || "n/a"}.`,
     );
+    // How long startup (save recovery included) took for this roster, so the
+    // safe roster size for the save lease shows up in the logs.
+    try {
+      const seconds = process.uptime();
+      const lease = Number(process.env.EVEJS_PERSISTENCE_OWNER_LEASE_MS) || 0;
+      const per1000 = bots.length ? seconds / (bots.length / 1000) : 0;
+      log.info(`[PlayerBots] Startup timing: ${bots.length} bots ready ${seconds.toFixed(1)} s after launch ` +
+        `(${per1000.toFixed(1)} s per 1,000 bots); save lease ${lease ? `${Math.round(lease / 1000)} s` : "default"}.`);
+    } catch (_) { /* timing is informational */ }
     return { ...status, attachedCount, failedCount };
   }).finally(() => {
     if (startupConnection === connecting) startupConnection = null;
@@ -1793,6 +2144,10 @@ async function shutdown() {
   const deadline = Date.now() + SHUTDOWN_TIMEOUT_MS;
   if (localPresenceTimer) clearInterval(localPresenceTimer);
   localPresenceTimer = null;
+  if (arrivalTimer) clearInterval(arrivalTimer);
+  arrivalTimer = null;
+  try { require("./playerBotProfilerRuntime").stopWatch(); } catch (_) { /* profiling is optional */ }
+  try { require("./playerBotPerfLogRuntime").stop(); } catch (_) { /* the record is optional */ }
   if (corporationBotPresenceTimer) clearInterval(corporationBotPresenceTimer);
   corporationBotPresenceTimer = null;
   await require("./playerBotPortraitRuntime").stopPortraitRepair();
@@ -1835,6 +2190,13 @@ function releaseActor(characterID) {
 }
 
 module.exports = {
+  isShownOnline,
+  releaseAdmission,
+  releaseBotSkillCaches,
+  skillCacheStats: () => ({ released: skillCachesReleased, lastAt: lastSkillCacheReleaseAt ? new Date(lastSkillCacheReleaseAt).toISOString() : null }),
+  splitWork,
+  workingIDs,
+  checkArrivals,
   releaseActor,
   _testing: { syncActorSession },
   _testingStargateRouteCache: {
@@ -1891,6 +2253,8 @@ module.exports = {
   getConnectedBotCharacterIDs,
   getConnectionPlan: (bots, options) => buildConnectionPlan(bots || playerBots.listBots(), options || {}),
   isBotConnectedForWork,
+  admitForWork,
+  inSpaceActors,
   getActorSpace,
   getNearbyPirateNpcCount,
   getActorSession,
