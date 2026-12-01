@@ -19,6 +19,14 @@ the Windows launcher package adds a fourth number for its own releases.
   covered too. The guard stays with the FC and fights anything that attacks
   any pilot in the fleet; the miners keep mining. A fleet whose guard is lost
   asks for a new one every minute.
+- **Out of sight is simulated again; in sight, bots fly.** The live budget
+  (which kept the busiest systems live with nobody watching) is now off by
+  default (`EVEJS_PLAYER_BOTS_LIVE_BUDGET=0`): on a busy server it left
+  pilots docked and connected, waiting for steps the server could not run.
+  Docked fleet pilots out of sight now nap between steps like everyone else
+  (`EVEJS_PLAYER_BOTS_FLEET_NAP=0` keeps them connected); in sight they still
+  answer their FC at once. Station work (industry, refining, selling) stays
+  docked as before.
 - **Mixed jobs in every corporation.** Each bot corporation was all one
   specialty, so a planetary corporation's space was nothing but mining barges.
   Each one now keeps its own trade for most members, and a share take up

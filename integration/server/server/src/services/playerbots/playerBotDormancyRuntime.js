@@ -109,8 +109,10 @@ function clearNap(characterID) {
 
 function napOf(id, work, systemID, now = Date.now()) {
   if (!napsEnabled() || !work || work.pending) return null;
-  // Fleet pilots answer to their FC at once, not after a nap.
-  if (NO_NAP_KINDS.has(String(work.kind || ""))) return null;
+  // Out of sight a fleet pilot naps between steps like anyone else (check()
+  // never lets a pilot in a watched system sleep); in sight it answers its
+  // FC at once. EVEJS_PLAYER_BOTS_FLEET_NAP=0 keeps fleet pilots awake.
+  if (NO_NAP_KINDS.has(String(work.kind || "")) && String(process.env.EVEJS_PLAYER_BOTS_FLEET_NAP || "1").trim() === "0") return null;
   const wakeAtMs = Number(naps.get(id)) || 0;
   if (!wakeAtMs) {
     // Since a restart: asleep until the first step, which the step job's
