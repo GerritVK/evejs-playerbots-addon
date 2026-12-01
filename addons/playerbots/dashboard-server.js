@@ -654,12 +654,52 @@ function createDashboardServer(options = {}) {
       }
       return;
     }
+    // The brain's model server: local Ollama container or a remote Ollama.
+    if (url.pathname === "/api/brain-settings" || url.pathname === "/api/brain-test") {
+      const brainURL = String(process.env.EVEJS_PLAYER_BOTS_BRAIN_URL || "").replace(/\/+$/, "");
+      if (!brainURL) {
+        send(response, 200, "application/json; charset=utf-8", JSON.stringify({ configured: false }));
+        return;
+      }
+      const isTest = url.pathname === "/api/brain-test";
+      const isWrite = request.method === "POST";
+      if (request.method !== "GET" && !isWrite || (isTest && !isWrite)) {
+        send(response, 405, "text/plain; charset=utf-8", "Method not allowed.", { allow: isTest ? "POST" : "GET, POST" });
+        return;
+      }
+      if (isWrite && !isSameOriginRequest(request)) {
+        send(response, 403, "application/json; charset=utf-8", JSON.stringify({ error: "Cross-origin dashboard commands are blocked." }));
+        return;
+      }
+      const body = isWrite ? await readJsonBody(request) : null;
+      try {
+        const upstream = await fetchImpl(`${brainURL}${isTest ? "/v1/test" : "/v1/settings"}`, {
+          method: isWrite ? "POST" : "GET",
+          headers: { accept: "application/json", "content-type": "application/json" },
+          body: isWrite ? JSON.stringify(body || {}) : undefined,
+          signal: timeoutSignal(isTest ? 12_000 : 5_000),
+        });
+        const payload = Buffer.from(await upstream.arrayBuffer());
+        if (payload.length > MAX_PROXY_BYTES) throw new Error("too large");
+        send(response, upstream.status, "application/json; charset=utf-8", payload);
+      } catch (error) {
+        send(response, 200, "application/json; charset=utf-8", JSON.stringify({ configured: true, reachable: false, error: String(error && error.message || error).slice(0, 160) }));
+      }
+      return;
+    }
     if (url.pathname === "/api/war-economy") {
       if (request.method !== "GET") {
         send(response, 405, "text/plain; charset=utf-8", "Method not allowed.", { allow: "GET" });
         return;
       }
       return proxyApi(response, "/v1/dashboard/war-economy");
+    }
+    if (url.pathname === "/api/processes") {
+      if (request.method !== "GET") {
+        send(response, 405, "text/plain; charset=utf-8", "Method not allowed.", { allow: "GET" });
+        return;
+      }
+      return proxyApi(response, "/v1/dashboard/processes");
     }
     if (url.pathname === "/api/director") {
       if (request.method !== "GET") {

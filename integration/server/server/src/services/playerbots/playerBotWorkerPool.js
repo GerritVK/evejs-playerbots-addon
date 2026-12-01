@@ -12,7 +12,12 @@ function defaultWorkerCount() {
   const parallel = typeof os.availableParallelism === "function"
     ? os.availableParallelism()
     : (Array.isArray(os.cpus()) ? os.cpus().length : 2);
-  return Math.min(2, Math.max(1, Number(parallel) || 2));
+  // More cores, more compute threads (industry, trade and colony maths),
+  // leaving two for the game thread and the save worker; at most 6.
+  // EVEJS_PLAYERBOTS_COMPUTE_THREADS sets it.
+  const wanted = Math.trunc(Number(process.env.EVEJS_PLAYERBOTS_COMPUTE_THREADS) || 0);
+  if (wanted > 0) return Math.min(16, wanted);
+  return Math.min(6, Math.max(1, (Number(parallel) || 2) - 2));
 }
 
 function createComputePool(options = {}) {

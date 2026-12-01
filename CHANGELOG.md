@@ -5,6 +5,24 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261130.2
 
+- **Brain: local or remote Ollama, chosen on the dashboard.** The Brain page
+  has a Model server panel: Local Ollama container (new optional compose
+  profiles `local-brain` for CPU and `local-brain-gpu` for an NVIDIA GPU) or
+  a remote Ollama / Open WebUI with its API key. Test connection lists the
+  server's models; Save applies at once and is kept in the brain's volume (the
+  key is never shown again). `.env` values are only the starting point, so an
+  existing remote setup keeps working untouched. Missing models are pulled
+  only on the local container. `brain/compose.override.yaml` is retired.
+- **Processes page.** A live tree of the server's game thread (director and
+  its planner process, scheduler, space, threat response, compute threads,
+  save worker) and the brain, add-on and territory-map containers: each with
+  its state, numbers, a one-line reason and a sparkline, refreshed every 3 s.
+- **Combat patrols appear at their belt or gate** when a player arrives
+  mid-patrol on paper, like miners.
+- **More compute threads:** cores minus two, at most 6
+  (`EVEJS_PLAYERBOTS_COMPUTE_THREADS`), for industry, trade and colony maths.
+- `docs/review-prep.md`: map, order and risk register for the full review.
+
 - **The director hands out work at pace again.** A batch slower than 8 s
   (time spent waiting, not working) cut the next to 2 pilots, so about 4,100
   of 5,000 sat idle; now only server lag (or a batch over a minute) halves a

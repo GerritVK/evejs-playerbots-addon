@@ -1331,6 +1331,7 @@ async function finishSimulatedPatrol(operation, bot, kit) {
   const shipID = Number(character.shipID) || 0;
   if ((!kills && !isk && !Object.keys(loot).length) || !shipID || shipID !== Number(sim.shipID)) {
     operation.stage = "undock";
+    if (promoted && !operation.siteInstanceID && shipID && shipID === Number(sim && sim.shipID)) operation.appearOnArrival = true;
     record(operation, kit, promoted ? "A player came nearby; the patrol is flown live." : "Simulated patrol found nothing; patrolling again.");
     return { delayMs: 5_000 };
   }
@@ -1348,8 +1349,10 @@ async function finishSimulatedPatrol(operation, bot, kit) {
   operation.kills = Number(operation.kills || 0) + kills;
   operation.simulatedTrip = true;
   jobs.noteSimulated(jobKind, operation.targetSystemID, { isk, durationMs: Number(sim.endsAt) - Number(sim.startedAt) });
-  // Cut short by a player: carry on the patrol live from here.
+  // Cut short by a player: carry on the patrol live from here, appearing on
+  // the belt or gate the simulation had the pilot at.
   operation.stage = promoted && now < Number(sim.endsAt) ? "undock" : "return";
+  if (operation.stage === "undock" && !operation.siteInstanceID) operation.appearOnArrival = true;
   record(operation, kit, `Simulated patrol: ${kills} kill(s), ${isk.toLocaleString("en-US")} ISK bounty, loot ${JSON.stringify(loot)}${promoted ? " (cut short: a player came nearby)" : ""}.`);
   return { delayMs: 5_000 };
 }
@@ -1701,7 +1704,14 @@ async function advanceCombatInner(operation, bot, kit) {
           ? require("./playerBotPatrolRotation").stableHash32(operation.operationID, operation.characterID) : 0)) %
           asteroidBelts.length]
         : null;
-    const alreadyInSpace = space.getSpaceState(bot).inSpace;
+    let alreadyInSpace = space.getSpaceState(bot).inSpace;
+    // Cut short on paper by a player's arrival: the pilot is where the
+    // simulation had it, on its belt or gate, instead of undocking late.
+    if (!alreadyInSpace && operation.appearOnArrival && belt && belt.entityType !== "structure") {
+      delete operation.appearOnArrival;
+      try { alreadyInSpace = require("./playerBotOperationRuntime").appearAtWorkSite(bot, operation.targetSystemID, belt.itemID) === true; } catch (_) { alreadyInSpace = false; }
+    }
+    delete operation.appearOnArrival;
     const undocked = alreadyInSpace ? { success: true } : space.undock(bot, { allowOverCapacityDeparture: true });
     if (!undocked.success) return undocked.capacityQueued
       ? { delayMs: 15_000, capacityQueued: true, capacityReason: undocked.message }

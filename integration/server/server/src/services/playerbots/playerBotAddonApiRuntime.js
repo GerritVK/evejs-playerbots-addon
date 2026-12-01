@@ -330,6 +330,10 @@ function createPlayerBotAddonApiRuntime(options = {}) {
       sendJson(response, 200, { ...economy, gangs, capitals });
       return;
     }
+    if (request.method === "GET" && url.pathname === "/v1/dashboard/processes") {
+      sendJson(response, 200, await require("./playerBotProcessTreeRuntime").build());
+      return;
+    }
     if (request.method === "GET" && url.pathname === "/v1/dashboard/director") {
       sendJson(response, 200, require("./playerBotDirectorProcessRuntime").status());
       return;

@@ -49,7 +49,21 @@ function bump(map, key, ms, extra = {}) {
 }
 
 // One job step (scheduler industry-cycle step) took `ms` of wall time.
+// Steps finished in the last minute, in 10 s buckets (the process view).
+const stepBuckets = new Map(); // bucket start ms -> count
+function countStep(now = Date.now()) {
+  const bucket = Math.floor(now / 10_000) * 10_000;
+  stepBuckets.set(bucket, (stepBuckets.get(bucket) || 0) + 1);
+  if (stepBuckets.size > 12) for (const key of stepBuckets.keys()) if (key < bucket - 60_000) stepBuckets.delete(key);
+}
+function stepsLastMinute(now = Date.now()) {
+  let total = 0;
+  for (const [bucket, count] of stepBuckets) if (bucket >= now - 60_000) total += count;
+  return total;
+}
+
 function noteStep(kind, stage, ms, extra = {}) {
+  countStep();
   const key = `${kind || "?"}/${stage || "?"}`;
   bump(steps, key, ms, extra);
   if (ms >= SLOW_STEP_MS) {
@@ -223,4 +237,4 @@ function stop() {
   timer = null;
 }
 
-module.exports = { start, stop, noteStep, noteUpkeep, saveProfile, saveHeap, enabled, _testing: { table, steps, upkeep, writeLine } };
+module.exports = { start, stop, noteStep, noteUpkeep, saveProfile, saveHeap, enabled, stepsLastMinute, _testing: { table, steps, upkeep, writeLine, stepBuckets } };

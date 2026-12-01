@@ -1379,7 +1379,11 @@ function appearAtWorkSite(bot, systemID, siteID) {
   const character = getCharacterRecord(bot.characterID) || {};
   if (!normalizePositiveInteger(character.stationID || character.structureID)) return false;
   let site = null;
-  try { site = worldData.getAsteroidBeltByID(id) || (worldData.getCelestialsForSystem(systemID) || []).find((row) => Number(row.itemID) === id); } catch (_) { site = null; }
+  try {
+    site = worldData.getAsteroidBeltByID(id) ||
+      (typeof worldData.getStargateByID === "function" ? worldData.getStargateByID(id) : null) ||
+      (worldData.getCelestialsForSystem(systemID) || []).find((row) => Number(row.itemID) === id);
+  } catch (_) { site = null; }
   const at = site && (site.position || (Number.isFinite(Number(site.x)) ? { x: Number(site.x), y: Number(site.y), z: Number(site.z) } : null));
   if (!at) return false;
   const angle = Math.random() * Math.PI * 2;
@@ -8047,6 +8051,7 @@ module.exports = {
   drainInterruptions,
   setDefensiveCombatTarget,
   setMiningIncomingThreat,
+  appearAtWorkSite,
   requestThreatRetreat,
   travelToStation,
   travelToSystem,

@@ -139,5 +139,46 @@ services:
     stop_grace_period: 20s
     mem_limit: 512m
 
+  # Optional local Ollama for the brain. Off unless .env sets
+  # COMPOSE_PROFILES=local-brain (CPU) or local-brain-gpu (NVIDIA GPU; needs
+  # the NVIDIA container toolkit / Docker Desktop GPU support). Choose "Local
+  # Ollama container" on the dashboard's Brain page to use it; a remote
+  # Ollama or Open WebUI needs neither profile.
+  playerbots-ollama:
+    profiles: ["local-brain"]
+    image: ollama/ollama:0.12.6
+    volumes:
+      - playerbots-ollama:/root/.ollama
+    environment:
+      OLLAMA_KEEP_ALIVE: ${BRAIN_KEEP_ALIVE:-10m}
+      OLLAMA_NUM_PARALLEL: ${BRAIN_CONCURRENCY:-2}
+    networks:
+      - default
+    restart: unless-stopped
+    mem_limit: ${BRAIN_OLLAMA_MEM_LIMIT:-12g}
+
+  playerbots-ollama-gpu:
+    profiles: ["local-brain-gpu"]
+    image: ollama/ollama:0.12.6
+    volumes:
+      - playerbots-ollama:/root/.ollama
+    environment:
+      OLLAMA_KEEP_ALIVE: ${BRAIN_KEEP_ALIVE:-10m}
+      OLLAMA_NUM_PARALLEL: ${BRAIN_CONCURRENCY:-2}
+    networks:
+      default:
+        aliases:
+          - playerbots-ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+    mem_limit: ${BRAIN_OLLAMA_MEM_LIMIT:-12g}
+
 volumes:
   playerbots-brain-memory:
+  playerbots-ollama:

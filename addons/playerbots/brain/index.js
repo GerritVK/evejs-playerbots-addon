@@ -2,11 +2,14 @@
 
 // Playerbots brain: a small service that thinks for the bots so the EveJS
 // server does not have to. It sits between the server's bridge
-// (playerBotBrainBridge.js) and a local Ollama model.
+// (playerBotBrainBridge.js) and an Ollama: the local playerbots-ollama
+// container, or a remote Ollama / Open WebUI, chosen on the dashboard.
 //
 //   POST /v1/events   { events: [...], snapshot? } ->
 //                     { lines: [{ eventID, text }], commands: [...] }
 //   GET  /health      liveness and model state
+//   GET  /v1/settings, POST /v1/settings   the dashboard's choices (live)
+//   POST /v1/test     try a server: its models, or why it did not answer
 //
 // Chat lines: each "line" event (a bot was attacked, an intruder arrived) is
 // turned into one short in-character local-chat line by the model, written
@@ -19,10 +22,12 @@
 // unarmed bot under fire goes home); the model is asked only for words, the
 // part rules are worst at, which keeps it fast on a CPU.
 //
-// Environment:
-//   BRAIN_PORT (26010)  OLLAMA_URL (http://playerbots-ollama:11434)
-//   BRAIN_MODEL (qwen2.5:1.5b)  BRAIN_LINE_TIMEOUT_MS (2500)
-//   BRAIN_CONCURRENCY (2)  BRAIN_PULL_MODEL (1: pull the model on start)
+// Environment (the starting values; the dashboard's saved settings win):
+//   BRAIN_PORT (26010)  BRAIN_OLLAMA_URL (empty: the local container)
+//   BRAIN_OLLAMA_API_KEY  BRAIN_MODEL (qwen2.5:14b)  BRAIN_CHAT_MODEL
+//   BRAIN_LINE_TIMEOUT_MS (8000)  BRAIN_CONCURRENCY (2)
+//   BRAIN_PULL_MODEL (1: pull missing models on a local Ollama)
+//   BRAIN_SETTINGS_FILE (/data/brain-settings.json)
 
 const http = require("node:http");
 const memory = require("./memory");
@@ -30,32 +35,90 @@ const prompts = require("./prompts");
 const filter = require("./filter");
 
 const PORT = Number(process.env.BRAIN_PORT) || 26010;
-const OLLAMA = String(process.env.BRAIN_OLLAMA_URL || process.env.OLLAMA_URL || "http://playerbots-ollama:11434").replace(/\/+$/, "");
-// Decisions (jobs, corp strategy, personas) and chat can use different models.
-const MODEL = process.env.BRAIN_MODEL || "qwen2.5:14b";
-const CHAT_MODEL = process.env.BRAIN_CHAT_MODEL || MODEL;
-// A 27B chat model may need loading back in after decisions ran on another
-// model, so a line may take several seconds.
-const LINE_TIMEOUT_MS = Number(process.env.BRAIN_LINE_TIMEOUT_MS) || 8_000;
-// Job picks are batched every few minutes so the GPU does not swap models
-// back and forth for every snapshot.
-const JOB_DECISION_MS = Number(process.env.BRAIN_JOB_DECISION_MS) || 180_000;
-const DECISION_TIMEOUT_MS = Number(process.env.BRAIN_DECISION_TIMEOUT_MS) || 30_000;
-// The model leaves the GPU after this long without requests.
-const KEEP_ALIVE = process.env.BRAIN_KEEP_ALIVE || "10m";
-// Models that, when loaded on the shared GPU, make the bots go quiet.
-const PAUSE_WHEN_LOADED = String(process.env.BRAIN_PAUSE_WHEN_LOADED || "gemma4").split(",").map((v) => v.trim().toLowerCase()).filter(Boolean);
+// Settings: from the environment, overridden by the dashboard's saved
+// choices in BRAIN_SETTINGS_FILE (in the brain's own volume). Two kinds of
+// Ollama: "local" (the optional playerbots-ollama container in this compose
+// project) or "remote" (an Ollama or Open WebUI on another machine).
+const fs = require("node:fs");
+const path = require("node:path");
+const LOCAL_OLLAMA_URL = "http://playerbots-ollama:11434";
+const SETTINGS_FILE = process.env.BRAIN_SETTINGS_FILE || path.join(path.dirname(process.env.BRAIN_MEMORY_FILE || "/data/brain-memory.json"), "brain-settings.json");
+const ENV_URL = String(process.env.BRAIN_OLLAMA_URL || process.env.OLLAMA_URL || "").replace(/\/+$/, "");
+const cfg = {};
+function defaults() {
+  const remote = Boolean(ENV_URL) && ENV_URL !== LOCAL_OLLAMA_URL;
+  return {
+    mode: remote ? "remote" : "local",
+    remoteUrl: remote ? ENV_URL : "",
+    // Open WebUI's built-in Ollama proxy (http://host:3000/ollama) needs an
+    // Open WebUI API key; a bare Ollama needs none.
+    apiKey: String(process.env.BRAIN_OLLAMA_API_KEY || "").trim(),
+    // Decisions (jobs, corp strategy, personas) and chat can use different models.
+    model: process.env.BRAIN_MODEL || "qwen2.5:14b",
+    chatModel: process.env.BRAIN_CHAT_MODEL || "",
+    // A 27B chat model may need loading back in after decisions ran on
+    // another model, so a line may take several seconds.
+    lineTimeoutMs: Number(process.env.BRAIN_LINE_TIMEOUT_MS) || 8_000,
+    decisionTimeoutMs: Number(process.env.BRAIN_DECISION_TIMEOUT_MS) || 30_000,
+    // Job picks are batched every few minutes so the GPU does not swap
+    // models back and forth for every snapshot.
+    jobDecisionMs: Number(process.env.BRAIN_JOB_DECISION_MS) || 180_000,
+    // The model leaves the GPU after this long without requests.
+    keepAlive: process.env.BRAIN_KEEP_ALIVE || "10m",
+    // Models that, when loaded on the shared GPU, make the bots go quiet.
+    pauseWhenLoaded: String(process.env.BRAIN_PAUSE_WHEN_LOADED || "gemma4"),
+    concurrency: Math.max(1, Number(process.env.BRAIN_CONCURRENCY) || 2),
+    pullModel: process.env.BRAIN_PULL_MODEL !== "0",
+  };
+}
+const SETTING_LIMITS = {
+  lineTimeoutMs: [1_000, 120_000], decisionTimeoutMs: [5_000, 600_000], jobDecisionMs: [30_000, 3_600_000], concurrency: [1, 16],
+};
+const KEY_MASK = "********";
+function normalizeSettings(input, base) {
+  const out = { ...base };
+  if (!input || typeof input !== "object") return out;
+  if (["local", "remote"].includes(input.mode)) out.mode = input.mode;
+  if (typeof input.remoteUrl === "string") out.remoteUrl = input.remoteUrl.trim().replace(/\/+$/, "").slice(0, 300);
+  if (typeof input.apiKey === "string" && input.apiKey !== KEY_MASK) out.apiKey = input.apiKey.trim().slice(0, 500);
+  for (const key of ["model", "chatModel", "keepAlive", "pauseWhenLoaded"]) if (typeof input[key] === "string") out[key] = input[key].trim().slice(0, 200);
+  for (const [key, [min, max]] of Object.entries(SETTING_LIMITS)) {
+    if (input[key] !== undefined && input[key] !== "" && Number.isFinite(Number(input[key]))) out[key] = Math.max(min, Math.min(max, Math.trunc(Number(input[key]))));
+  }
+  if (typeof input.pullModel === "boolean") out.pullModel = input.pullModel;
+  if (!out.model) out.model = base.model || "qwen2.5:14b";
+  return out;
+}
+function loadSettings() {
+  let saved = null;
+  try { saved = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf8")); } catch (_) { saved = null; }
+  Object.assign(cfg, normalizeSettings(saved, defaults()));
+}
+function saveSettings(input) {
+  const next = normalizeSettings(input, cfg);
+  if (next.mode === "remote" && !/^https?:\/\/.+/i.test(next.remoteUrl)) throw new Error("A remote Ollama needs an http(s) address.");
+  fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
+  const tmp = `${SETTINGS_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, SETTINGS_FILE);
+  Object.assign(cfg, next);
+  return next;
+}
+loadSettings();
+const ollamaUrl = () => (cfg.mode === "remote" ? cfg.remoteUrl : LOCAL_OLLAMA_URL);
+const chatModel = () => cfg.chatModel || cfg.model;
+const headers = () => ({ "content-type": "application/json", ...(cfg.mode === "remote" && cfg.apiKey ? { authorization: `Bearer ${cfg.apiKey}` } : {}) });
+const pauseWords = () => String(cfg.pauseWhenLoaded || "").split(",").map((v) => v.trim().toLowerCase()).filter(Boolean);
+// Settings as the dashboard sees them: the key itself is never sent back.
+function publicSettings() {
+  return { ...cfg, apiKey: cfg.apiKey ? KEY_MASK : "", localUrl: LOCAL_OLLAMA_URL, url: ollamaUrl() };
+}
 const CORP_STRATEGY_MS = 15 * 60_000;
 const BANTER_MS = 20 * 60_000;
 const GANG_CALL_MS = 30_000;
 const DECISION_BATCH = 20;
 const PRIORITY_IDS = ["economy", "logistics", "planetary", "security", "patrols", "wars", "sovereignty", "stations", "ships"];
 const WORK_KINDS = ["mining", "industry", "trade", "planetary", "combat"];
-const CONCURRENCY = Math.max(1, Number(process.env.BRAIN_CONCURRENCY) || 2);
-// Open WebUI's built-in Ollama proxy (OLLAMA_URL=http://host:3000/ollama)
-// needs an Open WebUI API key; a bare Ollama needs none.
-const API_KEY = String(process.env.BRAIN_OLLAMA_API_KEY || "").trim();
-const HEADERS = { "content-type": "application/json", ...(API_KEY ? { authorization: `Bearer ${API_KEY}` } : {}) };
 
 const state = {
   modelReady: false, pulling: false, lastSnapshot: null, served: 0, failed: 0,
@@ -93,9 +156,9 @@ function prompt(event) {
 }
 
 async function ollama(path, body, timeoutMs) {
-  const response = await fetch(`${OLLAMA}${path}`, {
+  const response = await fetch(`${ollamaUrl()}${path}`, {
     method: "POST",
-    headers: HEADERS,
+    headers: headers(),
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(timeoutMs),
   });
@@ -123,12 +186,12 @@ function memoryFor(event) {
 async function writeLine(event) {
   ensurePersona(event);
   const result = await ollama("/api/generate", {
-    model: CHAT_MODEL,
+    model: chatModel(),
     prompt: prompts.chatPrompt(event, memoryFor(event)),
     stream: false,
     options: { num_predict: 64, temperature: 0.95, top_p: 0.9 },
-    keep_alive: KEEP_ALIVE,
-  }, LINE_TIMEOUT_MS);
+    keep_alive: cfg.keepAlive,
+  }, cfg.lineTimeoutMs);
   const text = clean(result && result.response);
   if (!text) return "";
   if (!filter.allowed(text)) {
@@ -166,14 +229,14 @@ function learn(events) {
   }
 }
 
-// Run at most CONCURRENCY generations at once.
+// Run at most cfg.concurrency generations at once.
 const LINE_BUDGET_MS = Number(process.env.BRAIN_LINE_BUDGET_MS) || 6_000;
 const lineJobs = new Map(); // eventID -> promise
 const finishedLines = []; // { eventID, text, at }
 let linesRunning = 0;
 const lineWaiters = [];
 async function lineSlot() {
-  if (linesRunning < CONCURRENCY) { linesRunning += 1; return; }
+  if (linesRunning < cfg.concurrency) { linesRunning += 1; return; }
   await new Promise((resolve) => lineWaiters.push(resolve));
   linesRunning += 1;
 }
@@ -197,7 +260,7 @@ function startLine(event) {
 async function mapLimited(items, worker) {
   const out = [];
   let index = 0;
-  const runners = Array.from({ length: Math.min(CONCURRENCY, items.length) }, async () => {
+  const runners = Array.from({ length: Math.min(cfg.concurrency, items.length) }, async () => {
     while (index < items.length) {
       const item = items[index++];
       try { out.push(await worker(item)); } catch (_) { state.failed += 1; }
@@ -228,9 +291,9 @@ function decide(events, snapshot) {
 async function askJSON(promptText, maxTokens) {
   if (isPaused()) return null;
   const result = await ollama("/api/generate", {
-    model: MODEL, prompt: promptText, stream: false, format: "json",
-    options: { num_predict: maxTokens, temperature: 0.4 }, keep_alive: KEEP_ALIVE,
-  }, DECISION_TIMEOUT_MS);
+    model: cfg.model, prompt: promptText, stream: false, format: "json",
+    options: { num_predict: maxTokens, temperature: 0.4 }, keep_alive: cfg.keepAlive,
+  }, cfg.decisionTimeoutMs);
   try { return JSON.parse(String(result && result.response || "")); } catch (_) { return null; }
 }
 
@@ -342,7 +405,7 @@ async function think(snapshot) {
   if (state.thinking || isPaused() || !state.modelReady || !snapshot) return;
   state.thinking = true;
   try {
-    if (Date.now() - state.lastJobsAt >= JOB_DECISION_MS) {
+    if (Date.now() - state.lastJobsAt >= cfg.jobDecisionMs) {
       state.lastJobsAt = Date.now();
       await chooseJobs(snapshot);
     }
@@ -363,9 +426,9 @@ async function think(snapshot) {
 // Go quiet while another model (gemma4 by default) is loaded on the GPU.
 async function checkPause() {
   try {
-    const loaded = await fetch(`${OLLAMA}/api/ps`, { headers: HEADERS, signal: AbortSignal.timeout(5_000) }).then((r) => r.json());
+    const loaded = await fetch(`${ollamaUrl()}/api/ps`, { headers: headers(), signal: AbortSignal.timeout(5_000) }).then((r) => r.json());
     const names = (loaded.models || []).map((m) => String(m.name || m.model || "").toLowerCase());
-    const by = names.find((name) => PAUSE_WHEN_LOADED.some((word) => name.startsWith(word)));
+    const by = names.find((name) => pauseWords().some((word) => name.startsWith(word)));
     state.paused = Boolean(by);
     state.pausedBy = by || null;
   } catch (_) {
@@ -380,7 +443,7 @@ async function handleEvents(body) {
     state.lastSnapshot = body.snapshot;
     think(body.snapshot).catch(() => {});
   }
-  // Lines are written in the background, CONCURRENCY at a time. A request
+  // Lines are written in the background, cfg.concurrency at a time. A request
   // waits up to LINE_BUDGET_MS for its own; lines that take longer are sent
   // with the next request (the server polls while it waits for one).
   if (state.modelReady && !isPaused()) {
@@ -397,7 +460,7 @@ async function handleEvents(body) {
 // The dashboard's view of the brain.
 function overview() {
   return {
-    model: MODEL, chatModel: CHAT_MODEL, ollama: OLLAMA, modelReady: state.modelReady,
+    model: cfg.model, chatModel: chatModel(), ollama: ollamaUrl(), mode: cfg.mode, modelReady: state.modelReady, lastError: state.lastError || null,
     online: state.modelReady && !isPaused(), paused: isPaused(), pausedBy: state.manualPause ? "dashboard" : state.pausedBy,
     served: state.served, decided: state.decided, filtered: state.filtered, failed: state.failed, pending: state.pending.length,
     memory: memory.stats(), memoryFile: memory.FILE,
@@ -408,23 +471,45 @@ function overview() {
 }
 
 
+async function testServer(body = {}) {
+  const mode = body.mode === "remote" ? "remote" : body.mode === "local" ? "local" : cfg.mode;
+  const url = mode === "remote" ? String(body.remoteUrl || cfg.remoteUrl || "").trim().replace(/\/+$/, "") : LOCAL_OLLAMA_URL;
+  const key = typeof body.apiKey === "string" && body.apiKey !== KEY_MASK ? body.apiKey.trim() : cfg.apiKey;
+  if (!/^https?:\/\/.+/i.test(url)) return { ok: false, mode, url, error: "Enter an http(s) address." };
+  const started = Date.now();
+  try {
+    const response = await fetch(`${url}/api/tags`, {
+      headers: { "content-type": "application/json", ...(mode === "remote" && key ? { authorization: `Bearer ${key}` } : {}) },
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!response.ok) return { ok: false, mode, url, ms: Date.now() - started, error: `answered ${response.status}${response.status === 401 || response.status === 403 ? " (check the API key)" : ""}` };
+    const tags = await response.json();
+    const models = (tags.models || []).map((m) => String(m.name || m.model || "")).filter(Boolean).sort();
+    return { ok: true, mode, url, ms: Date.now() - started, models };
+  } catch (error) {
+    return { ok: false, mode, url, ms: Date.now() - started,
+      error: mode === "local" ? `${error.message}. Is the local Ollama container running? (COMPOSE_PROFILES=local-brain or local-brain-gpu in .env, then rebuild)` : error.message };
+  }
+}
+
 async function ensureModel() {
   if (state.pulling) return;
   state.pulling = true;
   try {
-    const tags = await fetch(`${OLLAMA}/api/tags`, { headers: HEADERS, signal: AbortSignal.timeout(5_000) }).then((r) => r.json());
-    for (const name of [...new Set([MODEL, CHAT_MODEL])]) {
+    const tags = await fetch(`${ollamaUrl()}/api/tags`, { headers: headers(), signal: AbortSignal.timeout(5_000) }).then((r) => r.json());
+    for (const name of [...new Set([cfg.model, chatModel()])]) {
       const have = (tags.models || []).some((m) => String(m.name || "").startsWith(name));
-      if (!have && process.env.BRAIN_PULL_MODEL !== "0") {
+      if (!have && cfg.pullModel && cfg.mode === "local") {
         console.log(`[brain] pulling ${name} ...`);
         await ollama("/api/pull", { name, stream: false }, 60 * 60_000);
       }
     }
     // Warm the model so the first line is fast.
-    await ollama("/api/generate", { model: MODEL, prompt: "o7", stream: false, options: { num_predict: 1 }, keep_alive: KEEP_ALIVE }, 300_000);
+    await ollama("/api/generate", { model: cfg.model, prompt: "o7", stream: false, options: { num_predict: 1 }, keep_alive: cfg.keepAlive }, 300_000);
     state.modelReady = true;
-    console.log(`[brain] model ${MODEL} ready`);
+    console.log(`[brain] model ${cfg.model} ready on ${cfg.mode} Ollama`);
   } catch (error) {
+    state.lastError = String(error.message || error).slice(0, 200);
     console.log(`[brain] model not ready yet: ${error.message}; retrying in 30 s`);
     setTimeout(() => { state.pulling = false; ensureModel(); }, 30_000).unref();
     return;
@@ -438,10 +523,40 @@ const server = http.createServer((request, response) => {
     response.end(JSON.stringify(payload));
   };
   if (request.method === "GET" && request.url === "/health") {
-    return send(200, { ok: true, model: MODEL, ollama: OLLAMA, modelReady: state.modelReady, paused: state.paused, pausedBy: state.pausedBy,
+    return send(200, { ok: true, model: cfg.model, mode: cfg.mode, ollama: ollamaUrl(), modelReady: state.modelReady, paused: state.paused, pausedBy: state.pausedBy,
       served: state.served, decided: state.decided, pending: state.pending.length, failed: state.failed });
   }
   if (request.method === "GET" && request.url === "/v1/overview") return send(200, overview());
+  const readBody = (handler) => {
+    let raw = "";
+    request.on("data", (chunk) => { raw += chunk; if (raw.length > 100_000) request.destroy(); });
+    request.on("end", async () => {
+      let body = {};
+      try { body = JSON.parse(raw || "{}"); } catch (_) { return send(400, { error: "bad JSON" }); }
+      try { send(200, await handler(body)); } catch (error) { send(400, { error: String(error.message || error).slice(0, 300) }); }
+      return undefined;
+    });
+  };
+  if (request.method === "GET" && request.url === "/v1/settings") return send(200, publicSettings());
+  // Saved choices apply at once: the model is checked (and pulled on a local
+  // Ollama) again on the new server.
+  if (request.method === "POST" && request.url === "/v1/settings") {
+    readBody(async (body) => {
+      saveSettings(body);
+      state.modelReady = false;
+      state.pulling = false;
+      state.lastError = null;
+      ensureModel();
+      checkPause();
+      return publicSettings();
+    });
+    return undefined;
+  }
+  // Try a server before saving it: its models, or why it did not answer.
+  if (request.method === "POST" && request.url === "/v1/test") {
+    readBody((body) => testServer(body));
+    return undefined;
+  }
   if (request.method === "POST" && request.url === "/v1/pause") {
     let raw = "";
     request.on("data", (chunk) => { raw += chunk; });
@@ -467,7 +582,7 @@ const server = http.createServer((request, response) => {
 });
 
 if (require.main === module) {
-  server.listen(PORT, "0.0.0.0", () => console.log(`[brain] listening on ${PORT}, model ${MODEL} at ${OLLAMA}`));
+  server.listen(PORT, "0.0.0.0", () => console.log(`[brain] listening on ${PORT}, model ${cfg.model} on ${cfg.mode} Ollama`));
   memory.load();
   setInterval(() => memory.save(), 30_000).unref();
   for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => { memory.save(true); process.exit(0); });
@@ -476,4 +591,5 @@ if (require.main === module) {
   setInterval(checkPause, 30_000).unref();
 }
 
-module.exports = { prompt, clean, decide, handleEvents, checkPause, chooseJobs, corpStrategy, banter, overview, learn, memoryFor, state };
+module.exports = { prompt, clean, decide, handleEvents, checkPause, chooseJobs, corpStrategy, banter, overview, learn, memoryFor, state,
+  settings: { cfg, normalizeSettings, defaults, publicSettings, saveSettings, loadSettings, testServer, LOCAL_OLLAMA_URL } };

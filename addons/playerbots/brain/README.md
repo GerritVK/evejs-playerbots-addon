@@ -23,31 +23,38 @@ playerbots add-on) talks to an Ollama model, on this machine or another one.
   work. One bot in each system with players says the brain is offline, bots
   use short built-in lines, and they say so again when it is back.
 
-## Setup (Ollama behind Open WebUI on another machine)
+## Setup: pick a local or a remote Ollama
 
-In `.env` next to `compose.yaml`:
+Turn the brain on in `.env` next to `compose.yaml`:
 
 ```
-BRAIN_OLLAMA_URL=http://<server>:3000/ollama
-BRAIN_OLLAMA_API_KEY=<Open WebUI API key>
-BRAIN_MODEL=qwen2.5:14b
-BRAIN_PAUSE_WHEN_LOADED=gemma4
 EVEJS_PLAYER_BOTS_BRAIN_URL=http://playerbots-brain:26010
 ```
 
-Create the key in Open WebUI under Settings, Account, API Keys (an admin turns
-API keys on under Admin Settings, General). A bare Ollama works too:
-`BRAIN_OLLAMA_URL=http://<server>:11434` and no key. The brain pulls the model
-on first start if the server does not have it.
+Then open the dashboard's **Brain** page, **Model server**, and choose:
 
-To run Ollama on this machine instead, add `addons/playerbots/brain/compose.override.yaml`
-to the compose files and set `BRAIN_OLLAMA_URL=http://playerbots-ollama:11434`.
+- **Local Ollama container**: runs Ollama in this compose project. Add one
+  line to `.env` and rebuild: `COMPOSE_PROFILES=local-brain` (CPU only) or
+  `COMPOSE_PROFILES=local-brain-gpu` (an NVIDIA GPU; needs Docker Desktop GPU
+  support or the NVIDIA container toolkit). The brain pulls missing models
+  into the `playerbots-ollama` volume on first use.
+- **Remote Ollama**: an Ollama (`http://<host>:11434`) or Open WebUI
+  (`http://<host>:3000/ollama`, with an Open WebUI API key: Settings,
+  Account, API Keys; an admin turns keys on under Admin Settings, General) on
+  another machine. Nothing is pulled there.
+
+**Test connection** lists the server's models; pick the decision and chat
+models and **Save**. Changes apply at once, without a restart. They are kept in
+the brain's own volume (`brain-settings.json`); the API key is never shown
+again. The `.env` values below are only the starting point before anything is
+saved there (a `BRAIN_OLLAMA_URL` other than the local container starts in
+remote mode).
 
 ## Settings
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `BRAIN_OLLAMA_URL` | empty | Ollama (or Open WebUI `/ollama`) address; empty leaves the brain idle |
+| `BRAIN_OLLAMA_URL` | empty | Remote Ollama (or Open WebUI `/ollama`) address; empty starts with the local container |
 | `BRAIN_OLLAMA_API_KEY` | empty | Open WebUI API key, when going through Open WebUI |
 | `BRAIN_MODEL` | `qwen2.5:14b` | Decisions: job picks, corp strategy, personalities |
 | `BRAIN_CHAT_MODEL` | `BRAIN_MODEL` | Chat lines; a different model here means two models share the GPU |
@@ -58,6 +65,9 @@ to the compose files and set `BRAIN_OLLAMA_URL=http://playerbots-ollama:11434`.
 | `BRAIN_PAUSE_WHEN_LOADED` | `gemma4` | Comma list of models that make the bots go quiet when loaded |
 | `BRAIN_LINE_TIMEOUT_MS` | `8000` | Longest the brain waits for one chat line |
 | `BRAIN_CONCURRENCY` | `2` | Chat lines written at once |
+| `BRAIN_SETTINGS_FILE` | `/data/brain-settings.json` | The dashboard's saved choices (they win over `.env`) |
+| `COMPOSE_PROFILES` | empty | `local-brain` or `local-brain-gpu` starts the local Ollama container |
+| `EVEJS_PLAYER_BOTS_BRAIN_REPLY_WAIT_MS` | `10000` | How long a bot named in local waits for a written answer |
 | `EVEJS_PLAYER_BOTS_BRAIN_URL` | empty | Where the server finds the brain (`http://playerbots-brain:26010`); empty turns it off |
 | `EVEJS_PLAYER_BOTS_BRAIN_CHAT_WAIT_MS` | `9000` | How long a bot waits for a written line before a built-in one |
 
@@ -68,5 +78,5 @@ Ollama swaps them: the first line after a decision batch can take several
 seconds, and a line that misses the wait uses a built-in one. Job decisions
 are batched every 3 minutes to keep swaps rare.
 
-The dashboard's Brain page shows status, recent lines and decisions, the worst
-grudges, and pauses the brain.
+The dashboard's Brain page picks the model server, shows status, recent lines
+and decisions, the worst grudges, and pauses the brain.
