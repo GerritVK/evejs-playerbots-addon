@@ -49,3 +49,13 @@ test("a sync save call in the game process is deferred to the group save, not re
   assert.equal(warnings.length, 3);
   assert.match(text, /flushTableAsync: \(table\) => \(productionOwner \? deferSaveCall\(/);
 });
+
+// A large world loads longer than Docker's health checks allow: "unhealthy"
+// while the container still runs means keep waiting, not give up (the
+// rebuild used to stop there and never start the add-on or the new brain).
+test("the start helper keeps waiting through 'unhealthy' while the server still runs", () => {
+  const text = fs.readFileSync(path.join(__dirname, "../addons/playerbots/playerbots.py"), "utf8");
+  const wait = text.slice(text.indexOf("def wait_until_healthy"), text.indexOf("def warn_if_market_down"));
+  assert.doesNotMatch(wait, /health"\) == "unhealthy"/);
+  assert.match(wait, /state"\) in \("exited", "dead"\)/);
+});

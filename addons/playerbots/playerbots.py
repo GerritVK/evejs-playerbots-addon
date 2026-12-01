@@ -111,8 +111,11 @@ def wait_until_healthy(target: Path, settings: dict, service: str = "server",
         if state.get("health") == "healthy" or (state.get("state") == "running" and not state.get("health")):
             print(f"{service} is healthy.", flush=True)
             return
-        if state.get("health") == "unhealthy" or state.get("state") in ("exited", "dead"):
-            raise RuntimeError(f"{service} stopped or became unhealthy. Check: python3 playerbots.py logs --server")
+        # A large world can take longer to load than Docker's health checks
+        # allow, so "unhealthy" while still running means keep waiting; only a
+        # stopped container (or the deadline) ends the wait.
+        if state.get("state") in ("exited", "dead"):
+            raise RuntimeError(f"{service} stopped. Check: python3 playerbots.py logs --server")
         if clock() >= deadline:
             raise RuntimeError(f"{service} was not healthy after {timeout} seconds. Check: python3 playerbots.py logs --server")
         sleep(5)
