@@ -61,9 +61,25 @@ function normalizeID(value) {
   return Number.isSafeInteger(numeric) && numeric > 0 ? numeric : 0;
 }
 
+let sovCharacterStateRef = null;
+let sovCorpStateRef = null;
+
+function peekSovCharacterRecord(characterID) {
+  const state = sovCharacterStateRef || (sovCharacterStateRef = require("../character/characterState"));
+  const reader = state.peekCharacterRecord || state.readSharedCharacterRecord || state.getCharacterRecord;
+  return (typeof reader === "function" ? reader(characterID) : null) || {};
+}
+
+function readSovCharacterRecord(characterID) {
+  const state = sovCharacterStateRef || (sovCharacterStateRef = require("../character/characterState"));
+  const reader = state.readSharedCharacterRecord || state.peekCharacterRecord || state.getCharacterRecord;
+  return (typeof reader === "function" ? reader(characterID) : null) || {};
+}
+
 function getPersistedAllianceID(bot) {
-  const character = require("../character/characterState").getCharacterRecord(bot.characterID) || {};
-  const corporation = require("../corporation/corporationState").getCorporationRecord(
+  const character = peekSovCharacterRecord(bot.characterID);
+  const corpState = sovCorpStateRef || (sovCorpStateRef = require("../corporation/corporationState"));
+  const corporation = corpState.getCorporationRecord(
     normalizeID(character.corporationID || bot.corporationID),
   ) || {};
   return normalizeID(corporation.allianceID || character.allianceID);
@@ -121,7 +137,7 @@ function getCampaignObjectives(bot, options = {}) {
   const activeNodeClaims = new Set(require("./playerBotOperationRecords").listReadOnlyActiveOperations(require("./playerBotOperationRuntime"))
     .filter((operation) => operation.kind === "sovereignty")
     .map((operation) => Number(operation.nodeID) || 0));
-  const currentSystemID = normalizeID((require("../character/characterState").getCharacterRecord(bot.characterID) || {}).solarSystemID);
+  const currentSystemID = normalizeID(readSovCharacterRecord(bot.characterID).solarSystemID);
   const space = require("./playerBotSpaceRuntime");
   const objectives = results.map((objective) => {
       const route = currentSystemID ? space.findStargateRoute(currentSystemID, objective.systemID) : null;
@@ -139,7 +155,7 @@ function getNeutralHubObjectives(bot, options = {}) {
   const allianceID = normalizeID(options.allianceID || getPersistedAllianceID(bot));
   if (!allianceID) return [];
   if (!require("../corporation/allianceGovernanceState").getActiveExecutorCorporationID(allianceID)) return [];
-  const character = require("../character/characterState").getCharacterRecord(bot.characterID) || {};
+  const character = readSovCharacterRecord(bot.characterID);
   const currentSystemID = normalizeID(character.solarSystemID);
   if (!currentSystemID) return [];
   const cacheKey = `${allianceID}:${currentSystemID}`;
@@ -258,7 +274,7 @@ function getSovereigntyThreatReason(state) {
 
 async function advanceSovereignty(operation, bot, kit) {
   const space = kit.space;
-  const character = require("../character/characterState").getCharacterRecord(bot.characterID) || {};
+  const character = readSovCharacterRecord(bot.characterID);
   // The participation limit counts from arrival in the target system, so a
   // long trip (or a busy scheduler) does not use up the time on the hub. The
   // whole operation, travel included, still ends after MAX_TOTAL_OPERATION_MS.

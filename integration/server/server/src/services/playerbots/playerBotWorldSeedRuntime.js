@@ -56,10 +56,46 @@ function load() {
   return state;
 }
 
-function save() {
-  const repo = deps.repo();
+function writeSeedState(repo) {
   repo.ensureTable("playerBots");
   repo.write("playerBots", STORE_PATH, JSON.parse(JSON.stringify({ ...state, queue: undefined })));
+}
+
+function save() {
+  const repo = deps.repo();
+  writeSeedState(repo);
+  repo.flushTableSync("playerBots");
+}
+
+async function saveDurable() {
+  const repo = deps.repo();
+  writeSeedState(repo);
+  if (process.env.EVEJS_MOD_EVEJS_PLAYERBOTS_DURABLE_ASYNC_FLUSH !== "0") {
+    let durableFlush = null;
+    if (repo && typeof repo.flushTableDurable === "function") {
+      durableFlush = (table) => repo.flushTableDurable(table);
+    } else if (repo && repo.domain === "service:playerbots") {
+      try {
+        const persistenceWorker = require("../../gameStore/persistenceWorker");
+        const gameStore = require("../../gameStore");
+        if (
+          persistenceWorker &&
+          typeof persistenceWorker.isEnabled === "function" &&
+          persistenceWorker.isEnabled() === true &&
+          gameStore &&
+          typeof gameStore.flushTableDurable === "function"
+        ) {
+          durableFlush = (table) => gameStore.flushTableDurable(table);
+        }
+      } catch (_) {
+        durableFlush = null;
+      }
+    }
+    if (durableFlush) {
+      await durableFlush("playerBots");
+      return;
+    }
+  }
   repo.flushTableSync("playerBots");
 }
 
@@ -104,7 +140,10 @@ function corporationsToSeed(options) {
   const corporationState = require("../corporation/corporationState");
   const { readSharedCharacterRecord } = require("../character/characterState");
   const ids = new Set((options.corporationIDs || []).map(positiveID).filter(Boolean));
-  const bots = require("./playerBotRuntime").listBots();
+  const playerBotRuntime = require("./playerBotRuntime");
+  const bots = typeof playerBotRuntime.listBotProfiles === "function"
+    ? playerBotRuntime.listBotProfiles()
+    : playerBotRuntime.listBots();
   for (const bot of bots) {
     const character = readSharedCharacterRecord(Number(bot.characterID)) || {};
     const id = positiveID(character.corporationID ?? bot.corporationID);
@@ -222,7 +261,11 @@ function buildPlan(options = {}) {
     .filter((name) => !typeID(name));
   const botCounts = new Map();
   const { readSharedCharacterRecord } = require("../character/characterState");
-  for (const bot of require("./playerBotRuntime").listBots()) {
+  const planBotRuntime = require("./playerBotRuntime");
+  const planBots = typeof planBotRuntime.listBotProfiles === "function"
+    ? planBotRuntime.listBotProfiles()
+    : planBotRuntime.listBots();
+  for (const bot of planBots) {
     const id = positiveID((readSharedCharacterRecord(Number(bot.characterID)) || {}).corporationID ?? bot.corporationID);
     botCounts.set(id, (botCounts.get(id) || 0) + 1);
   }
@@ -437,13 +480,22 @@ function queueMoves(entry) {
   const { readSharedCharacterRecord } = require("../character/characterState");
   let controlled = new Set();
   try { controlled = new Set([...require("./playerBotCapacityRuntime").getHumanControlledBotIDs()].map(Number)); } catch (_) { controlled = new Set(); }
-  for (const bot of require("./playerBotRuntime").listBots()) {
+  const moveBotRuntime = require("./playerBotRuntime");
+  const moveBots = typeof moveBotRuntime.listBotProfiles === "function"
+    ? moveBotRuntime.listBotProfiles()
+    : moveBotRuntime.listBots();
+  for (const bot of moveBots) {
     const characterID = Number(bot.characterID);
     const character = readSharedCharacterRecord(characterID) || {};
     if (positiveID(character.corporationID ?? bot.corporationID) !== entry.corporationID || controlled.has(characterID)) continue;
     const role = STRUCTURE_FOR_SPECIALTY[bot.specialty] || "headquarters";
     const target = entry.structures[role] || entry.structures.headquarters;
-    state.queue.push({ characterID, characterName: bot.characterName, target, corporationID: entry.corporationID });
+    state.queue.push({
+      characterID,
+      characterName: character.characterName || bot.characterName || `Bot ${characterID}`,
+      target,
+      corporationID: entry.corporationID,
+    });
   }
 }
 
@@ -452,11 +504,16 @@ function queueMoves(entry) {
 const SHIP_ROLE_FOR_SPECIALTY = { mining: "mining", security: "security", piracy: "piracy", sovereignty: "sovereignty", trade: "trade" };
 
 function outfitBot(job) {
-  const bot = require("./playerBotRuntime").listBots().find((entry) => Number(entry.characterID) === job.characterID);
+  const botRuntime = require("./playerBotRuntime");
+  const bot = typeof botRuntime.getBotByCharacterID === "function"
+    ? botRuntime.getBotByCharacterID(job.characterID)
+    : botRuntime.listBots().find((entry) => Number(entry.characterID) === job.characterID);
   const role = bot && SHIP_ROLE_FOR_SPECIALTY[bot.specialty];
   if (!role) return false;
   const operations = require("./playerBotOperationRuntime");
-  const current = operations.getOperation(job.characterID);
+  const current = typeof operations.peekOperation === "function"
+    ? operations.peekOperation(job.characterID)
+    : operations.getOperation(job.characterID);
   if (current && current.worldSeed === true && ["active", "holding"].includes(current.status)) {
     scheduleStep(job.characterID); // an earlier run's upgrade: just make sure it is stepped
     return false;
@@ -491,7 +548,10 @@ function scheduleStep(characterID) {
 }
 
 function moveBot(job) {
-  const bot = require("./playerBotRuntime").listBots().find((entry) => Number(entry.characterID) === job.characterID);
+  const botRuntime = require("./playerBotRuntime");
+  const bot = typeof botRuntime.getBotByCharacterID === "function"
+    ? botRuntime.getBotByCharacterID(job.characterID)
+    : botRuntime.listBots().find((entry) => Number(entry.characterID) === job.characterID);
   if (!bot) return;
   const { readSharedCharacterRecord } = require("../character/characterState");
   if (positiveID((readSharedCharacterRecord(job.characterID) || {}).structureID) === job.target) return; // already home
@@ -508,8 +568,22 @@ async function seedOrdersAndJobs(entry) {
   const { readSharedCharacterRecord } = require("../character/characterState");
   const itemStore = require("../inventory/itemStore");
   const hangar = itemStore.ITEM_FLAGS ? itemStore.ITEM_FLAGS.HANGAR : 4;
-  const members = require("./playerBotRuntime").listBots().filter((bot) =>
-    positiveID((readSharedCharacterRecord(Number(bot.characterID)) || {}).corporationID ?? bot.corporationID) === entry.corporationID);
+  const orderBotRuntime = require("./playerBotRuntime");
+  const members = typeof orderBotRuntime.listBotProfiles === "function"
+    ? orderBotRuntime.listBotProfiles().reduce((acc, profile) => {
+        const characterID = Number(profile.characterID);
+        const character = readSharedCharacterRecord(characterID) || {};
+        if (positiveID(character.corporationID ?? profile.corporationID) === entry.corporationID) {
+          acc.push({
+            ...profile,
+            characterName: character.characterName || profile.characterName || `Bot ${characterID}`,
+            corporationID: entry.corporationID,
+          });
+        }
+        return acc;
+      }, [])
+    : orderBotRuntime.listBots().filter((bot) =>
+        positiveID((readSharedCharacterRecord(Number(bot.characterID)) || {}).corporationID ?? bot.corporationID) === entry.corporationID);
   const at = (bot, structureID) => positiveID((readSharedCharacterRecord(Number(bot.characterID)) || {}).structureID) === structureID;
   const trade = require("./playerBotTradeRuntime");
   const economy = require("./playerBotEconomyRuntime");
@@ -579,7 +653,7 @@ async function runCorporationSteps() {
         note(`${entry.name}: ${step} failed (${error.message})`);
         if (step === "structures") { entry.error = error.message; break; }
       }
-      save();
+      await saveDurable();
       await new Promise((resolve) => deps.schedule(resolve, 20)); // let the server breathe between steps
     }
   }
@@ -592,14 +666,26 @@ async function runMoves() {
   state.moved = 0;
   while (state.queue.length) {
     state.step = `Moving bots into their structures (${state.moved} of ${state.toMove})`;
-    for (const job of state.queue.splice(0, MOVE_BATCH)) {
-      try {
-        moveBot(job);
-        if (state.options.ships && outfitBot(job)) state.outfitted = (state.outfitted || 0) + 1;
-      } catch (error) { if ((state.errors || []).length < 150) note(`${job.characterName}: ${error.message}`); }
-      state.moved += 1;
+    let batchOps = null;
+    if (state.options.ships) {
+      try { batchOps = require("./playerBotOperationRuntime"); } catch (_) { batchOps = null; }
+      if (batchOps && typeof batchOps.beginFlushBatch === "function") batchOps.beginFlushBatch();
     }
-    if (state.moved % 200 < MOVE_BATCH) save();
+    try {
+      for (const job of state.queue.splice(0, MOVE_BATCH)) {
+        try {
+          moveBot(job);
+          if (state.options.ships && outfitBot(job)) state.outfitted = (state.outfitted || 0) + 1;
+        } catch (error) { if ((state.errors || []).length < 150) note(`${job.characterName}: ${error.message}`); }
+        state.moved += 1;
+      }
+    } finally {
+      if (batchOps) {
+        if (typeof batchOps.endFlushBatchDurable === "function") await batchOps.endFlushBatchDurable();
+        else if (typeof batchOps.endFlushBatch === "function") batchOps.endFlushBatch();
+      }
+    }
+    if (state.moved % 200 < MOVE_BATCH) await saveDurable();
     await new Promise((resolve) => deps.schedule(resolve, BATCH_DELAY_MS));
   }
 }
@@ -614,7 +700,7 @@ async function run() {
         state.step = `${entry.name}: market orders and jobs`;
         await seedOrdersAndJobs(entry);
         entry.done.market = true;
-        save();
+        await saveDurable();
       }
     }
     try {
@@ -628,7 +714,7 @@ async function run() {
   }
   state.finishedAt = new Date().toISOString();
   state.step = "";
-  save();
+  await saveDurable();
   try { deps.log().info(`[PlayerBots] World seed ${state.status}: ${Object.keys(state.corporations).length} corporations, ${state.moved || 0} bots moved, ${(state.errors || []).length} notes.`); } catch (_) { /* best effort */ }
 }
 
