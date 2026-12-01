@@ -37,8 +37,9 @@ the Windows launcher package adds a fourth number for its own releases.
   - **Processes**: *Overview* (tiles that glow by state with one number
     each, problems called out at the top) and *Advanced* (every part line by
     line with all numbers and trends).
-  - A **Developer details** switch (remembered per browser) shows raw data
-    and the detailed tables on Activity, Brain, Performance and Processes.
+  - A **Developer details** switch (remembered per browser) in every page's
+    header: Activity, Brain, Performance and Processes show their detailed
+    tables, and every page shows the raw answers of the API calls it made.
   - Usability: the state legend shows its labels again; the page no longer
     draws a focus frame around itself on every tab change; model server
     choices are option cards; old inline styles replaced by shared classes;

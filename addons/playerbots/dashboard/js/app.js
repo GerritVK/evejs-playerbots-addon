@@ -1,8 +1,8 @@
 // Dashboard shell: navigation, hash router, live updates, the summary every
 // page shares, search, keyboard shortcuts, notifications and the theme.
 
-import { getJSON } from "./api.js";
-import { $, esc, rel, setCorporationLogos, notifications, toast } from "./ui.js";
+import { getJSON, recentResponses } from "./api.js";
+import { $, esc, rel, setCorporationLogos, notifications, toast, devBlock, devToggle } from "./ui.js";
 import { icon, brandMark } from "./icons.js";
 import { closeDrawer } from "./drawer.js";
 import { prefs, setPref, onPrefs, applyTheme, effectiveTheme, REFRESH_CHOICES } from "./prefs.js";
@@ -208,8 +208,10 @@ async function show(force = false) {
   const view = VIEWS[route.view];
   const fresh = changed || force;
   try {
+    renderStartedAt = new Date().toISOString();
     await view.render({ param: route.param, fresh, store, loadSummary, setCrumbs });
     if (!fresh) $("view").querySelector(".refresh-failed")?.remove();
+    addDeveloperDetails();
   } catch (error) {
     // A missing pilot, corporation or operation will not appear by retrying.
     if (error.status === 404) {
@@ -439,6 +441,28 @@ function onKey(event) {
 
 // ------------------------------------------------------------------- start
 
+// Every page gets the Developer details switch in its header and, while it is
+// on, the raw answers of the API calls the page made (pages with their own
+// developer views add theirs; this adds the switch only where it is missing).
+let renderStartedAt = "";
+function addDeveloperDetails() {
+  const view = $("view");
+  const head = view.querySelector(".page-head");
+  if (head && !head.querySelector("[data-dev-toggle]")) {
+    let actions = head.querySelector(":scope > .head-actions");
+    if (!actions) { actions = document.createElement("div"); actions.className = "head-actions"; head.appendChild(actions); }
+    actions.insertAdjacentHTML("beforeend", devToggle(prefs().developer));
+  }
+  view.querySelector(":scope > .dev-auto")?.remove();
+  if (!prefs().developer || view.querySelector(".dev-block")) return;
+  const rows = [...recentResponses.entries()].filter(([, entry]) => entry.at >= renderStartedAt).slice(-6);
+  if (!rows.length) return;
+  const wrap = document.createElement("div");
+  wrap.className = "dev-auto";
+  wrap.innerHTML = rows.map(([path, entry]) => devBlock(`${path} · ${entry.at.slice(11, 19)}`, entry.data)).join("");
+  view.appendChild(wrap);
+}
+
 function applyDeveloper() {
   document.documentElement.classList.toggle("dev", prefs().developer === true);
   for (const box of document.querySelectorAll("[data-dev-toggle]")) box.checked = prefs().developer === true;
@@ -447,6 +471,18 @@ function applyDeveloper() {
 function start() {
   applyTheme();
   applyDeveloper();
+  // Pages that draw after a delayed load replace their header: put the
+  // Developer switch back whenever a header shows up without one.
+  let devPending = false;
+  new MutationObserver(() => {
+    if (devPending) return;
+    devPending = true;
+    queueMicrotask(() => {
+      devPending = false;
+      const head = $("view").querySelector(".page-head");
+      if (head && !head.querySelector("[data-dev-toggle]")) addDeveloperDetails();
+    });
+  }).observe($("view"), { childList: true });
   // The Developer switch on any page: raw data and line-by-line views.
   document.addEventListener("change", (event) => {
     const box = event.target.closest && event.target.closest("[data-dev-toggle]");
@@ -454,6 +490,7 @@ function start() {
     setPref("developer", box.checked);
     applyDeveloper();
     document.dispatchEvent(new CustomEvent("playerbots:developer", { detail: box.checked }));
+    addDeveloperDetails();
   });
   restoreTrend();
   drawNav();
