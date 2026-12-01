@@ -4,6 +4,8 @@ on that one, wherever it is started from.
 
   RebuildPlayerbots.bat   rebuild the image with the current code and start
                           server, brain and bots
+  StartPlayerbots.bat     start server (if needed), brain and bots; waits up
+                          to 30 minutes for a large world to start
   PlayerbotsLogs.bat      save recent logs to <EveJS>\_local\playerbots-logs.txt
 
 The copies in the newest EveJS folder are the same scripts. Older EveJS

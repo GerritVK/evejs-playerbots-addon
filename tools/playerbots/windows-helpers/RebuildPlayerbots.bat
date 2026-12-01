@@ -22,7 +22,7 @@ type "%EVEJS%\config\version.json" >> "%LOG%" 2>&1
 echo. >> "%LOG%"
 echo == rebuild >> "%LOG%"
 echo Rebuilding; this takes 10-20 minutes. Progress goes to %LOG%
-%PY% addons\playerbots\playerbots.py rebuild . >> "%LOG%" 2>&1
+%PY% addons\playerbots\playerbots.py rebuild . --wait-timeout 1800 >> "%LOG%" 2>&1
 echo rebuild exit code %errorlevel% >> "%LOG%"
 
 echo. >> "%LOG%"
