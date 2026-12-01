@@ -71,7 +71,8 @@ mode or Server Panel? Give the installer your extra Compose files once; see
 You need EveJS **261130.2** run natively with **Node.js 26.13+** (what EveJS 261130.2 requires), and Python
 3.10+ for the installer. The native package is
 `evejs-playerbots-windows-v0.2.152.19.zip`, built from the same source as the
-Docker add-on and carrying the Luna update by @xrizonx.
+Docker add-on and carrying the Luna update by @ubermidas (Windows package by
+@xrizonx).
 
 - **Through EVEJS Launcher (1.0.91+), recommended if you use it.** The
   installer shows you the package; in the launcher stop Game and Market,
@@ -564,12 +565,13 @@ Playerbots. Thanks to them for the collaboration.
 
 **Contributors:** [@gzy40347](https://github.com/gzy40347),
 [@ChaosRemnant](https://github.com/ChaosRemnant),
-[@ubermidas](https://github.com/ubermidas) (dashboard overhaul, corporation
+[@ubermidas](https://github.com/ubermidas), also known as Luna (the Luna
+updates: corporation recruitment, corporation income, portrait repair, agent
+missions and performance work; the dashboard overhaul, corporation
 headquarters, housekeeping, and the EveJS 261130.2 release: industry chains,
 fleets, alliances, the brain, live budget and performance work, written with
-Claude), [@xrizonx](https://github.com/xrizonx) (Luna
-update: corporation recruitment, corporation income, portrait repair,
-performance work and the Windows launcher package),
+Claude), [@xrizonx](https://github.com/xrizonx) (the Windows launcher
+package),
 [@bigbang20061](https://github.com/bigbang20061) (non-blocking persistence and
 hot-path indexes; five-doctrine ship progression, tactical combat AI, skill
 injectors and director self-healing),

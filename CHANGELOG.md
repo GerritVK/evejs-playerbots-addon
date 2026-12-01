@@ -7,7 +7,7 @@ the Windows launcher package adds a fourth number for its own releases.
 
 Release by @ubermidas, written with Claude (Anthropic's AI; commits authored
 "Claude"), with upstream PRs #34 and #35 by @bigbang20061, contributions from
-@00Brynhild00, and the Windows packaging and Luna updates by @xrizonx.
+@00Brynhild00, and the Windows package by @xrizonx.
 
 - **Important: give the bots time to settle.**
   - **After a rebuild or restart:**
@@ -1193,12 +1193,12 @@ On the `corp-logos` branch of the ubermidas fork.
 On the `housekeeping` branch of the ubermidas fork, offered upstream.
 Docker add-on 0.2.152, native package 0.2.152.16.
 
-### Luna 0.2.152.14 to 0.2.152.16 by @xrizonx
+### Luna 0.2.152.14 to 0.2.152.16 by @ubermidas
 
-Merged from rizonx's native package. The native package built here installs
-the same files as his 0.2.152.16, except that `sqliteStore.js` also keeps the
-customs inspection row layout that PR #14 relies on, and it upgrades his
-0.2.152.13 to 0.2.152.16 installs in place.
+Merged from the Windows native package (packaged by @xrizonx). The native
+package built here installs the same files as that 0.2.152.16, except that
+`sqliteStore.js` also keeps the customs inspection row layout that PR #14
+relies on, and it upgrades earlier 0.2.152.13 to 0.2.152.16 installs in place.
 
 - **Agent missions.** Fitted security, industry and trade pilots run level 1
   Security, Mining and Distribution missions for high-security agents within
@@ -1209,7 +1209,7 @@ customs inspection row layout that PR #14 relies on, and it upgrades his
   human-led corporation (was 60%), 35% of each profitable job to a bot-led
   one (was 20%).
 - **Far fewer disk writes.** Each bot task is its own saved row instead of
-  one large record rewritten on every change (in rizonx's test, 64 task
+  one large record rewritten on every change (in Luna's test, 64 task
   updates fell from 71.8 MiB to 0.25 MiB of SQLite log writes). Bot,
   scheduler and map saves are written once instead of twice. Map statistics
   are saved every 60 seconds (`MAP_SAVE_SECONDS`, 2–120). EveJS's verbose
@@ -1236,9 +1236,9 @@ per-task rows.
   a direct install in place, and `--remove` restores the original files.
 - The release ZIP carries the native package, so one download covers both.
 
-### Luna 0.2.152.13 by @xrizonx
+### Luna 0.2.152.13 by @ubermidas
 
-Merged from rizonx's native package; the native package built here installs
+Merged from the Windows native package (packaged by @xrizonx); the native package built here installs
 byte-identical files.
 
 - The dashboard reads director assignments once per snapshot instead of once
@@ -1334,7 +1334,7 @@ Known limits:
   launches and 1 in 20 sets up colonies.
 - Customs inspection cases are saved one row at a time.
 
-## Luna update by @xrizonx (Windows 0.2.152.10)
+## Luna update by @ubermidas (Windows 0.2.152.10, packaged by @xrizonx)
 
 Merged into the fork, so it ships with both the Docker add-on and the
 Windows package.
