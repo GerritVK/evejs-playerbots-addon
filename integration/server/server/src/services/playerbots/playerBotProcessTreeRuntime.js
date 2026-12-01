@@ -62,6 +62,7 @@ async function build() {
 
   // Scheduler: its own process; steps run on the game thread when leased.
   const stepsPerMinute = safe(() => require("./playerBotPerfLogRuntime").stepsLastMinute(now), 0);
+  const health = safe(() => require("./playerBotAutonomyRuntime").schedulingHealth(), {}) || {};
   const late = Object.values(lateness).filter(Boolean);
   const lateMs = late.length ? late.reduce((sum, row) => sum + (Number(row.averageMs) || 0), 0) / late.length : 0;
   const schedulerState = lateMs > 120_000 ? "busy" : stepsPerMinute > 0 ? "ok" : "idle";
@@ -69,7 +70,9 @@ async function build() {
     lateMs > 120_000 ? `Steps start ${Math.round(lateMs / 1000)} s late on average: more work is due than its slots can run. Pilots near a player go first.`
       : stepsPerMinute > 0 ? "Steps start on time." : "No steps ran in the last minute.",
     [metric("steps/min", stepsPerMinute), metric("late", round(lateMs / 1000, 0), "s"), metric("slots", Number(process.env.EVEJS_SCHEDULER_MAX_CONCURRENT_DISPATCH) || 64),
-      metric("urgent extra", Number(process.env.EVEJS_SCHEDULER_URGENT_EXTRA_SLOTS) || 8)]);
+      metric("urgent extra", Number(process.env.EVEJS_SCHEDULER_URGENT_EXTRA_SLOTS) || 8),
+      metric("queue full, retried", positive(health.overload && health.overload.retried)),
+      metric("routes re-queued", health.lastNavigationRepair ? positive(health.lastNavigationRepair.scheduled) : null)]);
 
   // Space: scenes, who is in space, systems a player can see.
   const watched = safe(() => require("./playerBotQuietTravelRuntime").watchedSystems(), new Set()) || new Set();

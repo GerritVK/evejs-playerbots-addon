@@ -629,6 +629,44 @@ test("bots on the same mining job form their own fleet, which people cannot chan
   assert.equal(w.runtime.isEnrolled(memberID), false);
 });
 
+test("every bot mining fleet takes one security guard in a combat fit, even from another corporation", () => {
+  const GUARD = 800003;
+  const w = world({ botFleets: true, roleFits: ["security"] });
+  w.fleets.clear();
+  for (const id of [BOT, BOT2]) { w.bots.get(id).corporationID = 98000002; w.bots.get(id).specialty = "planetary"; }
+  w.bots.set(GUARD, { characterID: GUARD, characterName: "Vor Guard", specialty: "security", status: "active", corporationID: 98000009 });
+  w.characters.set(GUARD, { characterName: "Vor Guard", solarSystemID: SYSTEM, stationID: STATION, shipID: 5009, shipTypeID: 24690, corporationID: 98000009 });
+  w.operations.set(BOT, { operationID: "M1", kind: "mine", stage: "mining", status: "active", autonomous: true, characterID: BOT, corporationID: 98000002, homeStationID: STATION, createdAt: "2026-11-25T10:00:00Z" });
+  w.operations.set(BOT2, { operationID: "M2", kind: "mine", stage: "to-belt", status: "active", autonomous: true, characterID: BOT2, corporationID: 98000002, homeStationID: STATION, createdAt: "2026-11-25T10:05:00Z" });
+  w.runtime.reconcile();
+  assert.equal(w.names("createFleet").length, 1);
+  const invited = w.names("invite").map((call) => call[1]);
+  assert.ok(invited.includes(GUARD), "the security pilot is invited as the fleet's guard");
+  const [entry] = w.runtime._testing.botFleets.values();
+  assert.deepEqual([...entry.guardIDs], [GUARD]);
+  // The guard does guard duty (escort), the miners mine.
+  w.runtime.reconcile();
+  const duties = w.names("startFleetDuty");
+  const guardDuty = duties.find((call) => call[1] === "Vor Guard");
+  assert.ok(guardDuty, "the guard starts fleet duty");
+  assert.equal(guardDuty[3].fleetType, "escort");
+  const minerDuty = duties.find((call) => call[1] !== "Vor Guard");
+  assert.equal(minerDuty[3].fleetType, "mining");
+});
+
+test("a mining fleet without a security pilot in range forms anyway and keeps asking for a guard", () => {
+  const w = world({ botFleets: true, roleFits: [] });
+  w.fleets.clear();
+  for (const id of [BOT, BOT2]) { w.bots.get(id).corporationID = 98000002; w.bots.get(id).specialty = "planetary"; }
+  w.operations.set(BOT, { operationID: "M1", kind: "mine", stage: "mining", status: "active", autonomous: true, characterID: BOT, corporationID: 98000002, homeStationID: STATION, createdAt: "2026-11-25T10:00:00Z" });
+  w.operations.set(BOT2, { operationID: "M2", kind: "mine", stage: "to-belt", status: "active", autonomous: true, characterID: BOT2, corporationID: 98000002, homeStationID: STATION, createdAt: "2026-11-25T10:05:00Z" });
+  w.runtime.reconcile();
+  assert.equal(w.names("createFleet").length, 1);
+  const [entry] = w.runtime._testing.botFleets.values();
+  assert.deepEqual([...entry.guardIDs], []);
+  assert.ok(entry.guardTriedAtMs > 0);
+});
+
 test("out of sight a bot fleet still forms, and its pilots are not held live like a person's fleet", () => {
   const unseen = world({ botFleets: true, watched: new Set() });
   unseen.fleets.clear();

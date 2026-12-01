@@ -461,6 +461,12 @@ function noteIncomingThreat(characterID, attackerEntityID) {
   const attacker = positive(attackerEntityID);
   if (!id || !attacker) return;
   threats.set(id, { attackerEntityID: attacker, atMs: Date.now() });
+  // The fleet's guard comes at once.
+  try {
+    const commanderID = enrolled.get(id) || (botFleetForCommander(id) ? id : 0);
+    const entry = commanderID ? botFleetForCommander(commanderID) : null;
+    for (const guardID of (entry && entry.guardIDs) || []) if (guardID !== id) wake(guardID);
+  } catch { /* the guard sees it on its next step */ }
 }
 
 function recentThreat(characterID) {
@@ -652,6 +658,111 @@ function escortRecruits(corporationID, systemID, taken) {
   return [...idle.sort(nearest), ...patrolling.sort(nearest)].map(({ bot, stop }) => ({ bot, stop }));
 }
 
+// Every bot mining fleet takes one guard: a security pilot in a combat fit
+// (the hull its system's risk calls for) who stays with the FC and fights
+// whatever comes at the miners. A corpmate first, then an alliance mate, then
+// any security pilot nearby; mining corporations often have none of their own.
+const GUARD_RECRUIT_JUMPS = 5;
+const GUARD_RETRY_MS = 60_000;
+function corporationAlliance(corporationID) {
+  try {
+    const corporation = require("../corporation/corporationState").getCorporationRecord(positive(corporationID)) || {};
+    return positive(corporation.allianceID);
+  } catch {
+    return 0;
+  }
+}
+
+function requiredGuardTier(systemID) {
+  try { return Number(require("./playerBotMiningEscortRuntime").getRequiredSecurityFitTier(systemID)) || 1; } catch { return 1; }
+}
+
+function guardRecruit(corporationID, systemID, taken) {
+  const operations = deps.operations();
+  const cycles = (() => { try { return require("./playerBotIndustryCycleRuntime"); } catch { return null; } })();
+  const allianceID = corporationAlliance(corporationID);
+  const tier = requiredGuardTier(systemID);
+  const candidates = [];
+  for (const bot of deps.playerBots().listBots()) {
+    const id = positive(bot.characterID);
+    if (!id || taken.has(id) || bot.specialty !== "security" || !availableForFleet(bot)) continue;
+    if (!shipFitsJob(bot, "escort").ok) continue;
+    let fitTier = 0;
+    try { fitTier = Number(operations.getRoleShipFitProfile(bot, "security")?.maxSiteDifficulty) || 0; } catch { fitTier = 0; }
+    const character = deps.characters().getCharacterRecord(id) || {};
+    const hops = jumpsBetween(character.solarSystemID, systemID);
+    if (!Number.isFinite(hops) || hops > GUARD_RECRUIT_JUMPS) continue;
+    const current = operations.getOperation(id);
+    const busy = current && (["active", "holding", "review"].includes(current.status) || current.pending);
+    let stop = false;
+    if (busy) {
+      // A security pilot on its way to a patrol drops it to guard the miners.
+      if (!(current.kind === "combat" && current.mode === "security" && current.status === "active" &&
+          !current.miningEscortForCharacterID && !current.defensiveTargetID && COMBAT_STAGES_TO_JOIN.has(current.stage))) continue;
+      stop = true;
+    } else {
+      const cycle = cycles && cycles.getCycle ? cycles.getCycle(id) : null;
+      if (cycle && (["active", "holding"].includes(cycle.status) || cycle.pending)) continue;
+      if (!positive(character.stationID || character.structureID)) continue;
+    }
+    const corp = positive(bot.corporationID);
+    const kinship = corp === positive(corporationID) ? 0 : allianceID && corporationAlliance(corp) === allianceID ? 1 : 2;
+    candidates.push({ bot, stop, kinship, hops, strongEnough: fitTier >= tier ? 0 : 1, fitTier });
+  }
+  candidates.sort((left, right) => left.strongEnough - right.strongEnough || left.kinship - right.kinship ||
+    left.hops - right.hops || right.fitTier - left.fitTier || positive(left.bot.characterID) - positive(right.bot.characterID));
+  const best = candidates[0];
+  return best ? { bot: best.bot, stop: best.stop, guard: true } : null;
+}
+
+// A mining fleet whose guard left (or never had one) asks again, once a minute.
+function ensureFleetGuard(entry, fleet) {
+  if (!entry || entry.fleetType !== "mining") return false;
+  entry.guardIDs = (entry.guardIDs || []).filter((id) => fleet.members.has(id));
+  if (entry.guardIDs.length || Date.now() - (Number(entry.guardTriedAtMs) || 0) < GUARD_RETRY_MS) return false;
+  entry.guardTriedAtMs = Date.now();
+  const commander = deps.characters().getCharacterRecord(entry.commanderID) || {};
+  const systemID = positive(commander.solarSystemID);
+  if (!systemID) return false;
+  const taken = new Set(memberIDs(fleet));
+  for (const other of botFleets.values()) for (const id of other.guardIDs || []) taken.add(id);
+  const guard = guardRecruit(entry.corporationID, systemID, taken);
+  if (!guard) return false;
+  const leader = getBot(entry.commanderID);
+  if (!leader) return false;
+  return inviteGuard(entry, fleet, leader, guard);
+}
+
+function inviteGuard(entry, fleet, leader, guard) {
+  try {
+    const session = deps.space().getActorSession(leader);
+    deps.fleetRuntime().inviteCharacter(session, entry.fleetID, positive(guard.bot.characterID), null, null, null, { autoAccept: true });
+    if (!fleet.members.has(positive(guard.bot.characterID))) return false;
+    if (guard.stop) deps.operations().stopOperation(guard.bot.characterName);
+    const id = positive(guard.bot.characterID);
+    entry.guardIDs = [...new Set([...(entry.guardIDs || []), id])];
+    const state = memberState(id);
+    state.refitAttempts = 0;
+    state.lastStartAtMs = 0;
+    state.note = "Guarding the mining fleet.";
+    enrolled.set(id, entry.commanderID);
+    deps.logger().info(`[PlayerBots] ${guard.bot.characterName} guards ${entry.name}.`);
+    return true;
+  } catch (error) {
+    warn(`${guard.bot.characterName} could not guard ${entry.name}: ${error.message}`);
+    return false;
+  }
+}
+
+// What a member does in its fleet: the fleet's job, or guard duty for a
+// mining fleet's guard.
+function memberRole(doctrine, botID) {
+  const fleetType = doctrine && doctrine.fleetType;
+  if (fleetType !== "mining") return fleetType;
+  const entry = botFleetForCommander(doctrine.commanderID);
+  return entry && (entry.guardIDs || []).includes(positive(botID)) ? "escort" : fleetType;
+}
+
 // A docked trader in a super hauler, setting off on a haul, leads an escort.
 function formEscortFleets(active, taken, settings) {
   for (const operation of active) {
@@ -722,6 +833,13 @@ function formBotFleets() {
     const chosen = recruits.slice(0, settings.size - 1);
     if (!chosen.length) continue;
     for (const entry of chosen) taken.add(positive(entry.bot.characterID));
+    if (group.fleetType === "mining") {
+      const guard = guardRecruit(group.corporationID, systemID, taken);
+      if (guard) {
+        chosen.push(guard);
+        taken.add(positive(guard.bot.characterID));
+      }
+    }
     formBotFleet(group, leader.bot, chosen);
   }
 }
@@ -772,11 +890,14 @@ function formBotFleet(group, leader, recruits) {
     }
   }
   const joined = [];
-  for (const { bot, stop } of recruits) {
+  entry.guardIDs = [];
+  entry.guardTriedAtMs = Date.now();
+  for (const { bot, stop, guard } of recruits) {
     try {
       fleetRuntime.inviteCharacter(session, fleetID, positive(bot.characterID), null, null, null, { autoAccept: true });
       if (!fleet.members.has(positive(bot.characterID))) continue;
       joined.push(positive(bot.characterID));
+      if (guard) entry.guardIDs.push(positive(bot.characterID));
       if (stop) deps.operations().stopOperation(bot.characterName);
     } catch (error) {
       warn(`${bot.characterName} could not join ${entry.name}: ${error.message}`);
@@ -857,6 +978,7 @@ function maintainBotFleets() {
       if (doctrines.get(entry.commanderID)?.autonomous) doctrines.delete(entry.commanderID);
       continue;
     }
+    try { ensureFleetGuard(entry, fleet); } catch (error) { warn(`guard check for ${entry.name} failed: ${error.message}`); }
     const work = operations.getOperation(entry.commanderID);
     const working = work && BOT_FLEET_COMMANDER_WORK[entry.fleetType]?.has(work.kind) && ["active", "holding"].includes(work.status);
     entry.workMissingSinceMs = working ? 0 : entry.workMissingSinceMs || now;
@@ -1004,7 +1126,7 @@ async function reconcileDurable() {
 
 function refitFor(doctrine, bot, state, previous) {
   const operations = deps.operations();
-  const fleetType = doctrine.fleetType;
+  const fleetType = memberRole(doctrine, bot.characterID);
   const fittingID = positive(doctrine.fits[fleetType]);
   if (state.refitType !== `${fleetType}:${fittingID}`) {
     state.refitType = `${fleetType}:${fittingID}`;
@@ -1062,8 +1184,9 @@ function reconcileBot(botID, doctrine) {
     }
     return;
   }
+  const role = memberRole(doctrine, botID);
   if (active && ["fit", "upgrade"].includes(current.kind) && positive(current.fleetDutyCommanderID) === doctrine.commanderID) {
-    state.note = `Fetching a ${FLEET_TYPES[doctrine.fleetType].label.toLowerCase()} ship (${current.stage}).`;
+    state.note = `Fetching a ${FLEET_TYPES[role].label.toLowerCase()} ship (${current.stage}).`;
     return;
   }
   if (current && (current.pending || current.loadSheddingPaused === true)) {
@@ -1095,12 +1218,12 @@ function reconcileBot(botID, doctrine) {
       positive(current.commanderID) === doctrine.commanderID &&
       state.refitForOperationID !== String(current.operationID || "")) {
     if (refitFor(doctrine, bot, state, current)) return;
-    fitWaived = doctrine.fleetType;
-    state.note = `No ${FLEET_TYPES[doctrine.fleetType].label.toLowerCase()} ship: ${state.refitError || "the refit did not work"} It follows the FC without working.`;
+    fitWaived = role;
+    state.note = `No ${FLEET_TYPES[role].label.toLowerCase()} ship: ${state.refitError || "the refit did not work"} It follows the FC without working.`;
   }
   const started = operations.startFleetDuty(bot.characterName, doctrine.commanderID, {
-    fleetType: doctrine.fleetType,
-    fitWaivedForType: fitWaived || (state.refitAttempts >= MAX_REFIT_ATTEMPTS ? doctrine.fleetType : ""),
+    fleetType: role,
+    fitWaivedForType: fitWaived || (state.refitAttempts >= MAX_REFIT_ATTEMPTS ? role : ""),
   });
   if (!started.success) state.note = String(started.message || "Could not start fleet duty.").slice(0, 200);
 }
@@ -1355,8 +1478,8 @@ async function advanceFleetDuty(operation, bot, kit) {
   let stateCache = null;
   const spaceState = () => (stateCache ||= deps.space().getSpaceState(bot));
 
-  // 1. The right ship.
-  const fleetType = doctrine.fleetType;
+  // 1. The right ship (a mining fleet's guard flies a combat fit).
+  const fleetType = memberRole(doctrine, bot.characterID);
   if (operation.fleetType !== fleetType) {
     operation.fleetType = fleetType;
     operation.fitCheckedAtMs = 0;
@@ -1925,15 +2048,28 @@ function commanderLockedTarget(commander) {
 
 // FC's target first, then whoever is shooting this pilot, then the rat
 // nearest the FC. Escorts only take rats close to the FC.
+function memberThreats(fleet) {
+  if (!fleet || !fleet.members) return [];
+  const ids = [];
+  for (const id of memberIDs(fleet)) {
+    const threat = recentThreat(id);
+    if (threat && !ids.includes(threat)) ids.push(threat);
+  }
+  return ids;
+}
+
 function chooseTarget(context, escort) {
   const { bot, attached, fcEntity } = context;
   const policy = deps.combatPolicy();
   const combat = deps.combatRuntime();
-  const candidates = [commanderLockedTarget(context.commander), recentThreat(bot.characterID)].filter(Boolean);
+  // A guard answers an attack on any pilot of its fleet, not only on itself.
+  const fleetThreats = escort ? memberThreats(context.fleet) : [];
+  const candidates = [commanderLockedTarget(context.commander), recentThreat(bot.characterID), ...fleetThreats].filter(Boolean);
   for (const id of candidates) {
     const entity = attached.scene.getEntityByID(id);
     if (!isAlive(entity) || distanceBetween(fcEntity, entity) > WARP_RANGE_METERS) continue;
-    if (escort && distanceBetween(fcEntity, entity) > ESCORT_GUARD_RADIUS_METERS && id !== recentThreat(bot.characterID)) continue;
+    if (escort && distanceBetween(fcEntity, entity) > ESCORT_GUARD_RADIUS_METERS && id !== recentThreat(bot.characterID) &&
+        !fleetThreats.includes(id)) continue;
     if (policy.isPirateNpc(entity)) return entity;
     const allowed = combat.authorizeFleetAttackTarget(bot, entity, attached.scene);
     if (allowed && allowed.success) return entity;

@@ -3,6 +3,27 @@
 Newest first. The Docker add-on keeps the upstream version number (0.2.152);
 the Windows launcher package adds a fourth number for its own releases.
 
+## Unreleased: bots get moving again, mining fleets bring a guard
+
+- **Bots no longer sit at gates.** On a busy server the scheduler's request
+  queue filled ("Authority queue is full (256)"). A route whose next step was
+  refused then never moved again, and every travel step stopped within minutes
+  of a restart. Refused schedules are now retried for about 30 s, routes with
+  no next step are re-queued every 3 minutes (`EVEJS_PLAYER_BOTS_ROUTE_REPAIR_MS`),
+  and the queue holds 1,024 requests (`EVEJS_SCHEDULER_MAX_PENDING`). The
+  Processes page counts retries and re-queued routes.
+- **Every bot mining fleet has a guard.** One security pilot in a combat fit
+  (the hull its system's risk calls for, a battleship in null-sec) joins each
+  bot mining fleet: a corpmate first, then an alliance mate, then any security
+  pilot within 5 jumps, so mining corporations with no security pilots are
+  covered too. The guard stays with the FC and fights anything that attacks
+  any pilot in the fleet; the miners keep mining. A fleet whose guard is lost
+  asks for a new one every minute.
+- **Pilots in capsules get a ship sooner.** Capsule recovery buys the new hull
+  at the nearest market that sells the whole package, within 15 jumps and at
+  any security, instead of only high-sec markets reached by high-sec routes
+  (pods in null-sec were flying 20 jumps first).
+
 ## Unreleased: bots are heard in local
 
 - **Bot lines now show up in game.** Players read chat over the XMPP chat

@@ -2908,6 +2908,32 @@ function getUpgradePackageNeeds(rung) {
   return [...counts].map(([typeID, quantity]) => ({ typeID, quantity }));
 }
 
+// A pilot in a capsule takes the nearest market that sells the whole
+// package, at any security: a pod has nothing to lose, and the high-sec-only
+// rule sent pods from null-sec on 20-jump trips while the pilot sat idle.
+const CAPSULE_MARKET_MAX_JUMPS = 15;
+function findCapsuleRecoveryStation(bot, rung) {
+  const needs = getUpgradePackageNeeds(rung);
+  if (!needs.length) return 0;
+  let candidates = [];
+  try { candidates = require("./playerBotEconomyRuntime").findSellStationsForPackage(needs); } catch (_) { candidates = []; }
+  const complete = candidates.filter((candidate) => candidate.complete && !candidate.isJita).slice(0, 60);
+  let best = null;
+  for (const candidate of complete) {
+    const station = worldData.getStationByID(Number(candidate.stationID));
+    const systemID = Number(station && station.solarSystemID) || 0;
+    if (!systemID) continue;
+    const route = require("./playerBotSpaceRuntime").previewSystemRoute(bot, systemID);
+    if (!route || !route.success) continue;
+    const hops = Number(route.hops) || 0;
+    if (hops > CAPSULE_MARKET_MAX_JUMPS) continue;
+    if (!best || hops < best.hops || (hops === best.hops && candidate.estimatedCost < best.estimatedCost)) {
+      best = { stationID: Number(candidate.stationID), hops, estimatedCost: candidate.estimatedCost };
+    }
+  }
+  return best ? best.stationID : 0;
+}
+
 function findUpgradeMarketStation(bot, rungOrOperation) {
   const needs = getUpgradePackageNeeds(rungOrOperation);
   if (!needs.length) return hubStationFor(bot);
@@ -7341,7 +7367,7 @@ function startCapsuleRecovery(botQuery, options = {}) {
     }
   }
 
-  const marketStationID = findUpgradeMarketStation(bot, rung);
+  const marketStationID = findCapsuleRecoveryStation(bot, rung) || findUpgradeMarketStation(bot, rung);
   if (!normalizePositiveInteger(marketStationID)) {
     return { success: false, deferred: true,
       message: `${bot.characterName} has no reachable non-Jita market for the ${rung.name} recovery hull.` };
