@@ -94,6 +94,10 @@ function diag(session) {
     lines.push(`- brain: configured ${status.enabled}, online ${status.online}, paused ${status.paused}, listening ${status.listening}, heard ${status.heard || 0} local line(s) (raw local ${status.rawLocal || 0}, channel ${status.rawChannel || 0}, PMs ${status.pms || 0}; named ${status.named || 0}, replies ${status.replies || 0}, held back ${status.throttled || 0}, no bots ${status.noBots || 0}, model too slow ${status.lineTimeouts || 0}; last ${status.lastLocal || "-"}), sent ${status.sent || 0} event(s), last error ${status.lastError || "none"}`);
   } catch (error) { lines.push(`- brain bridge: error ${error.message}`); }
   try {
+    const seen = require("./playerBotThreatSightingRuntime").stats;
+    lines.push(`- threat sighting: scans ${seen.scans}, big ships sighted ${seen.sighted}, fled ${seen.fled}, engaged ${seen.engaged}${seen.last ? `; last ${seen.last.action} (ours ${seen.last.friendlyStrength} vs ${seen.last.threatStrength})` : ""}`);
+  } catch (_) { /* optional */ }
+  try {
     const recent = deps.chat()._testing.recent.slice(-4);
     lines.push(`- last bot lines: ${recent.length ? recent.map((entry) => `${entry.ok ? "ok" : "FAILED"} ${entry.kind} ${entry.name}${entry.error ? ` (${entry.error})` : ""}`).join("; ") : "none yet"}`);
   } catch (_) { /* older chat runtime */ }

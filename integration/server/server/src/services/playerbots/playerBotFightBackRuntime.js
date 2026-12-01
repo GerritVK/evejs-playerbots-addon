@@ -324,6 +324,8 @@ function scanIntruders(now = Date.now()) {
   const intruders = findIntruders();
   if (!intruders.length) return 0;
   try { warnAndDispatch(intruders, now); } catch (_) { /* warnings and hunts are best effort */ }
+  // Bigger hostile ships within 100 km: flee or engage on the odds.
+  try { require("./playerBotThreatSightingRuntime").scan(intruders, roster(), now); } catch (_) { /* sighting is best effort */ }
   const bySystem = new Map();
   for (const intruder of intruders) {
     if (!bySystem.has(intruder.systemID)) bySystem.set(intruder.systemID, []);

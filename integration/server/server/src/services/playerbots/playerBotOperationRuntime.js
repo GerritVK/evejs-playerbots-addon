@@ -1367,6 +1367,39 @@ function startSimulatedMiningTrip(operation, bot, belt) {
   return { delayMs: Math.min(plan.durationMs, 60_000) };
 }
 
+// A pilot simulated at a work site (a belt, an anomaly) when a player
+// arrives is put in space there, spread 8-30 km around it, instead of
+// undocking a minute behind the player. Docked pilots only; false when the
+// move is refused (the caller then flies it the normal way).
+// EVEJS_PLAYER_BOTS_APPEAR_AT_SITE=0 turns it off.
+function appearAtWorkSite(bot, systemID, siteID) {
+  if (String(process.env.EVEJS_PLAYER_BOTS_APPEAR_AT_SITE || "1").trim() === "0") return false;
+  const id = normalizePositiveInteger(siteID);
+  if (!id || !systemID) return false;
+  const character = getCharacterRecord(bot.characterID) || {};
+  if (!normalizePositiveInteger(character.stationID || character.structureID)) return false;
+  let site = null;
+  try { site = worldData.getAsteroidBeltByID(id) || (worldData.getCelestialsForSystem(systemID) || []).find((row) => Number(row.itemID) === id); } catch (_) { site = null; }
+  const at = site && (site.position || (Number.isFinite(Number(site.x)) ? { x: Number(site.x), y: Number(site.y), z: Number(site.z) } : null));
+  if (!at) return false;
+  const angle = Math.random() * Math.PI * 2;
+  const offset = 8_000 + Math.random() * 22_000;
+  const direction = { x: Math.cos(angle), y: (Math.random() - 0.5) * 0.2, z: Math.sin(angle) };
+  const spawnState = {
+    anchorType: "asteroidBelt",
+    anchorID: id,
+    anchorName: String(site.itemName || site.name || `Belt ${id}`),
+    position: { x: Number(at.x) + direction.x * offset, y: Number(at.y) + direction.y * offset, z: Number(at.z) + direction.z * offset },
+    direction,
+  };
+  try {
+    const moved = require("../../space/transitions").jumpSessionToSolarSystem(getSpace().getActorSession(bot), Number(systemID), { spawnStateOverride: spawnState });
+    return Boolean(moved && moved.success !== false);
+  } catch (_) {
+    return false;
+  }
+}
+
 function finishSimulatedMiningTrip(operation, bot) {
   const fidelity = require("./playerBotFidelityRuntime");
   const sim = operation.simTrip;
@@ -1415,6 +1448,13 @@ function finishSimulatedMiningTrip(operation, bot) {
   // simulation was, hold part-full, instead of starting over docked.
   if (promoted && now < Number(sim.endsAt)) {
     operation.tripStartedAt = Number(sim.startedAt) || now;
+    // Where the simulation says it is: on the belt, already mining.
+    if (appearAtWorkSite(bot, systemID, operation.beltID)) {
+      operation.stage = "mining";
+      record(operation, `A player came nearby mid-trip; on belt ${operation.beltID} with ore ${JSON.stringify(ore)} already in the hold, mining on.`);
+      saveOperation(operation);
+      return { delayMs: STEP_DELAY_MS };
+    }
     operation.stage = "undock";
     record(operation, `A player came nearby mid-trip; undocking with ore ${JSON.stringify(ore)} already in the hold to finish the trip live.`);
     saveOperation(operation);

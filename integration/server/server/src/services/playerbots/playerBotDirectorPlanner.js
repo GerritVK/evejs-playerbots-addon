@@ -105,10 +105,15 @@ function createPlanner(options = {}) {
     const headroom = Math.max(0, limit - positive(snapshot.working));
     const pace = Math.ceil(ready.length / (FILL_SECONDS / tickSeconds));
     let perTick = Math.min(headroom, ready.length, MAX_PER_TICK, Math.max(MIN_PER_TICK, pace));
-    // A slow last batch (busy server) halves the next one, down to 2.
+    // A busy server (tick lag over the limit) halves the next batch, down to
+    // MIN_PER_TICK. A batch's wall time is mostly waiting (saves, travel
+    // plans), which costs the server nothing, so it only trims a batch that
+    // ran over a minute: throttling on it held the director at 2 a tick.
+    const lag = Number(snapshot.load && snapshot.load.eventLoopP95Ms) || 0;
+    const lagHigh = positive(snapshot.lagLimitMs) || LAG_HIGH_MS;
+    if (lag > lagHigh) perTick = Math.min(perTick, Math.max(MIN_PER_TICK, Math.floor(perTick / 2)));
     const lastMs = Number(snapshot.lastBatchMs) || 0;
-    if (lastMs > 3_000) perTick = Math.min(perTick, Math.max(2, Math.floor(perTick / 2)));
-    if (lastMs > 8_000) perTick = Math.min(perTick, 2);
+    if (lastMs > 60_000) perTick = Math.min(perTick, Math.max(MIN_PER_TICK, Math.floor(perTick / 2)));
     lastPlan = { at: now, size: 0, perTick, headroom, ready: ready.length };
     if (perTick <= 0) return [];
 
@@ -133,6 +138,11 @@ function createPlanner(options = {}) {
     const rosterBySpecialty = snapshot.rosterBySpecialty || {};
     const working = { ...(snapshot.workingBySpecialty || {}) };
     const share = (key) => (Number(working[key]) || 0) / Math.max(1, Number(rosterBySpecialty[key]) || 1);
+    const rosterCorp = snapshot.rosterByCorp || {};
+    const workingCorp = { ...(snapshot.workingByCorp || {}) };
+    const corpOf = new Map();
+    for (const bot of ready) if (positive(bot.corporationID)) corpOf.set(positive(bot.id), String(positive(bot.corporationID)));
+    const corpShare = (corp) => (corp ? (Number(workingCorp[corp]) || 0) / Math.max(1, Number(rosterCorp[corp]) || 1) : 1);
     while (chosen.length < perTick && queues.size) {
       let best = null;
       for (const [key, list] of queues) {
@@ -140,8 +150,22 @@ function createPlanner(options = {}) {
         if (best === null || share(key) < share(best)) best = key;
       }
       if (best === null) break;
-      chosen.push(queues.get(best).shift());
+      // Within the specialty: the bot whose corporation has the smallest
+      // share of its pilots working (longest idle breaks ties, as queued).
+      const list = queues.get(best);
+      let pick = 0;
+      if (corpOf.size) {
+        let low = Infinity;
+        for (let index = 0; index < list.length; index += 1) {
+          const value = corpShare(corpOf.get(list[index]));
+          if (value < low) { low = value; pick = index; }
+        }
+      }
+      const id = list.splice(pick, 1)[0];
+      chosen.push(id);
       working[best] = (Number(working[best]) || 0) + 1;
+      const corp = corpOf.get(id);
+      if (corp) workingCorp[corp] = (Number(workingCorp[corp]) || 0) + 1;
     }
     for (const id of chosen) {
       inFlight.set(id, now);

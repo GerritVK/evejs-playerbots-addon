@@ -1,5 +1,16 @@
 "use strict";
 
+// Heap used as a share of its limit (V8), for the roster-growth guard.
+const SEED_HEAP_LIMIT_PERCENT = () => Math.max(30, Math.min(95, Number(process.env.EVEJS_PLAYER_BOTS_SEED_HEAP_PERCENT) || 75));
+function seedHeapPercent() {
+  try {
+    const stats = require("node:v8").getHeapStatistics();
+    return Math.round((Number(stats.used_heap_size) / Math.max(1, Number(stats.heap_size_limit))) * 100);
+  } catch (_) {
+    return 0;
+  }
+}
+
 const UPKEEP_SPECIALTIES = new Set(["industry", "trade", "planetary"]);
 const UPKEEP_CHECK_IN_MS = 4 * 60 * 60_000;
 const MAX_UPKEEP_ADMITS = 500;
@@ -614,6 +625,20 @@ function createPlayerBotAddonApiRuntime(options = {}) {
         sendJson(response, 200, { success: true, ...lastRosterSeedBatch });
         return;
       }
+      // Growing the roster stops while the heap is past
+      // EVEJS_PLAYER_BOTS_SEED_HEAP_PERCENT (75) of its limit: each pilot
+      // adds skills, hangar and records the world holds in memory.
+      const heapPercent = seedHeapPercent();
+      if (heapPercent >= SEED_HEAP_LIMIT_PERCENT()) {
+        const rosterCount = typeof playerBots.getBotCount === "function" ? playerBots.getBotCount() : 0;
+        lastRosterSeedBatch = {
+          at: new Date().toISOString(), created: 0, rosterCount, target: Number(settings.rosterTarget) || 0,
+          backpressure: true, stopReason: `heap is ${heapPercent}% of its limit (growth stops at ${SEED_HEAP_LIMIT_PERCENT()}%)`,
+          retryAfterMs: 10 * 60_000,
+        };
+        sendJson(response, 429, { error: "PLAYERBOT_ROSTER_SEED_HEAP", retryAfterMs: lastRosterSeedBatch.retryAfterMs, seedStatus: rosterSeedStatus() });
+        return;
+      }
       const currentLoopP95Ms = currentEventLoopP95Ms();
       const limits = effectiveSeedLimits(settings);
       const playerPriorityLoad = loadController.getStatus();
@@ -661,6 +686,7 @@ function createPlayerBotAddonApiRuntime(options = {}) {
               const currentSettings = configuration.getSettings();
               const currentLimits = effectiveSeedLimits(currentSettings);
               return currentSettings.rosterSeedEnabled === true && !loadController.shouldPauseLowPriorityWork() &&
+                seedHeapPercent() < SEED_HEAP_LIMIT_PERCENT() &&
                 Boolean(isLoadTelemetryReady()) && currentEventLoopP95Ms() <= currentLimits.eventLoopP95Ms &&
                 processCpuPercent <= currentLimits.processCpuPercent;
             },

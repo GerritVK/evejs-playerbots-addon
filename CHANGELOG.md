@@ -5,6 +5,23 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261130.2
 
+- **The director hands out work at pace again.** A batch slower than 8 s
+  (time spent waiting, not working) cut the next to 2 pilots, so about 4,100
+  of 5,000 sat idle; now only server lag (or a batch over a minute) halves a
+  batch, never below 5.
+- **Work is spread across corporations:** within a specialty, the pilot whose
+  corporation has the smallest share working goes first.
+- **Bigger ships on grid.** A battlecruiser or bigger (or a ship bigger than
+  the bot's) within 100 km, in low/null or from a hostile corp or an outlaw:
+  bots weigh their armed corpmates on grid against the players' ships; the
+  outgunned warp off (miners too), fighters that outgun it by 1.5x engage.
+  `/playerbots test diag` shows the counts.
+- **Miners appear at their belt.** A pilot simulated mid-trip when a player
+  arrives is put in space 8-30 km from its belt, mining on, instead of
+  undocking a minute behind the player (`EVEJS_PLAYER_BOTS_APPEAR_AT_SITE=0`
+  turns it off).
+- **Roster growth stops at 75% heap** (`EVEJS_PLAYER_BOTS_SEED_HEAP_PERCENT`).
+
 - **Miners fight back.** A miner shot by a rat or a pilot calls for help
   (local and corp chat, the brain, corp security), stops its lasers, pulls
   its mining drones in and puts its combat drones on the attacker. It warps

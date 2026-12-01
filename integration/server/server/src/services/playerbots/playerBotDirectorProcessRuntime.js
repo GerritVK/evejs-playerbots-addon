@@ -112,14 +112,24 @@ function buildSnapshot(now = Date.now()) {
   const idle = [];
   const rosterBySpecialty = {};
   const workingBySpecialty = {};
+  // Corporations too: work is spread so each corp has a like share of its
+  // pilots working.
+  const rosterByCorp = {};
+  const workingByCorp = {};
   for (const bot of bots) {
     const id = positive(bot.characterID);
     if (!id) continue;
     const specialty = String(bot.specialty || "other");
+    const corp = String(positive(bot.corporationID) || 0);
     rosterBySpecialty[specialty] = (rosterBySpecialty[specialty] || 0) + 1;
-    if (working.has(id)) { workingBySpecialty[specialty] = (workingBySpecialty[specialty] || 0) + 1; continue; }
+    rosterByCorp[corp] = (rosterByCorp[corp] || 0) + 1;
+    if (working.has(id)) {
+      workingBySpecialty[specialty] = (workingBySpecialty[specialty] || 0) + 1;
+      workingByCorp[corp] = (workingByCorp[corp] || 0) + 1;
+      continue;
+    }
     if (bot.status === "paused" || bot.autonomyPaused === true || humanControlled.has(id)) continue;
-    idle.push({ id, specialty });
+    idle.push({ id, specialty, corporationID: positive(bot.corporationID) });
   }
   const kinds = {};
   let simulated = 0;
@@ -184,6 +194,8 @@ function buildSnapshot(now = Date.now()) {
     idle: autowork ? idle : [],
     rosterBySpecialty,
     workingBySpecialty,
+    rosterByCorp,
+    workingByCorp,
     _summary: { roster: bots.length, idle: idle.length, working: working.size, simulated, sleeping, kinds, autowork,
       unseenTotal, unseenInSpace: Object.fromEntries(Object.entries(unseenInSpace).sort((a, b) => b[1] - a[1]).slice(0, 10)),
       holding: seen.size, holdReasons: Object.fromEntries(Object.entries(holdReasons).sort((a, b) => b[1] - a[1]).slice(0, 8)) },
