@@ -664,6 +664,12 @@ function escortRecruits(corporationID, systemID, taken) {
 // any security pilot nearby; mining corporations often have none of their own.
 const GUARD_RECRUIT_JUMPS = 5;
 const GUARD_RETRY_MS = 60_000;
+// Looking for a guard means checking every security pilot's ship, which is
+// slow on a big roster: at most a few fleets look per pass, the pilots
+// list is built once per pass, and a fleet that found nobody waits longer.
+const GUARD_SEARCHES_PER_PASS = 3;
+const GUARD_NONE_RETRY_MS = 5 * 60_000;
+let guardPool = null;
 function corporationAlliance(corporationID) {
   try {
     const corporation = require("../corporation/corporationState").getCorporationRecord(positive(corporationID)) || {};
@@ -683,15 +689,20 @@ function guardRecruit(corporationID, systemID, taken) {
   const allianceID = corporationAlliance(corporationID);
   const tier = requiredGuardTier(systemID);
   const candidates = [];
-  for (const bot of deps.playerBots().listBots()) {
+  if (!guardPool) {
+    guardPool = [];
+    for (const bot of deps.playerBots().listBots()) {
+      if (bot.specialty === "security" && positive(bot.characterID)) guardPool.push(bot);
+    }
+  }
+  for (const bot of guardPool) {
     const id = positive(bot.characterID);
-    if (!id || taken.has(id) || bot.specialty !== "security" || !availableForFleet(bot)) continue;
-    if (!shipFitsJob(bot, "escort").ok) continue;
-    let fitTier = 0;
-    try { fitTier = Number(operations.getRoleShipFitProfile(bot, "security")?.maxSiteDifficulty) || 0; } catch { fitTier = 0; }
+    if (taken.has(id)) continue;
+    // Cheap checks first (where it is, what it is doing), the ship last.
     const character = deps.characters().getCharacterRecord(id) || {};
     const hops = jumpsBetween(character.solarSystemID, systemID);
     if (!Number.isFinite(hops) || hops > GUARD_RECRUIT_JUMPS) continue;
+    if (!availableForFleet(bot)) continue;
     const current = operations.getOperation(id);
     const busy = current && (["active", "holding", "review"].includes(current.status) || current.pending);
     let stop = false;
@@ -705,6 +716,9 @@ function guardRecruit(corporationID, systemID, taken) {
       if (cycle && (["active", "holding"].includes(cycle.status) || cycle.pending)) continue;
       if (!positive(character.stationID || character.structureID)) continue;
     }
+    if (!shipFitsJob(bot, "escort").ok) continue;
+    let fitTier = 0;
+    try { fitTier = Number(operations.getRoleShipFitProfile(bot, "security")?.maxSiteDifficulty) || 0; } catch { fitTier = 0; }
     const corp = positive(bot.corporationID);
     const kinship = corp === positive(corporationID) ? 0 : allianceID && corporationAlliance(corp) === allianceID ? 1 : 2;
     candidates.push({ bot, stop, kinship, hops, strongEnough: fitTier >= tier ? 0 : 1, fitTier });
@@ -716,10 +730,12 @@ function guardRecruit(corporationID, systemID, taken) {
 }
 
 // A mining fleet whose guard left (or never had one) asks again, once a minute.
-function ensureFleetGuard(entry, fleet) {
+function ensureFleetGuard(entry, fleet, budget = null) {
   if (!entry || entry.fleetType !== "mining") return false;
   entry.guardIDs = (entry.guardIDs || []).filter((id) => fleet.members.has(id));
-  if (entry.guardIDs.length || Date.now() - (Number(entry.guardTriedAtMs) || 0) < GUARD_RETRY_MS) return false;
+  const wait = entry.guardFoundNone ? GUARD_NONE_RETRY_MS : GUARD_RETRY_MS;
+  if (entry.guardIDs.length || Date.now() - (Number(entry.guardTriedAtMs) || 0) < wait) return false;
+  if (budget) { if (budget.left <= 0) return false; budget.left -= 1; }
   entry.guardTriedAtMs = Date.now();
   const commander = deps.characters().getCharacterRecord(entry.commanderID) || {};
   const systemID = positive(commander.solarSystemID);
@@ -727,6 +743,7 @@ function ensureFleetGuard(entry, fleet) {
   const taken = new Set(memberIDs(fleet));
   for (const other of botFleets.values()) for (const id of other.guardIDs || []) taken.add(id);
   const guard = guardRecruit(entry.corporationID, systemID, taken);
+  entry.guardFoundNone = !guard;
   if (!guard) return false;
   const leader = getBot(entry.commanderID);
   if (!leader) return false;
@@ -788,6 +805,7 @@ function formEscortFleets(active, taken, settings) {
 function formBotFleets() {
   const settings = botFleetSettings();
   if (!settings.enabled || !settings.autowork || botFleets.size >= settings.maxFleets) return;
+  guardPool = null;
   const operations = deps.operations();
   const active = typeof operations.listActiveOperationRecords === "function"
     ? operations.listActiveOperationRecords()
@@ -892,6 +910,7 @@ function formBotFleet(group, leader, recruits) {
   const joined = [];
   entry.guardIDs = [];
   entry.guardTriedAtMs = Date.now();
+  entry.guardFoundNone = entry.fleetType === "mining" && !recruits.some((recruit) => recruit.guard);
   for (const { bot, stop, guard } of recruits) {
     try {
       fleetRuntime.inviteCharacter(session, fleetID, positive(bot.characterID), null, null, null, { autoAccept: true });
@@ -960,6 +979,8 @@ function maintainBotFleets() {
   const now = Date.now();
   const fleetRuntime = deps.fleetRuntime();
   const operations = deps.operations();
+  const guardBudget = { left: GUARD_SEARCHES_PER_PASS };
+  guardPool = null;
   for (const entry of [...botFleets.values()]) {
     const fleet = fleetRuntime.getFleetByID(entry.fleetID);
     if (!fleet || !fleet.members || !fleet.members.has(entry.commanderID)) {
@@ -978,7 +999,7 @@ function maintainBotFleets() {
       if (doctrines.get(entry.commanderID)?.autonomous) doctrines.delete(entry.commanderID);
       continue;
     }
-    try { ensureFleetGuard(entry, fleet); } catch (error) { warn(`guard check for ${entry.name} failed: ${error.message}`); }
+    try { ensureFleetGuard(entry, fleet, guardBudget); } catch (error) { warn(`guard check for ${entry.name} failed: ${error.message}`); }
     const work = operations.getOperation(entry.commanderID);
     const working = work && BOT_FLEET_COMMANDER_WORK[entry.fleetType]?.has(work.kind) && ["active", "holding"].includes(work.status);
     entry.workMissingSinceMs = working ? 0 : entry.workMissingSinceMs || now;

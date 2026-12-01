@@ -280,7 +280,7 @@ function createDurableScheduler(options = {}) {
     env: childEnvironment,
     // Playerbots: 64 bot steps at once, each renewing its lease, filled the
     // default 256 and refused new schedules (AUTHORITY_OVERLOADED).
-    maxPending: options.maxPending || Math.max(64, Math.min(8192, Number(process.env.EVEJS_SCHEDULER_MAX_PENDING) || 1024)),
+    maxPending: options.maxPending || Math.max(64, Math.min(8192, Number(process.env.EVEJS_SCHEDULER_MAX_PENDING) || 256)),
     requestTimeoutMs,
     startupTimeoutMs: positiveInteger(
       options.startupTimeoutMs,

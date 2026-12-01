@@ -10,7 +10,8 @@ the Windows launcher package adds a fourth number for its own releases.
   refused then never moved again, and every travel step stopped within minutes
   of a restart. Refused schedules are now retried for about 30 s, routes with
   no next step are re-queued every 3 minutes (`EVEJS_PLAYER_BOTS_ROUTE_REPAIR_MS`),
-  and the queue holds 1,024 requests (`EVEJS_SCHEDULER_MAX_PENDING`). The
+  and the queue size can be set (`EVEJS_SCHEDULER_MAX_PENDING`, 256 as
+  before: a bigger queue only made requests wait longer on a busy server). The
   Processes page counts retries and re-queued routes.
 - **Every bot mining fleet has a guard.** One security pilot in a combat fit
   (the hull its system's risk calls for, a battleship in null-sec) joins each
@@ -18,7 +19,11 @@ the Windows launcher package adds a fourth number for its own releases.
   pilot within 5 jumps, so mining corporations with no security pilots are
   covered too. The guard stays with the FC and fights anything that attacks
   any pilot in the fleet; the miners keep mining. A fleet whose guard is lost
-  asks for a new one every minute.
+  asks for a new one every minute, or every 5 minutes when none was found.
+  At most 3 fleets look for a guard per pass, and the cheap checks (where a
+  pilot is, whether it is free) come before the ship checks: looking for
+  guards for every fleet at once froze the server for minutes on a
+  5,000-pilot roster.
 - **Out of sight is simulated again; in sight, bots fly.** The live budget
   (which kept the busiest systems live with nobody watching) is now off by
   default (`EVEJS_PLAYER_BOTS_LIVE_BUDGET=0`): on a busy server it left

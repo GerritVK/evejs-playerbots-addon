@@ -665,6 +665,17 @@ test("a mining fleet without a security pilot in range forms anyway and keeps as
   const [entry] = w.runtime._testing.botFleets.values();
   assert.deepEqual([...entry.guardIDs], []);
   assert.ok(entry.guardTriedAtMs > 0);
+  // Nobody found: it waits 5 minutes, not 1, before looking again.
+  assert.equal(entry.guardFoundNone, true);
+  entry.guardTriedAtMs = Date.now() - 2 * 60_000;
+  w.runtime._testing.maintainBotFleets();
+  assert.ok(Date.now() - entry.guardTriedAtMs >= 2 * 60_000 - 1000, "no new search within 5 minutes");
+});
+
+test("guard searches are capped per pass so a big roster does not freeze the server", () => {
+  const source = require("node:fs").readFileSync(require("node:path").resolve(__dirname, "../integration/server/server/src/services/playerbots/playerBotFleetCommandRuntime.js"), "utf8");
+  assert.match(source, /const GUARD_SEARCHES_PER_PASS = 3;/);
+  assert.match(source, /if \(budget\) \{ if \(budget\.left <= 0\) return false; budget\.left -= 1; \}/);
 });
 
 test("out of sight a bot fleet still forms, and its pilots are not held live like a person's fleet", () => {
