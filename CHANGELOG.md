@@ -5,6 +5,17 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261130.2
 
+- **The server's heap cap follows `.env` again.** 261130.2's
+  `docker/entrypoint.sh` hard-codes `--max-old-space-size=8192`; the add-on
+  now installs it with `EVEJS_SERVER_MAX_OLD_SPACE_MB` (default 8192) for
+  both server starts. The live 16 GB setting was lost in the upgrade because
+  the earlier fix had been a hand edit outside the add-on.
+- **First start after the schema 36 save upgrade no longer fails with
+  "database is locked".** The upgraded save comes out in rollback-journal
+  mode, and switching it to WAL while several processes open a large save
+  timed out (the stock server fails the same way). The save store now
+  retries the switch for up to five minutes.
+
 - **Ported to EveJS 261130.2** (save schema 36; native package 0.2.152.19).
   31 overlaid server files changed upstream: 22 merged cleanly, 10 were merged
   by hand. The scheduler worker was rewritten upstream around an async job

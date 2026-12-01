@@ -890,7 +890,22 @@ function init(targetPath, options = {}) {
     }
     // Install the lock wait before the WAL-setting PRAGMA itself can contend
     // with another process opening this shared database during cluster startup.
-    if (!initialized) db.pragma("journal_mode = WAL");
+    // Playerbots add-on: a save that comes out of an upgrade in rollback-journal
+    // mode needs a moment of exclusive access to switch to WAL, and several
+    // processes open a large save at once on the first start; keep retrying for
+    // up to five minutes instead of stopping with "database is locked".
+    if (!initialized) {
+      const deadline = Date.now() + 5 * 60_000;
+      for (;;) {
+        try {
+          db.pragma("journal_mode = WAL");
+          break;
+        } catch (error) {
+          if (!/SQLITE_BUSY/.test(String(error && error.code)) || Date.now() > deadline) throw error;
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+        }
+      }
+    }
     db.pragma("synchronous = NORMAL");
     db.pragma("foreign_keys = ON");
     if (initialized) return db;

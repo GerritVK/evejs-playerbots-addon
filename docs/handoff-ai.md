@@ -83,3 +83,5 @@ Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` + `Cla
 - Territory map (intel) and corporation logos need no code change (Docker files identical; logo anchors present).
 - Catalog now remembers a fit per hull (hulls map, max 6); forget(bot, hull).
 - Review in progress before the port (not finished): remaining items = review of 6ecc2d0 combat step and end-to-end checks.
+- Live upgrade DONE 2026-11-30 17:23: C:\EVE\evejs-261130.2 runs (schema 36, WAL, counts intact; logos + map installed). Upgrade log C:\EVE\_updates\261130.2\upgrade-261130.log + finish-261130.log. Old folder evejs-261126.2 untouched; world backup C:\EVE\_backups\pre-261130.2\evejs-data.tgz.
+- Two upgrade bugs fixed in the overlay: docker/entrypoint.sh now managed (heap from .env; was a hand edit lost in the upgrade); sqliteStore retries the WAL switch (upgraded save is in DELETE mode). User asked to run RebuildPlayerbots.bat in the new folder for the 16 GB cap.

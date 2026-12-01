@@ -8,6 +8,12 @@
       "overlaySha256": "9cc4aed960a7ccdfc36eb2cf71ee765ff0387c14c0662231d6351dc26bcbb3b8",
       "subsystem": "platform"
     },
+    "docker/entrypoint.sh": {
+      "baseSha256": "641798f8e293289e9f880066252ecf1dc8cc0ef1c79e17af798a3930cee830f3",
+      "subsystem": "platform",
+      "sourceSha256": "c350be1ef3f1372094cdf809a1a0c5aadc9f3e87db0e7d02636d46fdc22733dd",
+      "overlaySha256": "c350be1ef3f1372094cdf809a1a0c5aadc9f3e87db0e7d02636d46fdc22733dd"
+    },
     "server/assets/fittings/fitall.json": {
       "baseSha256": null,
       "sourceSha256": "db8cae1d88f34ba6dca76b7c73292fbf9be1489ccc310d970e6a22d1484597b3",
@@ -227,8 +233,8 @@
     "server/src/gameStore/sqliteStore.js": {
       "baseSha256": "2434f293639a1ef6a663e7e13fb5dfe12f0c514154db415356a377c74ca768dd",
       "subsystem": "gamestore",
-      "sourceSha256": "00f20cb5b0394a52567a8c3fa4789e640eba7b8e19024dd229eda24e4f824830",
-      "overlaySha256": "00f20cb5b0394a52567a8c3fa4789e640eba7b8e19024dd229eda24e4f824830"
+      "sourceSha256": "b58df36a1c133d2ab570aaec7aee7a25c81b81b342e5188d7aa8d7a00a6de592",
+      "overlaySha256": "b58df36a1c133d2ab570aaec7aee7a25c81b81b342e5188d7aa8d7a00a6de592"
     },
     "server/src/gameStore/tableOwnership.js": {
       "baseSha256": "4786d8ca944dd3d3b7ed58604c15df72378e7cd1e22c40f801a25d1a49243f60",
