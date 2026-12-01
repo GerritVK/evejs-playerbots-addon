@@ -565,9 +565,17 @@ Playerbots. Thanks to them for the collaboration.
 **Contributors:** [@gzy40347](https://github.com/gzy40347),
 [@ChaosRemnant](https://github.com/ChaosRemnant),
 [@ubermidas](https://github.com/ubermidas) (dashboard overhaul, corporation
-headquarters, housekeeping), [@xrizonx](https://github.com/xrizonx) (Luna
+headquarters, housekeeping, and the EveJS 261130.2 release: industry chains,
+fleets, alliances, the brain, live budget and performance work, written with
+Claude), [@xrizonx](https://github.com/xrizonx) (Luna
 update: corporation recruitment, corporation income, portrait repair,
-performance work and the Windows launcher package)
+performance work and the Windows launcher package),
+[@bigbang20061](https://github.com/bigbang20061) (non-blocking persistence and
+hot-path indexes; five-doctrine ship progression, tactical combat AI, skill
+injectors and director self-healing),
+[@00Brynhild00](https://github.com/00Brynhild00), and Claude (Anthropic's AI,
+through Claude Code), which wrote most of the 261130.2 code, tests and docs
+with @ubermidas; its commits are authored "Claude".
 
 **License:** AGPL-3.0-only (see `LICENSE`). Source and license notes for
 EveJS and the fittings are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

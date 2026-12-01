@@ -11,7 +11,7 @@ EveJS 261130.2 port: bots that fight back, a scheduler that keeps up, a calmer d
 
 ## Body
 
-This brings the add-on to **EveJS 261130.2** (save schema 36, native package 0.2.152.19) and collects everything on the fork since PR #35. Upstream PRs #34 and #35 (thanks @bigbang20061) are already merged in.
+This brings the add-on to **EveJS 261130.2** (save schema 36, native package 0.2.152.19) and collects everything on @ubermidas's fork since PR #35. Upstream PRs #34 and #35 by @bigbang20061 are already merged in.
 
 ### What players notice
 
@@ -104,8 +104,11 @@ In short: allow about **an hour** before bots look busy, and **a few hours, up t
 
 ### Credits
 
-- Native Windows packaging and the Luna updates by **rizonx** ([@xrizonx](https://github.com/xrizonx)).
-- Upstream PRs #34 and #35 by @bigbang20061.
+- **[@ubermidas](https://github.com/ubermidas)** led this release: the direction, every design decision, and testing on a live 5,000-pilot server.
+- **Claude** (Anthropic's AI, through Claude Code) wrote most of the code, tests and documentation with @ubermidas. Its commits are authored "Claude".
+- **[@bigbang20061](https://github.com/bigbang20061)**: upstream PRs #34 (non-blocking persistence, hot-path indexes, route memoisation, gate-jump shaping) and #35 (five-doctrine ship progression, tactical combat AI, market skill injectors, director self-healing), both merged into this branch.
+- **[@00Brynhild00](https://github.com/00Brynhild00)**, for their contributions to this release.
+- **rizonx ([@xrizonx](https://github.com/xrizonx))**: native Windows packaging and the Luna updates.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

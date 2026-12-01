@@ -5,6 +5,10 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261130.2
 
+Release by @ubermidas, written with Claude (Anthropic's AI; commits authored
+"Claude"), with upstream PRs #34 and #35 by @bigbang20061, contributions from
+@00Brynhild00, and the Windows packaging and Luna updates by @xrizonx.
+
 - **Important: give the bots time to settle.**
   - **After a rebuild or restart:**
     - the server takes 5–30 minutes to become healthy;
