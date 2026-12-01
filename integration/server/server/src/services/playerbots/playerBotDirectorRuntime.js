@@ -528,9 +528,12 @@ function canAssignAtCapacity(options = {}) {
   // full; the regular per-bot operation and route limits still apply.
   if (options.assignmentKind === "structure-core-install" || options.structureMaintenance === true ||
       options.headquartersStructure === true) return true;
-  if (options.assignmentKind === "relocate") {
-    return options.overSystemLimit === true &&
-      options.humanControlled !== true &&
+  // Leaving a crowded system takes a relocation slot. Any other move (to the
+  // corporation's home region, to where its work is) is ordinary work: it was
+  // refused outright here unless the pilot sat in a crowded system, so those
+  // pilots were skipped every pass ("all relocation slots in use").
+  if (options.assignmentKind === "relocate" && options.overSystemLimit === true) {
+    return options.humanControlled !== true &&
       Number(options.activeRelocations) < getMaxConcurrentCapacityRelocations();
   }
   if (options.needsMinimumProductiveWork === true || active < limit) return true;
@@ -2777,7 +2780,11 @@ async function runDirectorInternal(bots = [], options = {}) {
       overSystemLimit: overSystemLimit || (assignment.kind === "relocate" && residentCount > autonomousSystemLimit),
       humanControlled,
       activeRelocations,
-    })) { skipped(bot, assignment.kind === "relocate" ? "crowded system, all relocation slots in use" : `at work capacity (${assignment.kind})`); continue; }
+    })) {
+      skipped(bot, assignment.kind === "relocate" && (overSystemLimit || residentCount > autonomousSystemLimit)
+        ? "crowded system, all relocation slots in use" : `at work capacity (${assignment.kind})`);
+      continue;
+    }
     assignmentAttempts += 1;
     let result = assignment.kind === "order-courier"
       ? require("./playerBotOperationRuntime").startFulfill(bot.characterName, assignment.order)

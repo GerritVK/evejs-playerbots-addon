@@ -5,6 +5,13 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261130.2
 
+- **Pilots sent to another region move again.** The director refused every
+  relocation unless the pilot sat in an over-full system, so pilots the
+  planner sent to their corporation's home or their work were skipped every
+  pass (logged as "all relocation slots in use", ~240 in ten minutes). Moves
+  out of crowded systems still use the relocation slots; other moves use the
+  normal work capacity.
+
 - **Memory leak fixed (the overnight out-of-memory).** EveJS keeps every
   character's full skill map once read, and dogma caches keyed by it keep
   fitting graphs alive. Bot upgrade, fit and implant checks read it for every
