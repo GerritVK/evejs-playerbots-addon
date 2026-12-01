@@ -106,12 +106,12 @@ function buildCombatFitSnapshot(bot, entity, state = {}) {
   const capacitorCapacity = attributeValue(attributes, "capacitorCapacity", 0);
   const capacitorRechargeRate = attributeValue(attributes, "capacitorRechargeRate", 0);
   const peakCapacitorRecharge = capacitorCapacity > 0 && capacitorRechargeRate > 0
-    ? (2.4 * capacitorCapacity) / capacitorRechargeRate
+    ? (2.4 * capacitorCapacity) / (capacitorRechargeRate / 1000)
     : 0;
   const shieldCapacity = attributeValue(attributes, "shieldCapacity", 0);
   const shieldRechargeRate = attributeValue(attributes, "shieldRechargeRate", 0);
   const shieldPeakRecharge = shieldCapacity > 0 && shieldRechargeRate > 0
-    ? (2.4 * shieldCapacity) / shieldRechargeRate
+    ? (2.4 * shieldCapacity) / (shieldRechargeRate / 1000)
     : 0;
   const resistances = {};
   for (const damageType of ["em", "explosive", "kinetic", "thermal"]) {
@@ -181,6 +181,7 @@ function buildCombatFitSnapshot(bot, entity, state = {}) {
   if (!fit.droneAttackRange) fit.readinessProblems.push("Dogma has no attack range for the fitted combat drones");
   if (!fit.droneControlRange) fit.readinessProblems.push("Dogma has no drone control range for the active ship");
   if (Object.keys(resistances).length !== 4) fit.readinessProblems.push("the ship's shield resistances are incomplete in Dogma");
+  try { require("./playerBotFitDoctrines").enhanceCombatFit(bot, entity, fit, attributes); } catch (_) {}
   return { success: true, fit };
 }
 
