@@ -1969,6 +1969,36 @@ const WAKES_PER_CHECK = 200;
 // there for nobody. Their session then goes at the next reconcile.
 const IDLE_DOCK_EVERY_MS = 30_000;
 const IDLE_DOCKS_PER_SWEEP = 50;
+// Memory: EveJS keeps every character's full skill map once read (about a
+// quarter MB for a trained pilot), and dogma caches keyed by that map keep
+// fitting graphs alive with it. Bot checks (upgrades, fits, implants) read it
+// for every pilot they touch, so with thousands of bots it grew without end
+// (44% -> 86% of the heap in four hours). A bot out of space needs neither
+// between steps: once a minute their cached maps are dropped (the next check
+// rebuilds one in a few ms). Pilots in space keep theirs for combat.
+const SKILL_CACHE_RELEASE_MS = 60_000;
+let lastSkillCacheReleaseAt = 0;
+let skillCachesReleased = 0;
+function releaseBotSkillCaches(now = Date.now()) {
+  if (now - lastSkillCacheReleaseAt < SKILL_CACHE_RELEASE_MS) return 0;
+  lastSkillCacheReleaseAt = now;
+  let skillState = null;
+  try { skillState = require("../skills/skillState"); } catch (_) { return 0; }
+  if (!skillState || typeof skillState.evictCachedCharacterSkillMap !== "function") return 0;
+  const inSpace = new Set([...inSpaceActors().keys()].map(Number));
+  let released = 0;
+  const roster = typeof playerBots.getPlanningRoster === "function" ? playerBots.getPlanningRoster() : playerBots.listBots();
+  for (const bot of roster) {
+    const id = Number(bot && bot.characterID) || 0;
+    if (!id || inSpace.has(id)) continue;
+    if (typeof skillState.isCharacterSkillMapCached === "function" && !skillState.isCharacterSkillMapCached(id)) continue;
+    skillState.evictCachedCharacterSkillMap(id);
+    released += 1;
+  }
+  skillCachesReleased += released;
+  return released;
+}
+
 let lastIdleDockAt = 0;
 function dockUnseenIdle(watched, working, now = Date.now()) {
   if (now - lastIdleDockAt < IDLE_DOCK_EVERY_MS) return 0;
@@ -2039,6 +2069,7 @@ function checkArrivals() {
     }
     lastSleeping = split.sleeping;
     try { dockUnseenIdle(watched, split.all); } catch (error) { log.warn(`[PlayerBots] Idle docking failed: ${error.message}`); }
+    try { releaseBotSkillCaches(); } catch (error) { log.warn(`[PlayerBots] Skill cache release failed: ${error.message}`); }
     const systems = playerSystemIDs();
     const arrived = [...systems].some((systemID) => !lastPlayerSystems.has(systemID));
     lastPlayerSystems = systems;
@@ -2155,6 +2186,8 @@ function releaseActor(characterID) {
 module.exports = {
   isShownOnline,
   releaseAdmission,
+  releaseBotSkillCaches,
+  skillCacheStats: () => ({ released: skillCachesReleased, lastAt: lastSkillCacheReleaseAt ? new Date(lastSkillCacheReleaseAt).toISOString() : null }),
   splitWork,
   checkArrivals,
   releaseActor,

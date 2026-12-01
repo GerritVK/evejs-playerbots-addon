@@ -2415,7 +2415,19 @@ function resolveShipLadderRung(rung) {
 }
 
 // The skills the static data requires to fly a hull or fit a module.
+// A type's required skills are static data, but this ran 12 attribute
+// lookups for every module of every candidate fit on every bot check.
+const requiredSkillsByType = new Map();
 function requiredSkillsForType(typeID) {
+  const key = Number(typeID) || 0;
+  const known = requiredSkillsByType.get(key);
+  if (known) return known;
+  const required = Object.freeze(readRequiredSkillsForType(key));
+  if (requiredSkillsByType.size < 50_000) requiredSkillsByType.set(key, required);
+  return required;
+}
+
+function readRequiredSkillsForType(typeID) {
   const fitting = require("../fitting/liveFittingState");
   const required = [];
   for (let index = 1; index <= 6; index += 1) {

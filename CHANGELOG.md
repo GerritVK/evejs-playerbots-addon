@@ -5,6 +5,16 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: EveJS 261130.2
 
+- **Memory leak fixed (the overnight out-of-memory).** EveJS keeps every
+  character's full skill map once read, and dogma caches keyed by it keep
+  fitting graphs alive. Bot upgrade, fit and implant checks read it for every
+  pilot they touch, so the heap grew from 44% to 86% of its limit in four
+  hours. Once a minute the cached maps of bots out of space are now dropped
+  (the next check rebuilds one in a few ms); bots in space keep theirs.
+- **Cheaper ship checks:** a type's required skills are remembered instead of
+  read (12 attribute lookups) for every module of every candidate fit on every
+  check.
+
 - **Dashboard: calmer and easier to read.**
   - Gentler colours: off-black panels and off-white text in the dark theme
     (still the default), a light theme that is not pure white, a softer cyan.
