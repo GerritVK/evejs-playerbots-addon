@@ -17,6 +17,7 @@ function statusText(data) {
   if (data.reachable === false) return ["Unreachable", `The brain container did not answer: ${data.error || "no response"}.`];
   if (!data.modelReady) return ["Starting", `Waiting for ${data.model} on the ${data.mode === "remote" ? "remote" : "local"} Ollama (${data.ollama})${data.lastError ? `: ${data.lastError}` : ""}.`];
   if (data.paused) return ["Paused", data.pausedBy === "dashboard" ? "Paused here. Bots use their built-in lines." : `Paused because ${data.pausedBy || "another model"} is loaded on the GPU. Bots use their built-in lines.`];
+  if (Number(data.failed) > 0 && !Number(data.served) && !Number(data.decided)) return ["Not answering", `Connected, but none of its ${data.failed} requests came back in time. Bots use their built-in lines; see the reason below.`];
   return ["Online", `Decisions by ${data.model}; chat by ${data.chatModel}.`];
 }
 
@@ -95,7 +96,11 @@ function wireServerForm(ctx) {
       const result = await postJSON("/api/brain-test", readServerForm(form));
       if (result && result.ok) {
         testedModels = result.models || [];
-        status.textContent = `Answered in ${result.ms} ms with ${testedModels.length} model(s). Pick them and save.`;
+        const limit = Number(result.lineTimeoutMs) || 8000;
+        const speed = (result.timings || []).map((row) => row.ok
+          ? `${row.model} answered in ${(row.ms / 1000).toFixed(1)} s${row.ms > limit ? " (slower than the line timeout)" : ""}`
+          : `${row.model}: ${row.error || "no answer"}`).join("; ");
+        status.textContent = `Answered in ${result.ms} ms with ${testedModels.length} model(s).${speed ? ` ${speed}.` : ""} Pick them and save.`;
         for (const name of ["model", "chatModel"]) {
           const select = form[name];
           const current = select.value;
@@ -118,6 +123,25 @@ function wireServerForm(ctx) {
       setTimeout(() => render({ ...ctx, fresh: true }), 1500);
     } catch (error) { status.textContent = `Not saved: ${error.message}`; }
   });
+}
+
+const FAILURE_WORDS = { tooSlow: "too slow", refused: "refused by the server", unreachable: "server unreachable", other: "other errors" };
+function failureHint(data) {
+  const rows = Object.entries(data.failures || {}).filter(([, n]) => Number(n) > 0).sort((a, b) => b[1] - a[1]);
+  return rows.length ? rows.map(([kind, n]) => `${num(n)} ${FAILURE_WORDS[kind] || kind}`).join(" · ") : "built-in lines used instead";
+}
+// Why the last call failed, in words, and what the brain did about it.
+function failureNotice(data) {
+  const last = data.lastFailure;
+  const parts = [];
+  if (last) {
+    const why = last.kind === "tooSlow" ? `took longer than ${num(Math.round((data.lineTimeoutMs || 8000) / 1000))} s`
+      : last.kind === "unreachable" ? "could not reach the model server"
+        : last.kind === "refused" ? `was refused (${esc(last.message)})` : esc(last.message);
+    parts.push(`Last failure ${esc(rel(last.at))}: a ${esc(last.what)} on <b>${esc(last.model)}</b> ${why}.`);
+  }
+  if (data.chatFallbackUntil) parts.push(`The chat model ${esc(data.configuredChatModel)} is too slow, so ${esc(data.model)} writes the lines; it tries the chat model again ${esc(rel(data.chatFallbackUntil))}. A smaller chat model, or the same model for both, avoids the swap.`);
+  return parts.length ? notice(parts.join(" "), data.served ? "" : "error") : "";
 }
 
 export async function render(ctx) {
@@ -147,10 +171,11 @@ export async function render(ctx) {
     ${ready ? `<div class="stats">
       ${stat("Lines written", num(data.served), "chat lines from the model", "", "brain")}
       ${stat("Decisions", num(data.decided), "work and corp priorities", "", "target")}
-      ${stat("Too slow or failed", num(data.failed), "built-in lines used instead", "", "alert")}
+      ${stat("Too slow or failed", num(data.failed), failureHint(data), "", "alert")}
       ${stat("Lines blocked", num(data.filtered), "by the slur filter", "", "shield")}
       ${stat("Remembered", `${num(memory.bots)} bots`, `${num(memory.players)} pilots · ${num(memory.corps)} corps`, "", "users")}
     </div>
+    ${failureNotice(data)}
     ${settingsPanel(serverSettings)}
     <h2 class="section-title">${icon("list", { size: 18 })}Logs</h2>
     ${panel("brain", "Recent chat", "The last lines the brain wrote, newest first.", linesTable(data.recentLines))}

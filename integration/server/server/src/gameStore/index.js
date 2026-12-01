@@ -2468,7 +2468,10 @@ function durableFlushFailure(options, error) {
 // already in memory and the group save on the 2 s slot writes it; a hard
 // kill can lose those last seconds of bot state, which bots accept.
 // EVEJS_PLAYER_BOTS_WAIT_FOR_SAVES=1 restores the wait.
-const NO_WAIT_TABLES = new Set(["playerBots"]);
+// The operation history (one row per finished bot operation) is the same
+// kind of write: the director pass waited ~11 s on it in finalize, which
+// held every batch and kept half the roster idle.
+const NO_WAIT_TABLES = new Set(["playerBots", "playerBotOperationHistory"]);
 async function flushTableDurable(table) {
   persistenceRoles.assertRoleMayMutateTable(PROCESS_ROLE, table, "flush");
   assertPersistenceOwnerHealthy();

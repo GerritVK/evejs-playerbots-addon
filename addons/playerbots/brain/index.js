@@ -106,7 +106,32 @@ function saveSettings(input) {
 }
 loadSettings();
 const ollamaUrl = () => (cfg.mode === "remote" ? cfg.remoteUrl : LOCAL_OLLAMA_URL);
-const chatModel = () => cfg.chatModel || cfg.model;
+// A chat model that keeps timing out (a large model swapping in and out of
+// a shared GPU) is set aside for a while and the decision model, which is
+// already loaded, writes the lines instead.
+const CHAT_FALLBACK_MS = Number(process.env.BRAIN_CHAT_FALLBACK_MS) || 10 * 60_000;
+const chatModel = () => (cfg.chatModel && Date.now() >= (state.chatFallbackUntil || 0) ? cfg.chatModel : cfg.model);
+
+// Why calls to the model fail, so the dashboard can say it plainly.
+function failureKind(error) {
+  const name = String(error && error.name || "");
+  const message = String(error && error.message || error || "");
+  if (name === "TimeoutError" || name === "AbortError" || /aborted|timeout/i.test(message)) return "tooSlow";
+  if (/^ollama \d+/.test(message)) return "refused";
+  if (/fetch failed|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ECONNRESET/i.test(message)) return "unreachable";
+  return "other";
+}
+function noteFailure(what, model, error) {
+  state.failed += 1;
+  const kind = failureKind(error);
+  state.failures[kind] = (state.failures[kind] || 0) + 1;
+  state.lastFailure = { at: new Date().toISOString(), what, model, kind, message: String(error && error.message || error || "").slice(0, 200) };
+  if (Date.now() - (state.lastFailureLogAt || 0) > 60_000) {
+    state.lastFailureLogAt = Date.now();
+    console.log(`[brain] ${what} failed on ${model} (${kind}): ${state.lastFailure.message}`);
+  }
+  return kind;
+}
 const headers = () => ({ "content-type": "application/json", ...(cfg.mode === "remote" && cfg.apiKey ? { authorization: `Bearer ${cfg.apiKey}` } : {}) });
 const pauseWords = () => String(cfg.pauseWhenLoaded || "").split(",").map((v) => v.trim().toLowerCase()).filter(Boolean);
 // Settings as the dashboard sees them: the key itself is never sent back.
@@ -122,6 +147,7 @@ const WORK_KINDS = ["mining", "industry", "trade", "planetary", "combat"];
 
 const state = {
   modelReady: false, pulling: false, lastSnapshot: null, served: 0, failed: 0,
+  failures: { tooSlow: 0, refused: 0, unreachable: 0, other: 0 }, lastFailure: null, chatFallbackUntil: 0, lastFailureLogAt: 0,
   paused: false, pausedBy: null, pending: [], thinking: false,
   lastCorpStrategyAt: 0, lastJobsAt: 0, lastBanterBySystem: new Map(), lastGangCall: new Map(), decided: 0,
   manualPause: false, recentLines: [], recentDecisions: [], filtered: 0, personasPending: new Set(),
@@ -185,13 +211,24 @@ function memoryFor(event) {
 
 async function writeLine(event) {
   ensurePersona(event);
-  const result = await ollama("/api/generate", {
-    model: chatModel(),
-    prompt: prompts.chatPrompt(event, memoryFor(event)),
-    stream: false,
-    options: { num_predict: 64, temperature: 0.95, top_p: 0.9 },
-    keep_alive: cfg.keepAlive,
-  }, cfg.lineTimeoutMs);
+  const model = chatModel();
+  let result;
+  try {
+    result = await ollama("/api/generate", {
+      model,
+      prompt: prompts.chatPrompt(event, memoryFor(event)),
+      stream: false,
+      options: { num_predict: 64, temperature: 0.95, top_p: 0.9 },
+      keep_alive: cfg.keepAlive,
+    }, cfg.lineTimeoutMs);
+  } catch (error) {
+    const kind = noteFailure("chat line", model, error);
+    if (kind === "tooSlow" && model !== cfg.model) {
+      state.chatFallbackUntil = Date.now() + CHAT_FALLBACK_MS;
+      console.log(`[brain] chat model ${model} is too slow (over ${cfg.lineTimeoutMs} ms); using ${cfg.model} for chat for ${Math.round(CHAT_FALLBACK_MS / 60_000)} min`);
+    }
+    return "";
+  }
   const text = clean(result && result.response);
   if (!text) return "";
   if (!filter.allowed(text)) {
@@ -215,7 +252,7 @@ function ensurePersona(event) {
   state.personasPending.add(id);
   askJSON(prompts.personaPrompt(event.persona || {}), 80)
     .then((answer) => { if (answer && answer.temper) memory.setPersona(id, answer); })
-    .catch(() => {})
+    .catch((error) => noteFailure("persona", cfg.model, error))
     .finally(() => state.personasPending.delete(id));
 }
 
@@ -252,7 +289,7 @@ function startLine(event) {
     try {
       const text = await writeLine(event);
       if (text) finishedLines.push({ eventID: event.id, text, at: Date.now() });
-    } catch (_) { state.failed += 1; } finally { releaseLineSlot(); lineJobs.delete(event.id); }
+    } catch (error) { noteFailure("chat line", chatModel(), error); } finally { releaseLineSlot(); lineJobs.delete(event.id); }
   })();
   lineJobs.set(event.id, job);
 }
@@ -263,7 +300,7 @@ async function mapLimited(items, worker) {
   const runners = Array.from({ length: Math.min(cfg.concurrency, items.length) }, async () => {
     while (index < items.length) {
       const item = items[index++];
-      try { out.push(await worker(item)); } catch (_) { state.failed += 1; }
+      try { out.push(await worker(item)); } catch (error) { noteFailure("line", chatModel(), error); }
     }
   });
   await Promise.all(runners);
@@ -416,7 +453,7 @@ async function think(snapshot) {
     await gangCalls(snapshot);
     await banter(snapshot);
   } catch (error) {
-    state.failed += 1;
+    noteFailure("decision", cfg.model, error);
   } finally {
     state.thinking = false;
   }
@@ -463,6 +500,8 @@ function overview() {
     model: cfg.model, chatModel: chatModel(), ollama: ollamaUrl(), mode: cfg.mode, modelReady: state.modelReady, lastError: state.lastError || null,
     online: state.modelReady && !isPaused(), paused: isPaused(), pausedBy: state.manualPause ? "dashboard" : state.pausedBy,
     served: state.served, decided: state.decided, filtered: state.filtered, failed: state.failed, pending: state.pending.length,
+    failures: state.failures, lastFailure: state.lastFailure, configuredChatModel: cfg.chatModel || cfg.model,
+    chatFallbackUntil: state.chatFallbackUntil > Date.now() ? new Date(state.chatFallbackUntil).toISOString() : null, lineTimeoutMs: cfg.lineTimeoutMs,
     memory: memory.stats(), memoryFile: memory.FILE,
     recentLines: state.recentLines.slice(-25).reverse(),
     recentDecisions: state.recentDecisions.slice(-25).reverse(),
@@ -485,7 +524,26 @@ async function testServer(body = {}) {
     if (!response.ok) return { ok: false, mode, url, ms: Date.now() - started, error: `answered ${response.status}${response.status === 401 || response.status === 403 ? " (check the API key)" : ""}` };
     const tags = await response.json();
     const models = (tags.models || []).map((m) => String(m.name || m.model || "")).filter(Boolean).sort();
-    return { ok: true, mode, url, ms: Date.now() - started, models };
+    // How long each chosen model takes to say one word, cold or warm: a chat
+    // model slower than the line timeout means bots fall back to built-in lines.
+    const timings = [];
+    const wanted = [...new Set([body.model || cfg.model, body.chatModel || cfg.chatModel || body.model || cfg.model].filter(Boolean))];
+    for (const name of wanted) {
+      if (!models.some((m) => m.startsWith(name))) { timings.push({ model: name, ok: false, error: "not on this server" }); continue; }
+      const t0 = Date.now();
+      try {
+        const answer = await fetch(`${url}/api/generate`, {
+          method: "POST",
+          headers: { "content-type": "application/json", ...(mode === "remote" && key ? { authorization: `Bearer ${key}` } : {}) },
+          body: JSON.stringify({ model: name, prompt: "o7", stream: false, options: { num_predict: 4 }, keep_alive: cfg.keepAlive }),
+          signal: AbortSignal.timeout(60_000),
+        });
+        timings.push({ model: name, ok: answer.ok, ms: Date.now() - t0, ...(answer.ok ? {} : { error: `answered ${answer.status}` }) });
+      } catch (error) {
+        timings.push({ model: name, ok: false, ms: Date.now() - t0, error: error.message });
+      }
+    }
+    return { ok: true, mode, url, ms: Date.now() - started, models, timings, lineTimeoutMs: cfg.lineTimeoutMs };
   } catch (error) {
     return { ok: false, mode, url, ms: Date.now() - started,
       error: mode === "local" ? `${error.message}. Is the local Ollama container running? (COMPOSE_PROFILES=local-brain or local-brain-gpu in .env, then rebuild)` : error.message };

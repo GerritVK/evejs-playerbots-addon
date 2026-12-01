@@ -140,3 +140,23 @@ User spec (verbatim intent): "human readable, easy to understand, options for de
 - Done: cleanup. The server was still writing its perf record at 09:05 UTC (5,000 roster, 2,319 working). Heap was at 84.3% because the leak fix is not live yet.
 - Deployed live: guide-content.js and view-brain.js (install-state hashes updated); the new helpers in playerbots-tools and the live root (with find-newest.cmd); the Discord notes.
 - NEEDS THE USER: run RebuildPlayerbots.bat soon (heap 84%). Until then the live image runs the code from before tonight, so the heap-leak fix, the compose 64 slots, the new dashboard and the relocation fix are not live yet.
+
+## 14. 2026-12-01 10:03 MT review (user: brain "Too slow or failed 60"; majority working)
+- Live readings after the morning rebuild:
+  - roster 5,000, working about 2,240 (45%), plateaued;
+  - director: 16 per batch, 2 batches a minute, 32 assigned a minute;
+  - heap about 52%, so the leak fix holds;
+  - brain: served 0, decided 0, failed 65, lastError null.
+- Cause, director: `director.pass.idle.stage.finalize` averaged 11.4 s. The pass's `endFlushBatchDurable` waited on the `playerBotOperationHistory` table, which was not in NO_WAIT_TABLES. Fix: added it.
+- Cause, brain: failures were swallowed without a reason. Remote mode, decision model qwen2.5:14b (warm), chat model a separate 27B; the line timeout is 8 s. Most likely the 27B swapping in misses 8 s.
+- Brain fix:
+  - `noteFailure` records kind (tooSlow / refused / unreachable / other) and lastFailure, and logs once a minute.
+  - A chat timeout on a separate chat model falls back to the decision model for BRAIN_CHAT_FALLBACK_MS (10 min).
+  - /v1/test times a short generate per model.
+  - Brain page: "Not answering" verdict, failure breakdown and a reason notice.
+- Deployed live: server/src/gameStore/index.js, brain/index.js, view-brain.js (install-state updated). NEEDS REBUILD.
+- After the rebuild, check:
+  - perf `director.pass.idle.stage.finalize` drops to under 1 s;
+  - lastBatch wallMs falls and working rises toward 2,500 or more;
+  - the Brain page's lastFailure kind.
+- Tests: 350 pass, 1 skipped.

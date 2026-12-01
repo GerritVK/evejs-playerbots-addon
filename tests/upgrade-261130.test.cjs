@@ -50,6 +50,16 @@ test("a sync save call in the game process is deferred to the group save, not re
   assert.match(text, /flushTableAsync: \(table\) => \(productionOwner \? deferSaveCall\(/);
 });
 
+// Bot writes (the playerBots table and the operation history) do not wait
+// for the group save; the director's finalize waited ~11 s on the history.
+test("bot tables answer a durable save at once in the game process", () => {
+  const text = fs.readFileSync(path.join(overlay, "server/src/gameStore/index.js"), "utf8");
+  assert.match(text, /const NO_WAIT_TABLES = new Set\(\["playerBots", "playerBotOperationHistory"\]\);/);
+  const body = text.slice(text.indexOf("async function flushTableDurable"), text.indexOf("function flushTablesSyncNow"));
+  assert.match(body, /NO_WAIT_TABLES\.has\(table\) && productionOwner/);
+  assert.match(body, /deferred: true/);
+});
+
 // A large world loads longer than Docker's health checks allow: "unhealthy"
 // while the container still runs means keep waiting, not give up (the
 // rebuild used to stop there and never start the add-on or the new brain).
