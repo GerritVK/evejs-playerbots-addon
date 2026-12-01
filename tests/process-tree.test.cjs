@@ -45,7 +45,7 @@ test("dashboard: the Processes page is wired and refreshes on its own", () => {
 test("arrival: simulated miners and belt/gate patrols appear at their site when a player comes", () => {
   const ops = fs.readFileSync(path.join(dir, "playerBotOperationRuntime.js"), "utf8");
   assert.match(ops, /if \(appearAtWorkSite\(bot, systemID, operation\.beltID\)\)/);
-  assert.match(ops, /jumpSessionToSolarSystem\(getSpace\(\)\.getActorSession\(bot\), Number\(systemID\), \{ spawnStateOverride: spawnState \}\)/);
+  assert.match(ops, /jumpSessionToSolarSystem\(getSpace\(\)\.getActorSession\(bot\), Number\(systemID\), \{ spawnStateOverride: spawnState, countsTowardJumpGoal: false \}\)/);
   const combat = fs.readFileSync(path.join(dir, "playerBotCombatRuntime.js"), "utf8");
   assert.match(combat, /operation\.appearOnArrival = true/);
   assert.match(combat, /appearAtWorkSite\(bot, operation\.targetSystemID, belt\.itemID\)/);

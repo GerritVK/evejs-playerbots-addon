@@ -99,7 +99,12 @@ function respond(bot, attacker, scene, operation, operationRuntime, details = {}
   try { attached = deps.space().getActorSpace(bot); } catch (_) { attached = null; }
   const fight = Boolean(attached && attached.entity && tankLeft(attached.entity) >= FLEE_TANK && armed(bot, attached));
   const action = fight ? "defend" : "retreat";
-  operationRuntime.setMiningIncomingThreat(bot.characterID, attackerEntityID, { ...details, attackerName: attackerName(attacker), action });
+  // Hits keep coming every few seconds: record a new attacker or a change of
+  // plan once, not every hit.
+  const current = operation && operation.incomingThreat;
+  if (!current || Number(current.attackerEntityID) !== attackerEntityID || current.action !== action) {
+    operationRuntime.setMiningIncomingThreat(bot.characterID, attackerEntityID, { ...details, attackerName: attackerName(attacker), action });
+  }
   if (fight) engage(bot, attackerEntityID);
   return action;
 }

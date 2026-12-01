@@ -112,17 +112,21 @@ function scan(intruders, roster, now = Date.now()) {
   }
   if (!bySystem.size) return 0;
   // Bots in space in those systems, with their ships.
+  // Only bots in space in those systems (not the whole roster).
   const local = [];
-  for (const bot of roster || []) {
+  let inSpace = [];
+  try { inSpace = [...deps.space().inSpaceActors()]; } catch (_) { inSpace = []; }
+  const byID = roster && typeof roster.get === "function" ? roster : null;
+  for (const [id, systemID] of inSpace) {
+    if (!bySystem.has(positive(systemID))) continue;
+    let bot = byID ? byID.get(positive(id)) : null;
+    if (!bot) { try { bot = require("./playerBotRuntime").getBotByCharacterID(positive(id)); } catch (_) { bot = null; } }
     if (!bot || bot.status === "paused" || bot.autonomyPaused === true) continue;
-    let presence = null;
-    try { presence = deps.space().getBotPresenceInfo(bot); } catch (_) { presence = null; }
-    if (!presence || !presence.inSpace || !bySystem.has(positive(presence.solarSystemID))) continue;
     let attached = null;
     try { attached = deps.space().getActorSpace(bot); } catch (_) { attached = null; }
     if (!attached || !attached.entity || !attached.entity.position) continue;
     if (attached.entity.mode === "WARP") continue;
-    local.push({ bot, entity: attached.entity, systemID: positive(presence.solarSystemID) });
+    local.push({ bot, entity: attached.entity, systemID: positive(systemID) });
   }
   let reactions = 0;
   for (const mine of local) {

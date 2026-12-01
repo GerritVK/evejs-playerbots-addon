@@ -1397,7 +1397,7 @@ function appearAtWorkSite(bot, systemID, siteID) {
     direction,
   };
   try {
-    const moved = require("../../space/transitions").jumpSessionToSolarSystem(getSpace().getActorSession(bot), Number(systemID), { spawnStateOverride: spawnState });
+    const moved = require("../../space/transitions").jumpSessionToSolarSystem(getSpace().getActorSession(bot), Number(systemID), { spawnStateOverride: spawnState, countsTowardJumpGoal: false });
     return Boolean(moved && moved.success !== false);
   } catch (_) {
     return false;
