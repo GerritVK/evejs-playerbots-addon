@@ -1,4 +1,4 @@
-# Pull request (prepared, not opened)
+# Pull request: opened as kroryan/evejs-playerbots-addon#36
 
 - **From:** `ubermidas/evejs-playerbots-addon`, branch `industry-chains`
 - **Into:** `kroryan/evejs-playerbots-addon`, branch `main`

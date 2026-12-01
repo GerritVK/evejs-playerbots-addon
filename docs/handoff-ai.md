@@ -187,3 +187,4 @@ User spec (verbatim intent): "human readable, easy to understand, options for de
   - the unverified "brain replies" claim removed, with live checks marked pending.
 - The user's 10:20 rebuild built the image at 10:19:43. The live-budget, brain and director files were deployed before that. The issue-line dashboard files were deployed after it, so they need one more rebuild to show.
 - 10:28 user: "*I* am luna". ubermidas wrote the Luna updates; rizonx (@xrizonx) is credited ONLY for the Windows package. Credits fixed in the README, windows-native README, CHANGELOG (including the older Luna headings), GUIDE, the PR, patch notes, Discord notes and a test comment.
+- 10:31 PR opened as kroryan/evejs-playerbots-addon#36 (by ubermidas, through the built-in browser) after merging upstream main into industry-chains (no content change, so it is now mergeable).
