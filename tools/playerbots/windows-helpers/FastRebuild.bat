@@ -18,7 +18,9 @@ echo Fast rebuild started %date% %time% in %cd% > "%LOG%"
 echo. >> "%LOG%"
 echo == fast rebuild >> "%LOG%"
 echo Rebuilding the image and restarting the brain and dashboard; about a minute. Progress goes to %LOG%
-%PY% addons\playerbots\playerbots.py rebuild . --bots-only >> "%LOG%" 2>&1
+rem A loading bar while it runs (progress.ps1); the output still goes to the log.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0progress.ps1" -Log "%LOG%" -Mode fast -Command "%PY% addons\playerbots\playerbots.py rebuild . --bots-only"
+if errorlevel 9009 %PY% addons\playerbots\playerbots.py rebuild . --bots-only >> "%LOG%" 2>&1
 echo fast rebuild exit code %errorlevel% >> "%LOG%"
 
 echo. >> "%LOG%"

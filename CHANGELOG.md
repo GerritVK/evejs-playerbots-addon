@@ -63,6 +63,9 @@ the Windows launcher package adds a fourth number for its own releases.
 - **Pick the brain's model by hand.** The Brain page can pin a model,
   overriding "fastest first" until you set it back to automatic. Test
   connection lists only the models that can use the bots' game tools.
+- **Loading bars.** `RebuildPlayerbots.bat` and `FastRebuild.bat` show a
+  bar while they run (image build steps, then the server starting), with the
+  elapsed time; the full output still goes to the log.
 - **Combat diagnostics.** Every pilot in a fight logs one line every 10
   minutes: ship, role, guns fitted, online and loaded, what it fired, and
   why it left.
