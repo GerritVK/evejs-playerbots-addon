@@ -168,12 +168,39 @@ function voiceHtml() {
     <textarea class="field" rows="5" maxlength="1200" data-voice="text" placeholder="e.g. We are polite to strangers and call each other by first names. Call for help at the first shot; leave when outnumbered three to one.">${esc(text)}</textarea>
     <div class="subform">
       <button class="btn primary" type="button" data-voice="set">${icon("check")}<span>Save guide</span></button>
+      ${detail.standing ? `<button class="btn ghost" type="button" data-voice="roll">${icon("refresh")}<span>Roll from name</span></button>` : ""}
+      ${detail.standing ? `<button class="btn ghost" type="button" data-voice="fill">Fill empty guides</button>` : ""}
       ${info.voice ? `<button class="btn ghost" type="button" data-voice="clear">Clear guide</button>` : ""}
       ${info.lessons.length ? `<button class="btn ghost" type="button" data-voice="forget">Forget what it learned</button>` : ""}
     </div>
     <h3 class="section-label">What the brain learned</h3>
     ${info.lessons.length ? `<ul class="mt-4">${info.lessons.map((lesson) => `<li>${esc(lesson)}</li>`).join("")}</ul>${info.revisedAt ? `<p class="muted small">Revised ${when(new Date(info.revisedAt).toISOString())}.</p>` : ""}`
       : `<p class="muted">Nothing yet. The brain writes lessons after the corporation has been through a few fights, losses or sightings.</p>`}
+  </div>`;
+}
+
+// Standing orders: up to three lasting goals that shape the job mix, the
+// work order and the brain (bot corporations only).
+let standingDraft = null;
+function standingHtml() {
+  const info = detail.standing;
+  if (!info) return `<div class="panel-head"><div><h2>${icon("flag")}Standing orders</h2></div></div><div class="panel-body"><p class="muted">Standing orders are for bot corporations; a player corporation runs itself.</p></div>`;
+  const current = standingDraft || info.orders.map((order) => order.id || order.text);
+  const options = (value) => `<option value="">None</option>${info.catalog.map((entry) => `<option value="${esc(entry.id)}"${entry.id === value ? " selected" : ""}>${esc(entry.label)}</option>`).join("")}` +
+    (value && !info.catalog.some((entry) => entry.id === value) ? `<option value="${esc(value)}" selected>${esc(value)}</option>` : "");
+  const rows = [0, 1, 2].map((index) => `<label>Order ${index + 1}<select class="field" data-standing="${index}">${options(current[index] || "")}</select></label>`).join("");
+  const who = info.orders.map((order) => `${esc(order.text)} <span class="muted small">(${order.locked ? "set here, the brain keeps it" : order.setBy === "brain" ? "set by the brain" : order.setBy === "founding" ? "from its founding" : esc(order.setBy)})</span>`);
+  const targets = info.targets ? Object.entries(info.targets).filter(([, count]) => count > 0).map(([job, count]) => `${esc(job)} ${num(count)}`).join(" · ") : "";
+  return `<div class="panel-head"><div><h2>${icon("flag")}Standing orders</h2><p>Up to ${num(info.max)} lasting goals. They weigh the job mix (every job keeps at least one pilot), lead the work order and steer the brain, which reviews bot corporations hourly and leaves orders set here alone.</p></div></div>
+  <div class="panel-body">
+    ${who.length ? `<ul class="mt-4">${who.map((line) => `<li>${line}</li>`).join("")}</ul>` : `<p class="muted">No standing orders.</p>`}
+    <div class="form-grid mt-14">${rows}</div>
+    <div class="subform">
+      <button class="btn primary" type="button" data-standing="save">${icon("check")}<span>Save orders</span></button>
+      ${info.orders.length ? `<button class="btn ghost" type="button" data-standing="clear">Clear orders</button>` : ""}
+    </div>
+    ${targets ? `<p class="muted small mt-4">Job mix it is working toward: ${targets}.</p>` : ""}
+    ${info.brainAt ? `<p class="muted small">Brain review ${when(info.brainAt)}.</p>` : ""}
   </div>`;
 }
 
@@ -373,6 +400,7 @@ const drawDetail = coalesce(async (reloadRoster) => {
   $("corp-prio").innerHTML = prioritiesHtml(summary.corporationPriorityOptions || []);
   replaceKeepingFocus($("corp-ships"), shipsHtml());
   replaceKeepingFocus($("corp-voice"), voiceHtml());
+  if ($("corp-standing")) replaceKeepingFocus($("corp-standing"), standingHtml());
   replaceKeepingFocus($("corp-roster"), rosterHtml(roster, { specialties: c.specialties || [], selectionActions: selectionActions() }));
   $("corp-log").innerHTML = logHtml();
 });
@@ -429,7 +457,7 @@ async function renderDetail(fresh) {
       <div class="corp-tabs" id="corp-sections" data-active="${esc(detailTab)}">
         <div class="tab-overview"><div id="corp-status" class="panel"></div>
           <div class="grid-2 top"><div id="corp-orders" class="panel"></div><div id="corp-hq" class="panel"></div></div>
-          <div id="corp-prio" class="panel"></div>
+          <div class="grid-2 top"><div id="corp-standing" class="panel"></div><div id="corp-prio" class="panel"></div></div>
           <div class="grid-2 top"><div id="corp-ships" class="panel"></div><div id="corp-voice" class="panel"></div></div></div>
         <div class="tab-pilots"><div id="corp-roster" class="panel"></div></div>
         <div class="tab-logo"><div id="corp-logo" class="panel"></div></div>
@@ -517,8 +545,26 @@ async function renderDetail(fresh) {
         voiceDraft = null;
         return void runCorp("voice-set", { text }, null);
       }
+      if (kind === "roll") { voiceDraft = null; return void runCorp("voice-roll", { roll: Date.now() }, detail.voice && detail.voice.voice ? "Replace this corporation's guide with a new one rolled from its name?" : null); }
+      if (kind === "fill") return void runCorp("voices-fill", {}, "Roll a guide from the name for every bot corporation that has none? Player corporations are left alone.");
       if (kind === "clear") { voiceDraft = null; return void runCorp("voice-clear", {}, "Clear this corporation's brain guide? Its pilots go back to the brain's own judgement."); }
       if (kind === "forget") return void runCorp("voice-forget", {}, "Forget everything the brain learned for this corporation? It starts learning again from new fights and sightings.");
+    });
+    $("corp-standing").addEventListener("change", (event) => {
+      const index = event.target.dataset.standing;
+      if (!/^[0-2]$/.test(String(index || ""))) return;
+      const current = standingDraft || (detail.standing ? detail.standing.orders.map((order) => order.id || order.text) : []);
+      standingDraft = [0, 1, 2].map((i) => (String(i) === index ? event.target.value : current[i] || ""));
+    });
+    $("corp-standing").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-standing]");
+      if (!button || button.tagName !== "BUTTON") return;
+      if (button.dataset.standing === "save") {
+        const orders = (standingDraft || (detail.standing ? detail.standing.orders.map((order) => order.id || order.text) : [])).filter(Boolean);
+        standingDraft = null;
+        return void runCorp("orders-set", { orders: [...new Set(orders)] }, null);
+      }
+      if (button.dataset.standing === "clear") { standingDraft = null; return void runCorp("orders-clear", {}, "Clear this corporation's standing orders? The brain may set new ones at its next review."); }
     });
     $("corp-hq").addEventListener("input", (event) => {
       if (event.target.dataset.hq === "id") hqDraft = event.target.value;

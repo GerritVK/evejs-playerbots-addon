@@ -1310,7 +1310,17 @@ function selectBots(corporationID, characterIDs) {
 }
 
 const DASHBOARD_ACTIONS = new Set(["recall", "work", "cancel", "hq-set", "hq-clear", "deposit", "pause", "resume",
-  "ships-set", "ships-clear", "voice-set", "voice-clear", "voice-forget"]);
+  "ships-set", "ships-clear", "voice-set", "voice-clear", "voice-forget", "voice-roll", "voices-fill", "orders-set", "orders-clear"]);
+
+// A rolled guide for a bot corporation, from its name (playerBotCorpVoiceRollRuntime).
+function rollCorporationVoice(corporationID, roll) {
+  const orders = require("./playerBotCorpOrdersRuntime");
+  if (!orders.managedSpecialty(corporationID)) return { success: false, message: "Rolled guides are for bot corporations only; write a player corporation's guide by hand." };
+  const record = require("../corporation/corporationState").getCorporationRecord(positive(corporationID)) || {};
+  const rolled = require("./playerBotCorpVoiceRollRuntime").rollVoice(record.corporationName || String(corporationID), roll);
+  const result = corpVoice().setVoice(positive(corporationID), rolled.text);
+  return result.success ? { ...result, message: `Rolled a ${rolled.kind} guide from the name. ${result.message}` } : result;
+}
 
 /*
  * Structured corporation orders for the operator dashboard. No session: the
@@ -1363,6 +1373,27 @@ function runCorporationCommand(corporationID, action, args = {}) {
       : shipStyles().clearStyles(id, String(args.job || ""));
     appendCommandLog(id, { source: "dashboard", action: name, message: result.message, success: result.success });
     return { success: result.success, message: result.message, orders: describeOrders(id), styles: shipStyles().describe(id) };
+  }
+  if (name === "orders-set" || name === "orders-clear") {
+    const orders = require("./playerBotCorpOrdersRuntime");
+    const result = name === "orders-set" ? orders.setOrders(id, Array.isArray(args.orders) ? args.orders : [args.orders].filter(Boolean)) : orders.clearOrders(id);
+    appendCommandLog(id, { source: "dashboard", action: name, message: result.message, success: result.success });
+    return { success: result.success, message: result.message, orders: describeOrders(id), standing: orders.describe(id) };
+  }
+  if (name === "voice-roll") {
+    const result = rollCorporationVoice(id, Number(args.roll) || Date.now());
+    appendCommandLog(id, { source: "dashboard", action: name, message: result.message, success: result.success });
+    return { success: result.success, message: result.message, orders: describeOrders(id), voice: corpVoice().describe(id) };
+  }
+  if (name === "voices-fill") {
+    // Every bot corporation without a guide gets a rolled one (this one is just the anchor).
+    const corporations = new Set(state.deps.playerBots().listBots().map((bot) => positive(bot.corporationID)).filter(Boolean));
+    let filled = 0;
+    for (const corporationID of corporations) {
+      if (corpVoice().voiceFor(corporationID)) continue;
+      if (rollCorporationVoice(corporationID, 0).success) filled += 1;
+    }
+    return done(true, `Rolled guides for ${filled} bot corporation(s) that had none. Player corporations were left alone.`);
   }
   if (name === "voice-set" || name === "voice-clear" || name === "voice-forget") {
     const voices = corpVoice();

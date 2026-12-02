@@ -1242,6 +1242,13 @@ function createPlayerBotDashboardRuntime(options = {}) {
     } catch { shipStyles = null; }
     let voice = null;
     try { voice = require("./playerBotCorpVoiceRuntime").describe(id); } catch { voice = null; }
+    let standing = null;
+    try {
+      const corpOrders = require("./playerBotCorpOrdersRuntime");
+      standing = corpOrders.managedSpecialty(id)
+        ? { ...corpOrders.describe(id), targets: corpOrders.jobTargets(id, Number(listed && listed.botCount) || 0) }
+        : null;
+    } catch { standing = null; }
     const ownStationID = positiveInteger(record.stationID);
     return {
       generatedAt: current.generatedAt,
@@ -1261,6 +1268,7 @@ function createPlayerBotDashboardRuntime(options = {}) {
       deposit,
       shipStyles,
       voice,
+      standing,
       orders,
       log,
       autowork: autoworkCache,

@@ -505,7 +505,9 @@ async function chooseJobs(snapshot) {
     const answer = await askJSON([
       "You direct EVE Online pilots so they behave like real players. Real players are nearby: " + (players || "none") + ".",
       `For each pilot pick its next job from: ${WORK_KINDS.join(", ")}. Respect each pilot's specialty most of the time, but vary work like a real corporation would.`,
-      "Pilots: " + JSON.stringify(batch.map((b) => ({ id: b.characterID, specialty: b.specialty, system: b.systemID, inSpace: b.inSpace }))),
+      "Each pilot's corporation has standing orders (goals that last): lean toward work that serves them, without leaving the specialty behind.",
+      "Pilots: " + JSON.stringify(batch.map((b) => ({ id: b.characterID, specialty: b.specialty, system: b.systemID, inSpace: b.inSpace,
+        orders: ((snapshot.orders || {})[b.corporationID] || []).map((order) => order.text) }))),
       'Answer JSON only: {"jobs":[{"id":123,"kind":"mining"}]}',
     ].join("\n"), 400);
     for (const job of (answer && answer.jobs) || []) {
@@ -518,18 +520,30 @@ async function chooseJobs(snapshot) {
   }
 }
 
-// Each bot corporation's priorities, every 15 minutes.
+// Each bot corporation is reviewed about once an hour: its priorities, up to
+// three standing orders (orders set on the dashboard are locked and kept),
+// a war and whether its capitals join fights. Balance over focus: every
+// corporation keeps every job staffed; orders only weigh the mix.
+const ORDER_IDS = ["expand", "industry", "economy", "trade", "planetary", "defend", "raid", "fleet", "stations"];
+const CORP_REVIEW_MS = 60 * 60_000;
 async function corpStrategy(snapshot) {
-  const corporations = (snapshot.corporations || []).slice(0, 200);
-  for (let index = 0; index < corporations.length; index += 25) {
-    const batch = corporations.slice(index, index + 25);
+  state.corpReviewedAt = state.corpReviewedAt || new Map();
+  const now = Date.now();
+  const corporations = (snapshot.corporations || [])
+    .filter((corp) => now - Number(state.corpReviewedAt.get(Number(corp.corporationID)) || 0) >= CORP_REVIEW_MS)
+    .slice(0, 100)
+    .map((corp) => ({ ...corp, orders: (snapshot.orders || {})[corp.corporationID] || [] }));
+  for (const corp of corporations) state.corpReviewedAt.set(Number(corp.corporationID), now);
+  for (let index = 0; index < corporations.length; index += 20) {
+    const batch = corporations.slice(index, index + 20);
     const answer = await askJSON([
-      "You run EVE Online corporations like player CEOs. For each corporation choose 2 to 4 priorities, most important first.",
+      "You run EVE Online corporations like player CEOs. For each corporation choose 2 to 4 priorities, most important first, and up to 3 standing orders.",
       `Priorities: ${PRIORITY_IDS.join(", ")}. A corporation under attack (hostile: true) should weigh security and patrols.`,
+      `Standing orders: ${ORDER_IDS.join(", ")}. Keep the orders marked locked; choose the rest for what the corporation is doing and needs (its members by job, whether it is under attack). Prefer balance: at most one combat order (defend or raid) unless it is at war. Change an order only for a reason.`,
       "You may also declare war on a rival corporation (warOn: its id, from this list or the players' corporations) when it competes for space or trade or keeps killing your pilots, and say whether your capital ships should join fights near players (capitals: true or false). Leave them out when unsure.",
       "Corporations: " + JSON.stringify(batch),
       "Player corporations nearby: " + JSON.stringify([...new Set((snapshot.players || []).map((p) => p.corporationID))].slice(0, 30)),
-      'Answer JSON only: {"corporations":[{"id":123,"priorities":["economy","security"],"warOn":456,"capitals":false}]}',
+      'Answer JSON only: {"corporations":[{"id":123,"priorities":["economy","security"],"orders":["industry","defend"],"warOn":456,"capitals":false}]}',
     ].join("\n"), 700);
     for (const corp of (answer && answer.corporations) || []) {
       if (Number(corp.warOn) > 0) {
@@ -538,6 +552,11 @@ async function corpStrategy(snapshot) {
       }
       if (typeof corp.capitals === "boolean") {
         state.pending.push({ type: "capital-commit", corporationID: Number(corp.id), commit: corp.capitals });
+      }
+      const orders = (Array.isArray(corp.orders) ? corp.orders : []).map(String).filter((id) => ORDER_IDS.includes(id)).slice(0, 3);
+      if (orders.length) {
+        state.pending.push({ type: "corp-orders", corporationID: Number(corp.id), orders });
+        remember(state.recentDecisions, { type: "corp-orders", corporationID: Number(corp.id), priorityIDs: orders });
       }
       const ids = (corp.priorities || []).map(String).filter((id) => PRIORITY_IDS.includes(id)).slice(0, 4);
       if (ids.length) {

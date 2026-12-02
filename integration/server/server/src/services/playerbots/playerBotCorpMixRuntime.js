@@ -1,33 +1,26 @@
 "use strict";
 
-// Mixed jobs inside each corporation. Each bot corporation was founded for
-// one specialty, so a planetary corporation's space was all mining barges and
-// a security corporation's all combat hulls. Like a player corporation, each
-// one now keeps its own trade for most of its members, and a share of them
-// take up other jobs: security pilots to guard its miners, haulers and
-// traders, builders. Nobody changes corporation.
+// Mixed jobs inside each corporation, like a player corporation. Every bot
+// corporation keeps at least one pilot in every job (trade, industry,
+// planetary, security or piracy, sovereignty) and shares the rest by its
+// standing orders and dashboard priorities (playerBotCorpOrdersRuntime
+// jobTargets). The founding specialty no longer decides the mix; it only
+// seeded the corporation's first standing order. Nobody changes corporation.
 //
 // A pilot that takes up a new job gets that job's skill profile, the same way
 // a new pilot of that specialty is set up, and then works it like any other:
 // the director gives it that job's work and its ship ladder (a planetary
 // pilot turned security buys a combat hull). A few pilots change each pass,
-// only ones docked and between jobs, until each corporation has its mix.
+// only ones docked and between jobs, taken from the most over-staffed job,
+// until each corporation has its mix; small differences are left alone so an
+// hourly change of orders does not churn pilots.
 // EVEJS_PLAYER_BOTS_CORP_MIX=0 turns it off.
 
 const PASS_MS = 120_000;
 const CHANGES_PER_PASS = 20;
-
-// Share of a corporation's members wanted in each other job, by the
-// corporation's own specialty. Pirate corporations take no security pilots
-// and lawful ones take no pirates.
-const MIX = Object.freeze({
-  planetary: { security: 0.10, industry: 0.05, trade: 0.05 },
-  industry: { security: 0.10, planetary: 0.05, trade: 0.05 },
-  trade: { security: 0.10, industry: 0.05, planetary: 0.04 },
-  sovereignty: { security: 0.10, industry: 0.05, trade: 0.04 },
-  security: { industry: 0.05, trade: 0.05, planetary: 0.04 },
-  piracy: { industry: 0.05, trade: 0.05 },
-});
+const SPECIALTIES = Object.freeze(["trade", "industry", "planetary", "security", "piracy", "sovereignty"]);
+// Kept for callers that read it: the old fixed shares are gone.
+const MIX = Object.freeze({});
 
 function positive(value) {
   const number = Math.trunc(Number(value) || 0);
@@ -36,6 +29,10 @@ function positive(value) {
 
 function enabled() {
   return String(process.env.EVEJS_PLAYER_BOTS_CORP_MIX || "1").trim() !== "0";
+}
+
+function orders() {
+  return require("./playerBotCorpOrdersRuntime");
 }
 
 // Each managed bot corporation: its founding specialty and its bot members.
@@ -51,7 +48,7 @@ function corporationsOf(bots, getCorporation) {
   for (const [corporationID, members] of byCorporation) {
     const record = getCorporation(corporationID);
     const match = /^evejs-playerbots:([a-z]+)(?::|$)/.exec(String(record && record.foundingOperationID || ""));
-    if (!match || !MIX[match[1]] || record.deleted) continue;
+    if (!match || !SPECIALTIES.includes(match[1]) || record.deleted) continue;
     const counts = {};
     for (const bot of members) counts[bot.specialty] = (counts[bot.specialty] || 0) + 1;
     corporations.push({ corporationID, specialty: match[1], ceoID: positive(record.ceoID), members, counts, size: members.length });
@@ -59,18 +56,41 @@ function corporationsOf(bots, getCorporation) {
   return corporations;
 }
 
-// Jobs a corporation still wants filled, largest gap first.
-function wanted(corporation) {
-  return Object.entries(MIX[corporation.specialty] || {})
-    .map(([specialty, share]) => ({ specialty, gap: Math.round(corporation.size * share) - (corporation.counts[specialty] || 0) }))
-    .filter((entry) => entry.gap > 0)
-    .sort((left, right) => right.gap - left.gap || left.specialty.localeCompare(right.specialty));
+function targetsOf(corporation) {
+  if (!corporation.targets) {
+    try { corporation.targets = orders().jobTargets(corporation.corporationID, corporation.size, { specialty: corporation.specialty }); } catch (_) { corporation.targets = {}; }
+  }
+  return corporation.targets;
 }
 
-// A pilot that can take up another job now: one of the corporation's own
-// specialty, docked and between jobs, not the CEO or a founder, not paused.
+// A gap worth a change: one pilot in a small corporation, 3% in a big one.
+function tolerance(corporation) {
+  return Math.max(1, Math.round(corporation.size * 0.03));
+}
+
+// Jobs a corporation still wants filled, largest gap first. An empty job is
+// always filled, whatever the tolerance.
+function wanted(corporation) {
+  const targets = targetsOf(corporation);
+  return Object.entries(targets)
+    .map(([specialty, target]) => ({ specialty, gap: target - (corporation.counts[specialty] || 0), empty: target > 0 && !(corporation.counts[specialty] || 0) }))
+    .filter((entry) => entry.gap > 0 && (entry.empty || entry.gap >= tolerance(corporation)))
+    .sort((left, right) => Number(right.empty) - Number(left.empty) || right.gap - left.gap || left.specialty.localeCompare(right.specialty));
+}
+
+// How far over its target each job is (jobs with no target count in full).
+function surplus(corporation) {
+  const targets = targetsOf(corporation);
+  const out = {};
+  for (const [specialty, count] of Object.entries(corporation.counts)) out[specialty] = count - (targets[specialty] || 0);
+  return out;
+}
+
+// A pilot that can take up another job now: one from a job over its target,
+// docked and between jobs, not the CEO or a founder, not paused.
 function canChange(bot, corporation, isFree) {
-  return bot.specialty === corporation.specialty && !bot.founder && positive(bot.characterID) !== corporation.ceoID &&
+  const over = surplus(corporation);
+  return (over[bot.specialty] || 0) > 0 && !bot.founder && positive(bot.characterID) !== corporation.ceoID &&
     bot.status !== "paused" && bot.autonomyPaused !== true && !bot.wildfire && isFree(bot);
 }
 
@@ -122,8 +142,11 @@ function pass() {
     for (const entry of queue) {
       if (changes >= CHANGES_PER_PASS) break;
       if ((entry.done || 0) >= entry.gap) continue;
-      const pilot = entry.corporation.members.find((bot) => !taken.has(positive(bot.characterID)) &&
-        canChange(bot, entry.corporation, isFree));
+      const over = surplus(entry.corporation);
+      const pilot = entry.corporation.members
+        .filter((bot) => bot.specialty !== entry.specialty && !taken.has(positive(bot.characterID)))
+        .sort((left, right) => (over[right.specialty] || 0) - (over[left.specialty] || 0))
+        .find((bot) => canChange(bot, entry.corporation, isFree));
       if (!pilot) { entry.done = entry.gap; continue; }
       taken.add(positive(pilot.characterID));
       const result = runtime.setBotSpecialty(pilot.characterID, entry.specialty);
@@ -135,11 +158,15 @@ function pass() {
       try { deps.provisioning().reprofileForSpecialty({ ...pilot, ...result.bot }); } catch (error) {
         stats.lastError = `skills for ${pilot.characterName}: ${String(error.message || error).slice(0, 160)}`;
       }
+      const was = pilot.specialty;
+      entry.corporation.counts[was] = Math.max(0, (entry.corporation.counts[was] || 0) - 1);
+      entry.corporation.counts[entry.specialty] = (entry.corporation.counts[entry.specialty] || 0) + 1;
+      pilot.specialty = entry.specialty;
       entry.done = (entry.done || 0) + 1;
       changes += 1;
       stats.changes += 1;
       progressed = true;
-      deps.log().info(`[PlayerBots] ${pilot.characterName} of corporation ${entry.corporation.corporationID} takes up ${entry.specialty} work (was ${entry.corporation.specialty}).`);
+      deps.log().info(`[PlayerBots] ${pilot.characterName} of corporation ${entry.corporation.corporationID} takes up ${entry.specialty} work (was ${was}).`);
     }
     if (!progressed) break;
   }
@@ -171,7 +198,7 @@ module.exports = {
   pass,
   status,
   _testing: {
-    corporationsOf, wanted, canChange, stats,
+    corporationsOf, wanted, canChange, surplus, targetsOf, stats,
     setDeps: (next) => { deps = { ...defaultDeps(), ...next }; },
     resetDeps: () => { deps = defaultDeps(); },
   },

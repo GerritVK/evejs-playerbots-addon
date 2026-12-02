@@ -517,7 +517,10 @@ function buildSnapshot() {
     const ids = new Set([...out.map((bot) => bot.corporationID), ...corporations.map((row) => row.corporationID), ...gangs.map((gang) => positive(gang.corporationID))]);
     voices = require("./playerBotCorpVoiceRuntime").voicesFor(ids);
   } catch (_) { voices = {}; }
-  return { at: Date.now(), bots: out, players, corporations, gangs, capitals, voices };
+  // Standing orders of the bot corporations, for the brain's hourly review.
+  let orders = {};
+  try { orders = require("./playerBotCorpOrdersRuntime").ordersFor(corporations.map((row) => row.corporationID)); } catch (_) { orders = {}; }
+  return { at: Date.now(), bots: out, players, corporations, gangs, capitals, voices, orders };
 }
 
 // Calls the brain made for gangs and capitals near players (2 minutes).
@@ -552,6 +555,11 @@ function applyCommands(commands) {
     }
     if (command && command.type === "declare-war") {
       try { require("./playerBotGrievanceRuntime").markRivalWar(positive(command.corporationID), positive(command.targetCorporationID), "brain"); } catch (_) { /* refused */ }
+      state.stats.commands += 1;
+      continue;
+    }
+    if (command && command.type === "corp-orders" && Array.isArray(command.orders)) {
+      try { require("./playerBotCorpOrdersRuntime").applyBrainOrders(positive(command.corporationID), command.orders.map(String).slice(0, 3)); } catch (_) { /* refused */ }
       state.stats.commands += 1;
       continue;
     }
