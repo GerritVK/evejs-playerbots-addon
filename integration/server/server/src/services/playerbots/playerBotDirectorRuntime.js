@@ -1861,6 +1861,13 @@ function tryWorkKind(kind, bot, options, context) {
         if (!operations.hasRoleShipFit(bot, "security") || combatCoolingDown(operations.getOperation(bot.characterID))) return null;
         return { kind: "combat", mode: "security" };
       }
+      case "sovereignty": {
+        // Pilots of other jobs who fly a sovereignty fit help take the
+        // systems their corporation claimed on the Territory Map.
+        if (bot.specialty === "sovereignty" || !operations.hasRoleShipFit(bot, "sovereignty")) return null;
+        const objective = require("./playerBotSovereigntyRuntime").findClaimedObjective(bot);
+        return objective ? { kind: "sovereignty", objective } : null;
+      }
       default:
         return null;
     }
@@ -2272,7 +2279,14 @@ async function runDirectorInternal(bots = [], options = {}) {
   const capsuleRecoveryBatch = processCapsuleRecoveryCandidates(capsuleCandidates, {
     maximumStarts: MAX_CAPSULE_RECOVERIES_PER_PASS,
     canStart: (candidate) => candidate.hasActiveSlot || summary.active < capacityState.assignmentLimit,
-    startRecovery: (candidate) => operationRuntime.startCapsuleRecovery(candidate.bot.characterName, { autonomous: true }),
+    startRecovery: (candidate) => {
+      const recovery = operationRuntime.startCapsuleRecovery(candidate.bot.characterName, { autonomous: true });
+      // Recovery has to wait: the capsule still leaves space.
+      if ((!recovery || recovery.success !== true) && typeof operationRuntime.shelterCapsule === "function") {
+        try { if (operationRuntime.shelterCapsule(candidate.bot).success) summary.capsulesSheltered = (summary.capsulesSheltered || 0) + 1; } catch (_) { /* next pass */ }
+      }
+      return recovery;
+    },
     onStarted: (candidate, recovery) => {
       const { bot, hasActiveSlot } = candidate;
       const entry = { ...getBotDirectorAssignment(bot.characterID) };
@@ -2298,7 +2312,10 @@ async function runDirectorInternal(bots = [], options = {}) {
     if (humanControlledBotIDs.has(Number(bot.characterID))) continue;
     if (operationRuntime.hasActiveOperation(bot.characterID)) continue;
     const character = readSharedCharacterRecord(bot.characterID) || {};
-    if (Number(character.stationID || character.structureID) > 0 || Number(character.shipTypeID) === 670) continue;
+    // Capsules too: a pilot whose ship recovery is waiting (funds, skills, a
+    // market) must not float in space. It docks at the nearest station; a
+    // capsule with no station in its system flies home.
+    if (Number(character.stationID || character.structureID) > 0) continue;
     const systemID = Number(character.solarSystemID) || 0;
     if (!systemID) continue;
     const local = (require("../../space/worldData").getStationsForSystem(systemID) || [])[0];
@@ -2311,7 +2328,9 @@ async function runDirectorInternal(bots = [], options = {}) {
         const entry = { ...getBotDirectorAssignment(bot.characterID) };
         entry.cooldownUntil = 0;
         entry.lastAssignment = "relocate";
-        entry.lastMessage = `Was idle in space; docking at ${stationID} to take new work.`;
+        entry.lastMessage = Number(character.shipTypeID) === 670
+          ? `In a capsule in space; docking at ${stationID} to get a ship.`
+          : `Was idle in space; docking at ${stationID} to take new work.`;
         saveBotDirectorAssignment(bot.characterID, entry);
       }
     } catch (_) { /* next pass */ }

@@ -267,8 +267,10 @@ function pass(now = Date.now()) {
           try { deps.operations().startRelocation(bot.characterName, positive(depot.stationID)); } catch (_) { /* tried again next pass */ }
         }
       } else if (depot) {
-        defend(bot, depot, note, now);
+        const fighting = defend(bot, depot, note, now);
         tidy(bot, depot, note, now);
+        // The structure's own fit: weapons, defences, ammunition and services.
+        if (!fighting) { try { require("./playerBotStructureFitRuntime").pass(bot, depot, now); } catch (_) { /* next pass */ } }
       }
       propaganda(bot, note, now);
     } catch (error) {

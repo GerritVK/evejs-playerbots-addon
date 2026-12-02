@@ -182,6 +182,12 @@ function onLocalMessage(event) {
   state.lastPlayerChatBySystem.set(systemID, Date.now());
   if (state.lastPlayerChatBySystem.size > 2_000) state.lastPlayerChatBySystem.delete(state.lastPlayerChatBySystem.keys().next().value);
   notePlayerName(authorID, event.message, authorName);
+  // A call for security ("security", "under attack") brings the player's
+  // corporation's security pilots (playerBotSecurityCallRuntime).
+  try {
+    const call = require("./playerBotSecurityCallRuntime").onPlayerMessage({ authorCharacterID: authorID, message: event.message, systemID, botsInSystem, local: log.slice(0, -1) });
+    if (call && call.answered) { state.lastReplyBySystem.set(systemID, Date.now()); return; }
+  } catch (_) { /* answered as ordinary chat below */ }
   const candidates = botsInSystem(systemID);
   if (!candidates.length) { state.stats.noBots = (state.stats.noBots || 0) + 1; return; }
   const local = log.slice(0, -1);
@@ -230,6 +236,17 @@ function botsInSystem(systemID) {
 function onChannelMessage(event) {
   state.stats.rawChannel += 1;
   const roomName = String(event && event.roomName || "");
+  // Corp chat: a player's call for security is answered there too.
+  if (/^corp_\d+$/i.test(roomName)) {
+    try {
+      const entry = event.entry || event.record || {};
+      const authorID = positive(entry.characterID || entry.authorCharacterID || entry.senderID);
+      if (authorID && !require("./playerBotRuntime").getBotByCharacterID(authorID)) {
+        require("./playerBotSecurityCallRuntime").onPlayerMessage({ authorCharacterID: authorID, message: entry.message, botsInSystem });
+      }
+    } catch (_) { /* corp chat carries on */ }
+    return;
+  }
   const match = /^private_(\d+)_(\d+)$/i.exec(roomName);
   if (!match) return;
   const entry = event.entry || event.record || {};

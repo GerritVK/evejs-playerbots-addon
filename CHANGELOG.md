@@ -63,6 +63,27 @@ the Windows launcher package adds a fourth number for its own releases.
 - **Pick the brain's model by hand.** The Brain page can pin a model,
   overriding "fastest first" until you set it back to automatic. Test
   connection lists only the models that can use the bots' game tools.
+- **Capsules leave space.** A pilot in a capsule whose replacement has to
+  wait (funds, skills, a market) no longer floats where it died: it docks at
+  the nearest station, and a docked capsule boards a ship it already owns
+  there before buying one.
+- **Call for security.** A player who says "security", "under attack",
+  "tackled" or "need backup" in local or corp chat gets the security pilots
+  of their own corporation and alliance: those in space shoot what is on the
+  player or warp to them, one answers in chat, and a defence gang forms from
+  pilots nearby. Once a minute per player.
+- **Structures get a fit.** The HQ steward fits its headquarters structure
+  for what it is: launchers, point defence, a web, a scrambler, damage
+  upgrades and ammunition, plus services (citadels: market and cloning;
+  engineering complexes: manufacturing, research, invention; refineries:
+  reprocessing, moon drill, reactor). With GM assistance the parts are
+  issued; without it they go on the corporation's Industry queue and are
+  fitted when they arrive.
+- **Claimed systems first.** Systems a corporation claimed on the Territory
+  Map are always in range for its sovereignty pilots and take them first;
+  under an "Expand our borders" order they come before campaigns elsewhere
+  and take twice as many pilots, and pilots of other jobs who fly a
+  sovereignty fit help.
 - **Loading bars.** `RebuildPlayerbots.bat` and `FastRebuild.bat` show a
   bar while they run (image build steps, then the server starting), with the
   elapsed time; the full output still goes to the log.

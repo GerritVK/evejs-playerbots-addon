@@ -7344,6 +7344,11 @@ function startCapsuleRecovery(botQuery, options = {}) {
       message: `${bot.characterName}'s industry cycle is reconciling a job; capsule recovery will retry without interrupting production.` };
   }
 
+  // A ship already in the hangar where it is docked comes first.
+  if (!current || !ACTIVE_STATUSES.has(current.status)) {
+    const spare = boardSpareShip(bot);
+    if (spare.success) return { success: true, existing: true, boardedSpare: true, message: `${bot.characterName} boarded a spare ship (${spare.shipTypeID}) from its hangar.` };
+  }
   const role = ["security", "piracy", "sovereignty"].includes(bot.specialty)
     ? bot.specialty
     : "mining";
@@ -7396,6 +7401,63 @@ function startCapsuleRecovery(botQuery, options = {}) {
     saveOperation(recovery.operation);
   }
   return recovery;
+}
+
+// A docked pilot in a capsule boards a ship it already owns in this hangar
+// (an assembled hull first, the most valuable), before buying anything.
+// Returns { success, shipTypeID } or { success: false }.
+function boardSpareShip(bot) {
+  const character = getCharacterRecord(bot && bot.characterID) || {};
+  const stationID = normalizePositiveInteger(character.stationID || character.structureID);
+  if (!stationID || Number(character.shipTypeID) !== 670) return { success: false };
+  let hulls = [];
+  try {
+    const registry = require("../inventory/itemTypeRegistry");
+    hulls = require("./playerBotInventoryRuntime").listHangar(bot, stationID)
+      .map((item) => ({ item, type: registry.resolveItemByTypeID(Number(item.typeID)) || {} }))
+      .filter(({ item, type }) => Number(type.categoryID) === 6 && ![29, 31, 237].includes(Number(type.groupID)) && Number(item.typeID) !== 670)
+      .sort((left, right) => Number(right.item.singleton > 0) - Number(left.item.singleton > 0) ||
+        (Number(right.type.basePrice) || 0) - (Number(left.type.basePrice) || 0));
+  } catch (_) { hulls = []; }
+  for (const { item } of hulls.slice(0, 3)) {
+    const boarded = boardShip(bot, item);
+    if (boarded && !boarded.error) return { success: true, shipTypeID: Number(item.typeID) };
+  }
+  return { success: false };
+}
+
+// A capsule in space whose ship recovery has to wait (funds, skills, a
+// market) leaves the field: it drops unprotected work and docks at the
+// nearest station (its home when the system has none). At most every five
+// minutes a pilot. Combat, sovereignty and courier work run their own
+// withdrawal and are left to it.
+const capsuleShelterAt = new Map();
+function shelterCapsule(bot) {
+  const id = normalizePositiveInteger(bot && bot.characterID);
+  const character = getCharacterRecord(id) || {};
+  if (!id || Number(character.shipTypeID) !== 670 || normalizePositiveInteger(character.stationID || character.structureID)) return { success: false, reason: "not-a-capsule-in-space" };
+  if (Date.now() - Number(capsuleShelterAt.get(id) || 0) < 5 * 60_000) return { success: false, reason: "tried-recently" };
+  capsuleShelterAt.set(id, Date.now());
+  if (capsuleShelterAt.size > 5_000) capsuleShelterAt.delete(capsuleShelterAt.keys().next().value);
+  const current = getOperation(id);
+  if (current && ACTIVE_STATUSES.has(current.status)) {
+    if (current.kind === "relocate" || current.pending) return { success: false, reason: "already-moving" };
+    if (["combat", "sovereignty", "alliance-courier", "structure-deployment", "structure-procurement",
+      "structure-core-install", "structure-service-provision", "alliance-founding", "upgrade"].includes(current.kind)) {
+      return { success: false, reason: "protected-work" };
+    }
+    const stopped = stopOperation(bot.characterName);
+    if (!stopped.success) return { success: false, reason: "could-not-stop" };
+  }
+  const local = (worldData.getStationsForSystem(normalizePositiveInteger(character.solarSystemID)) || [])[0];
+  let stationID = normalizePositiveInteger(local && (local.stationID || local.itemID));
+  if (!stationID) {
+    try { stationID = normalizePositiveInteger(require("./playerBotEconomyRuntime").getHubStationIDForBot(bot)); } catch (_) { stationID = 0; }
+  }
+  if (!stationID) return { success: false, reason: "no-station" };
+  const result = startRelocation(bot.characterName, stationID);
+  if (result && result.success) record(result.operation, "In a capsule: docking to get out of harm's way and into a ship.");
+  return result || { success: false };
 }
 
 function pauseForCapacity(characterID, reason = "Playerbot work is queued to protect the game server.") {
@@ -8160,6 +8222,8 @@ module.exports = {
   archiveSupersededOperationRecord: archiveSupersededOperation,
   getDashboardOperationsForCharacters,
   boardShip,
+  boardSpareShip,
+  shelterCapsule,
   nextShipUpgrade,
   findUpgradeMarketStation,
   queueUpgradeForMarketCapacity,
