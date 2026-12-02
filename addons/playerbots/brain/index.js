@@ -532,10 +532,11 @@ async function corpStrategy(snapshot) {
   const corporations = (snapshot.corporations || [])
     .filter((corp) => now - Number(state.corpReviewedAt.get(Number(corp.corporationID)) || 0) >= CORP_REVIEW_MS)
     .slice(0, 100)
-    .map((corp) => ({ ...corp, orders: (snapshot.orders || {})[corp.corporationID] || [] }));
+    .map((corp) => ({ ...corp, orders: (snapshot.orders || {})[corp.corporationID] || [],
+      industry: (snapshot.industry || {})[corp.corporationID] || null }));
   for (const corp of corporations) state.corpReviewedAt.set(Number(corp.corporationID), now);
-  for (let index = 0; index < corporations.length; index += 20) {
-    const batch = corporations.slice(index, index + 20);
+  for (let index = 0; index < corporations.length; index += 10) {
+    const batch = corporations.slice(index, index + 10);
     const answer = await askJSON([
       "You run EVE Online corporations like player CEOs. For each corporation choose 2 to 4 priorities, most important first, and up to 3 standing orders.",
       `Priorities: ${PRIORITY_IDS.join(", ")}. A corporation under attack (hostile: true) should weigh security and patrols.`,
@@ -543,8 +544,9 @@ async function corpStrategy(snapshot) {
       "You may also declare war on a rival corporation (warOn: its id, from this list or the players' corporations) when it competes for space or trade or keeps killing your pilots, and say whether your capital ships should join fights near players (capitals: true or false). Leave them out when unsure.",
       "Corporations: " + JSON.stringify(batch),
       "Player corporations nearby: " + JSON.stringify([...new Set((snapshot.players || []).map((p) => p.corporationID))].slice(0, 30)),
-      'Answer JSON only: {"corporations":[{"id":123,"priorities":["economy","security"],"orders":["industry","defend"],"warOn":456,"capitals":false}]}',
-    ].join("\n"), 700);
+      "Industry pass: each corporation's industry shows what it has queued, what it still needs (needs: ships and modules its own pilots fly) and a priced shortlist of products. Queue up to 2 items to build (build: typeID and quantity, with a short why): what it needs first; when it needs nothing, the best products from its shortlist. Only typeIDs from its needs or products. Leave build empty when its queue already covers it.",
+      'Answer JSON only: {"corporations":[{"id":123,"priorities":["economy","security"],"orders":["industry","defend"],"build":[{"typeID":587,"quantity":5,"why":"replacement frigates"}],"warOn":456,"capitals":false}]}',
+    ].join("\n"), 1400);
     for (const corp of (answer && answer.corporations) || []) {
       if (Number(corp.warOn) > 0) {
         state.pending.push({ type: "declare-war", corporationID: Number(corp.id), targetCorporationID: Number(corp.warOn) });
@@ -552,6 +554,17 @@ async function corpStrategy(snapshot) {
       }
       if (typeof corp.capitals === "boolean") {
         state.pending.push({ type: "capital-commit", corporationID: Number(corp.id), commit: corp.capitals });
+      }
+      // Builds only from the corporation's own needs and shortlist.
+      const known = batch.find((row) => Number(row.corporationID) === Number(corp.id));
+      const allowed = new Set([...((known && known.industry && known.industry.needs) || []), ...((known && known.industry && known.industry.products) || [])].map((row) => Number(row.typeID)));
+      const build = (Array.isArray(corp.build) ? corp.build : [])
+        .filter((row) => row && allowed.has(Number(row.typeID)))
+        .slice(0, 2)
+        .map((row) => ({ typeID: Number(row.typeID), quantity: Math.max(1, Math.min(100, Math.trunc(Number(row.quantity) || 1))), why: String(row.why || "").slice(0, 120) }));
+      if (build.length) {
+        state.pending.push({ type: "corp-industry", corporationID: Number(corp.id), build });
+        remember(state.recentDecisions, { type: "corp-industry", corporationID: Number(corp.id), priorityIDs: build.map((row) => `${row.quantity}x${row.typeID}`) });
       }
       const orders = (Array.isArray(corp.orders) ? corp.orders : []).map(String).filter((id) => ORDER_IDS.includes(id)).slice(0, 3);
       if (orders.length) {

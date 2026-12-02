@@ -78,6 +78,14 @@ day or two for corporations to reach their new job mix.
   items come before anything else, bots build the whole tree, raw materials
   are delivered or bought with corp funds, and the finished items stay in
   the corporation hangar at headquarters (Industry) and are never sold.
+  Items are picked from dropdowns (category, group, item: everything with a
+  blueprint or reaction), or a whole corporation fit is queued at once (hull,
+  modules and drones). Player corporations can queue too: their bot members
+  build it with the corporation's wallet and hangars. The brain's hourly
+  review queues what a bot corporation needs (its pilots' ships and
+  modules), or profitable products from a priced shortlist when it needs
+  nothing: two items a pass at most, five of its own open, never touching
+  what you queued.
 
 For the love of the Emperor, please open an issue on the linked GitHub if
 something is not working as intended, rather than reporting it in Discord.

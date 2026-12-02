@@ -520,7 +520,17 @@ function buildSnapshot() {
   // Standing orders of the bot corporations, for the brain's hourly review.
   let orders = {};
   try { orders = require("./playerBotCorpOrdersRuntime").ordersFor(corporations.map((row) => row.corporationID)); } catch (_) { orders = {}; }
-  return { at: Date.now(), bots: out, players, corporations, gangs, capitals, voices, orders };
+  // Industry for the brain's hourly pass: what each bot corporation has
+  // queued, still needs, and a priced shortlist of products.
+  let industry = {};
+  try {
+    const chains = require("./playerBotIndustryChainRuntime");
+    for (const row of corporations.slice(0, 200)) {
+      const view = chains.brainView(row.corporationID);
+      if (view) industry[row.corporationID] = view;
+    }
+  } catch (_) { industry = {}; }
+  return { at: Date.now(), bots: out, players, corporations, gangs, capitals, voices, orders, industry };
 }
 
 // Calls the brain made for gangs and capitals near players (2 minutes).
@@ -555,6 +565,11 @@ function applyCommands(commands) {
     }
     if (command && command.type === "declare-war") {
       try { require("./playerBotGrievanceRuntime").markRivalWar(positive(command.corporationID), positive(command.targetCorporationID), "brain"); } catch (_) { /* refused */ }
+      state.stats.commands += 1;
+      continue;
+    }
+    if (command && command.type === "corp-industry" && Array.isArray(command.build)) {
+      try { require("./playerBotIndustryChainRuntime").brainQueue(positive(command.corporationID), command.build); } catch (_) { /* refused */ }
       state.stats.commands += 1;
       continue;
     }

@@ -16,6 +16,24 @@ const STATUS = { queued: "waiting for a builder", claimed: "being prepared", run
 
 let selected = 0;
 let ctxRef = null;
+let catalog = null; // { categories: [{ id, name, groups: [{ id, name, items: [{ typeID, name }] }] }] }
+const pick = { category: 0, group: 0, typeID: 0 };
+
+async function loadCatalog() {
+  if (catalog) return catalog;
+  try { catalog = await getJSON("/api/industry-catalog"); } catch (_) { catalog = { categories: [] }; }
+  return catalog;
+}
+
+function pickerHtml() {
+  const categories = (catalog && catalog.categories) || [];
+  const category = categories.find((entry) => entry.id === pick.category) || null;
+  const group = category ? category.groups.find((entry) => entry.id === pick.group) || null : null;
+  const option = (value, label, current) => `<option value="${value}"${value === current ? " selected" : ""}>${esc(label)}</option>`;
+  return `<select class="field" data-pick="category" aria-label="Category"><option value="0">Category…</option>${categories.map((entry) => option(entry.id, entry.name, pick.category)).join("")}</select>
+    <select class="field" data-pick="group" aria-label="Group"${category ? "" : " disabled"}><option value="0">Group…</option>${category ? category.groups.map((entry) => option(entry.id, entry.name, pick.group)).join("") : ""}</select>
+    <select class="field" data-pick="item" aria-label="Item"${group ? "" : " disabled"}><option value="0">Item…</option>${group ? group.items.map((entry) => option(entry.typeID, entry.name, pick.typeID)).join("") : ""}</select>`;
+}
 
 function corporations(store) {
   const list = ((store.summary && store.summary.corporations) || []).filter((corp) => corp.botCount > 0);
@@ -25,20 +43,28 @@ function corporations(store) {
 function queueHtml(industry) {
   const queue = industry.queue || [];
   const rows = queue.map((entry, index) => `<tr>
-      <td>${index + 1}</td><td>${esc(entry.name)}</td><td>${num(entry.quantity)}</td>
+      <td>${index + 1}</td><td>${esc(entry.name)}${entry.fit ? ` <span class="muted small">(${esc(entry.fit)})</span>` : ""}${entry.setBy === "brain" ? ` <span class="muted small" title="${esc(entry.why || "")}">· the brain</span>` : ""}</td><td>${num(entry.quantity)}</td>
       <td>${num(entry.built || 0)}${entry.baseline ? ` <span class="muted small">(+${num(entry.baseline)} held before)</span>` : ""}</td><td>${esc(STATUS[entry.status] || entry.status)}</td>
       <td class="actions">
         <button class="btn ghost small" type="button" data-queue="up" data-id="${entry.id}" ${index === 0 ? "disabled" : ""} title="Earlier">↑</button>
         <button class="btn ghost small" type="button" data-queue="down" data-id="${entry.id}" ${index === queue.length - 1 ? "disabled" : ""} title="Later">↓</button>
         <button class="btn ghost small" type="button" data-queue="remove" data-id="${entry.id}">${icon("trash")}<span>Remove</span></button>
       </td></tr>`);
+  const fits = industry.fits || [];
   return `<form class="subform" id="industry-add">
-      <input class="field" name="item" placeholder="Item name or type ID, e.g. Drake or Hobgoblin I" required>
-      <input class="field" name="quantity" type="number" min="1" max="100000" value="1" required style="max-width:8rem">
+      <span id="industry-picker">${pickerHtml()}</span>
+      <input class="field" name="quantity" type="number" min="1" max="100000" value="1" required style="max-width:8rem" aria-label="Quantity">
       <button class="btn primary" type="submit">${icon("plus")}<span>Add to queue</span></button>
+    </form>
+    ${fits.length ? `<form class="subform" id="industry-fit">
+      <select class="field" name="fitKey" aria-label="Corporation fit">${fits.map((fit) => `<option value="${esc(fit.key)}">${esc(fit.name)} (${esc(fit.hullName)}, ${esc(fit.role)}, ${num(fit.items)} items)</option>`).join("")}</select>
+      <input class="field" name="quantity" type="number" min="1" max="50" value="1" required style="max-width:6rem" aria-label="Copies">
+      <button class="btn ghost" type="submit">${icon("ship")}<span>Queue whole fit</span></button>
+    </form>` : ""}
+    <div class="subform">
       ${queue.some((entry) => entry.status === "done") ? `<button class="btn ghost" type="button" data-queue="clear-done">Clear finished</button>` : ""}
       ${queue.length ? `<button class="btn ghost" type="button" data-queue="clear">Clear queue</button>` : ""}
-    </form>
+    </div>
     ${queue.length ? table(["#", "Item", "Wanted", "Built", "State", ""], rows)
       : `<p class="muted mt-4">Nothing queued. The corporation builds for its own pilots' ships and for profit until you add something.</p>`}
     <p class="muted small mt-4">At most ${num(industry.maxQueue || 20)} open items. Queued items come first, top to bottom; finished items stay in the corporation hangar at headquarters (Industry) and are never sold. What the hangar already held when you queued an item is not counted: the queue builds new ones.</p>`;
@@ -46,7 +72,8 @@ function queueHtml(industry) {
 
 function verdictFor(industry, corp) {
   if (!industry || !industry.enabled) return verdict("idle", "Industry chains are off", "EVEJS_PLAYER_BOTS_INDUSTRY_CHAINS=0 on this server.");
-  if (!industry.botRun) return verdict("idle", "A player corporation", "Its players run its industry; bots in it do not build for it.");
+  if (!industry.botRun && !industry.botMembers) return verdict("idle", "A player corporation without bot members", "Its queue is a list only: no bots are in it to build.");
+  if (!industry.botRun && !(industry.queue || []).some((entry) => entry.status !== "done")) return verdict("idle", "A player corporation", `Its ${num(industry.botMembers)} bot member(s) build what you queue here, with its wallet and hangars.`);
   if (!industry.plannedAt) return verdict("warn", "No plan yet", "The corporation needs an office at its headquarters before it plans. Its CEO rents one when docked there.");
   const running = (industry.counts.running || 0) + (industry.counts.claimed || 0);
   const queued = industry.counts.queued || 0;
@@ -70,7 +97,7 @@ async function draw(fresh = false) {
     $("view").innerHTML = `${head}${emptyState("briefcase", "No corporations yet", "Corporations appear once bots join them.")}`;
     return;
   }
-  const detail = await getJSON(`/api/corporation?corporationID=${selected}`);
+  const [detail] = await Promise.all([getJSON(`/api/corporation?corporationID=${selected}`), loadCatalog()]);
   const industry = detail.industry || { enabled: false, queue: [], jobs: [], counts: {}, targets: [], raw: [], buy: [], history: [], sold: [] };
   const jobRows = (industry.jobs || []).filter((job) => job.status !== "done" || prefs().developer).slice(0, 80).map((job) =>
     `<tr><td>${esc(job.name)}</td><td>${esc(job.activity)}</td><td>${num(job.runs)}</td><td>${num(job.units)}</td><td>${esc(STATUS[job.status] || job.status)}</td><td>${esc(job.targetName)}${job.reason ? ` <span class="muted small">(${esc(job.reason)})</span>` : ""}</td></tr>`);
@@ -83,7 +110,11 @@ async function draw(fresh = false) {
       ${stat("Builders", num(industry.builders || 0), "active in the last 10 minutes", "", "users")}
       ${stat("Queue", num((industry.queue || []).filter((entry) => entry.status !== "done").length), `${num((industry.queue || []).filter((entry) => entry.status === "done").length)} finished`, "", "cargo")}
     </div>
-    ${industry.botRun ? panel("cargo", "Build queue", "Items this corporation builds before anything else.", queueHtml(industry), "industry-queue") : ""}
+    ${panel("cargo", "Build queue", industry.botRun ? "Items this corporation builds before anything else. The brain adds what the corporation needs, or profitable products when it needs nothing, once an hour." : "Items this player corporation's bot members build, with its wallet and hangars.", queueHtml(industry), "industry-queue")}
+    ${industry.botRun ? `<div class="grid-2 top">
+      ${panel("users", "Needed", "Ships and modules its own pilots fly, still to build.", (industry.needs || []).length ? table(["Item", "Units"], industry.needs.map((row) => `<tr><td>${esc(row.name)}</td><td>${num(row.units)}</td></tr>`)) : `<p class="muted">Nothing needed.</p>`)}
+      ${panel("target", "Profitable products", "The brain picks from these when nothing is needed.", (industry.shortlist || []).length ? table(["Item", "Margin", "Unit cost"], industry.shortlist.map((row) => `<tr><td>${esc(row.name)}</td><td>${Math.round((row.margin || 0) * 100)}%</td><td>${num(row.unitCost)}</td></tr>`)) : `<p class="muted">Not priced yet.</p>`)}
+    </div>` : ""}
     ${panel("target", "Targets", "What the current plan builds and why: queue, doctrine (members' ships) or profit.",
       (industry.targets || []).length ? table(["Item", "Units", "Why", "Jobs"], industry.targets.map((target) =>
         `<tr><td>${esc(target.name)}</td><td>${num(target.units)}</td><td>${esc(target.reason)}</td><td>${num(target.jobs || 0)}</td></tr>`)) : `<p class="muted">No targets.</p>`)}
@@ -117,10 +148,28 @@ function wire() {
   const pick = $("industry-corp");
   if (pick) pick.addEventListener("change", () => { selected = Number(pick.value) || 0; try { setPref("industryCorp", selected); } catch (_) { /* per-viewer only */ } void draw(true); });
   const form = $("industry-add");
-  if (form) form.addEventListener("submit", (event) => {
+  if (form) {
+    form.addEventListener("change", (event) => {
+      const kind = event.target.dataset.pick;
+      if (!kind) return;
+      const value = Number(event.target.value) || 0;
+      if (kind === "category") { pick.category = value; pick.group = 0; pick.typeID = 0; }
+      if (kind === "group") { pick.group = value; pick.typeID = 0; }
+      if (kind === "item") { pick.typeID = value; return; }
+      $("industry-picker").innerHTML = pickerHtml();
+    });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!pick.typeID) return toast("Choose a category, a group and an item.", "bad");
+      const data = Object.fromEntries(new FormData(form).entries());
+      void run("industry-queue-add", { item: String(pick.typeID), quantity: Number(data.quantity) || 1 });
+    });
+  }
+  const fitForm = $("industry-fit");
+  if (fitForm) fitForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    const data = Object.fromEntries(new FormData(form).entries());
-    void run("industry-queue-add", { item: String(data.item || "").trim(), quantity: Number(data.quantity) || 1 });
+    const data = Object.fromEntries(new FormData(fitForm).entries());
+    void run("industry-queue-fit", { fitKey: String(data.fitKey || ""), quantity: Number(data.quantity) || 1 });
   });
   const queue = $("industry-queue");
   if (queue) queue.addEventListener("click", (event) => {

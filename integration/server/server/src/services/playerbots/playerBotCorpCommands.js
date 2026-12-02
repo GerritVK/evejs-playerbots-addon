@@ -1311,7 +1311,7 @@ function selectBots(corporationID, characterIDs) {
 
 const DASHBOARD_ACTIONS = new Set(["recall", "work", "cancel", "hq-set", "hq-clear", "deposit", "pause", "resume",
   "ships-set", "ships-clear", "voice-set", "voice-clear", "voice-forget", "voice-roll", "voices-fill", "orders-set", "orders-clear",
-  "industry-queue-add", "industry-queue-remove", "industry-queue-move", "industry-queue-clear"]);
+  "industry-queue-add", "industry-queue-fit", "industry-queue-remove", "industry-queue-move", "industry-queue-clear"]);
 
 // A rolled guide for a bot corporation, from its name (playerBotCorpVoiceRollRuntime).
 function rollCorporationVoice(corporationID, roll, options = {}) {
@@ -1384,6 +1384,7 @@ function runCorporationCommand(corporationID, action, args = {}) {
   if (name.startsWith("industry-queue-")) {
     const chains = require("./playerBotIndustryChainRuntime");
     const result = name === "industry-queue-add" ? chains.queueAdd(id, args.item, args.quantity)
+      : name === "industry-queue-fit" ? chains.queueAddFit(id, args.fitKey, args.quantity)
       : name === "industry-queue-remove" ? chains.queueRemove(id, args.entryID)
         : name === "industry-queue-move" ? chains.queueMove(id, args.entryID, args.direction)
           : chains.queueClear(id, args.onlyDone === true);

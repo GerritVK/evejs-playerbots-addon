@@ -51,7 +51,28 @@ test("items are queued by name or type ID; raw materials and unknown names are r
 
 test("the plan puts the queue first and never sells queued builds", () => {
   const source = fs.readFileSync(file, "utf8");
-  assert.match(source, /const targets = \[\.\.\.queued, \.\.\.doctrineTargets\(corp, members\)\]/);
+  assert.match(source, /const targets = botRun \? \[\.\.\.queued, \.\.\.doctrineTargets\(corp, members\)\] : \[\.\.\.queued\];/);
   assert.match(source, /if \(target\.reason === "queue"\) continue;/);
   assert.match(source, /const wanted = Number\(entry\.baseline \|\| 0\) \+ entry\.quantity;/, "stock already held is not counted");
+});
+
+test("the catalog groups buildable items by category and group; the brain queues at most two of its own picks", () => {
+  const restore = setup();
+  const d = chains._testing.deps;
+  const savedCorps = d.corporations;
+  const savedBots = d.bots;
+  d.corporations = () => ({ getCorporationRecord: () => ({ isNPC: false, ceoID: 1 }) });
+  d.bots = () => ({ hasBotProfile: () => true, listBots: () => [], getPlanningRoster: () => [] });
+  try {
+    const types = { 24698: { typeID: 24698, name: "Drake", categoryID: 6, groupID: 419, groupName: "Combat Battlecruiser" } };
+    d.registry = () => ({ resolveItemByTypeID: (id) => types[id] || { typeID: id, name: `T${id}`, categoryID: 7, groupID: 1, groupName: "G" }, resolveItemByName: () => ({ success: false }) });
+    d.graph = () => ({ getServerGraph: () => ({ producers: new Map([[24698, { productTypeID: 24698 }], [2, { productTypeID: 2 }], [3, { productTypeID: 3 }], [4, { productTypeID: 4 }]]) }) });
+    const catalog = chains.buildCatalog();
+    const ships = catalog.categories.find((category) => category.name === "Ships");
+    assert.equal(ships.groups[0].name, "Combat Battlecruiser");
+    assert.equal(ships.groups[0].items[0].name, "Drake");
+    const result = chains.brainQueue(9, [{ typeID: 2, quantity: 3 }, { typeID: 3, quantity: 1 }, { typeID: 4, quantity: 1 }]);
+    assert.equal(result.added, 2);
+    assert.ok(chains.getQueue(9).every((entry) => entry.setBy === "brain"));
+  } finally { d.corporations = savedCorps; d.bots = savedBots; restore(); }
 });
