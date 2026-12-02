@@ -159,7 +159,7 @@ function note(plan, message) {
 // put up for sale. An entry is done once the hangar holds its quantity.
 
 const QUEUE_PREFIX = "_playerBotIndustryQueue_";
-const MAX_QUEUE = 40;
+const MAX_QUEUE = 120;
 const MAX_QUEUE_UNITS = 100_000;
 const queues = new Map(); // corporationID -> { entries, nextID }
 
@@ -302,7 +302,7 @@ const CATEGORY_NAMES = Object.freeze({
 function buildCatalog() {
   let graph = null;
   try { graph = deps.graph().getServerGraph(); } catch (_) { graph = null; }
-  if (!graph || !graph.producers) return { categories: [] };
+  if (!graph || !graph.producers) return { categories: [], fits: [] };
   if (memory.catalog && memory.catalogGraph === graph) return memory.catalog;
   const tree = new Map(); // categoryID -> { name, groups: Map(groupID -> { name, items: [] }) }
   for (const producer of graph.producers.values()) {
@@ -316,7 +316,10 @@ function buildCatalog() {
     category.groups.get(groupID).items.push({ typeID: positive(type.typeID), name: String(type.name || "") });
   }
   const byName = (a, b) => a.name.localeCompare(b.name);
+  let fits = [];
+  try { fits = require("./playerBotFitCatalogRuntime").listFits(); } catch (_) { fits = []; }
   memory.catalog = {
+    fits,
     categories: [...tree.values()].sort(byName).map((category) => ({
       id: category.id, name: category.name,
       groups: [...category.groups.values()].sort(byName).map((group) => ({ id: group.id, name: group.name, items: group.items.sort(byName) })),
@@ -351,11 +354,29 @@ function corpFits(corporationID) {
 
 // A whole corporation fit: the hull and every module and drone, times count.
 function queueAddFit(corporationID, fitKey, count) {
-  const fit = corpFits(corporationID).find((entry) => entry.key === String(fitKey || ""));
-  if (!fit) return { success: false, message: "That fit is not flown in this corporation any more." };
+  const key = String(fitKey || "");
+  const catalogIndex = /^catalog:(\d+)$/.exec(key);
+  let fit = null;
+  if (catalogIndex) {
+    try { fit = require("./playerBotFitCatalogRuntime").fitParts(Number(catalogIndex[1])); } catch (_) { fit = null; }
+    if (!fit) return { success: false, message: "That community fit could not be read." };
+  } else {
+    fit = corpFits(corporationID).find((entry) => entry.key === key);
+    if (!fit) return { success: false, message: "That fit is not flown in this corporation any more." };
+  }
   const copies = Math.max(1, Math.min(50, Math.trunc(Number(count) || 1)));
   const wanted = new Map();
   for (const typeID of [fit.hullTypeID, ...fit.moduleTypeIDs, ...fit.droneTypeIDs]) wanted.set(typeID, (wanted.get(typeID) || 0) + copies);
+  // Charges the fit was flown with, when they can be built.
+  for (const charge of fit.charges || []) {
+    const type = deps.registry().resolveItemByTypeID(charge.typeID) || {};
+    if (Number(type.categoryID) === 8) wanted.set(charge.typeID, (wanted.get(charge.typeID) || 0) + charge.quantity * copies);
+  }
+  // One fit may be 20 or more items: the queue makes room for it.
+  const openNow = readQueue(corporationID).entries.filter((entry) => entry.status !== "done").length;
+  if (openNow + wanted.size > MAX_QUEUE) {
+    return { success: false, message: `This fit needs ${wanted.size} queue places and ${MAX_QUEUE - openNow} are free (of ${MAX_QUEUE}). Clear finished or older items first.` };
+  }
   const added = [];
   const skipped = [];
   for (const [typeID, quantity] of wanted) {
@@ -442,7 +463,7 @@ function queueOnlyCorp(corporationID) {
   const id = positive(corporationID);
   if (!id || isBotRun(id)) return false;
   const corporation = deps.corporations().getCorporationRecord(id);
-  if (!corporation || corporation.deleted || corporation.isNPC !== false) return false;
+  if (!corporation || corporation.deleted || corporation.isNPC === true) return false;
   return readQueue(id).entries.some((entry) => entry.status !== "done") && botMemberCount(id) > 0;
 }
 
@@ -761,7 +782,13 @@ function wantsDelivery(corporationID, operationKind) {
 
 function hasWork(corporationID) {
   if (!enabled()) return false;
-  const plan = planCorporation(corporationID);
+  let plan = null;
+  try { plan = planCorporation(corporationID); } catch (error) {
+    memory.planErrors = memory.planErrors || new Map();
+    memory.planErrors.set(positive(corporationID), String(error && (error.stack || error.message) || error).split("\n").slice(0, 2).join(" ").slice(0, 240));
+    memory.noPlan.set(positive(corporationID), Date.now() + IDLE_REPLAN_MS);
+    return false;
+  }
   return Boolean(plan && plan.jobs.some((job) => job.status === "queued"));
 }
 
@@ -1469,10 +1496,43 @@ function describe(corporationID) {
   return `Industry plan for ${plan.corporationID} at ${plan.hubStationID}: ${plan.targets.length} target(s); jobs ${JSON.stringify(counts)}; planned ${plan.plannedAt}.`;
 }
 
+// Why a corporation has no plan, in plain words ("" when nothing is wrong).
+function planProblem(corporationID) {
+  const id = positive(corporationID);
+  try {
+    if (!enabled()) return "Industry chains are off on this server.";
+    const botRun = isBotRun(id);
+    if (!botRun) {
+      if (!botMemberCount(id)) return "No bots are members of this corporation, so nobody can build for it.";
+      if (!readQueue(id).entries.some((entry) => entry.status !== "done")) return "";
+    }
+    const hub = headquarters(id);
+    if (!hub) return "The corporation has no usable headquarters. Set one on the Corporations page.";
+    if (!officeLocationID(id, hub)) {
+      const offices = deps.corpRuntime().getCorporationOffices(id) || [];
+      const list = Array.isArray(offices) ? offices : Object.values(offices);
+      const elsewhere = list.filter((office) => office && !office.impounded).map((office) => positive(office.stationID)).filter(Boolean);
+      return `It has no office at its headquarters (${hub})${elsewhere.length ? `; its offices are at ${elsewhere.slice(0, 4).join(", ")}. Set the headquarters to one of those on the Corporations page, or rent an office at the headquarters` : ". Rent one there (a bot CEO does it when docked there)"}.`;
+    }
+  } catch (error) { return `The plan could not be checked: ${String(error && error.message || error).slice(0, 120)}`; }
+  return "";
+}
+
 // Everything the Industry tab shows for one corporation.
 function overview(corporationID) {
   const id = positive(corporationID);
-  const plan = getPlan(id);
+  // A corporation with work waiting and no plan is planned now instead of
+  // when a pilot next asks for work.
+  let plan = getPlan(id);
+  if (!plan || (memory.replanSoon && memory.replanSoon.has(id))) {
+    try {
+      plan = planCorporation(id) || plan;
+      if (memory.planErrors) memory.planErrors.delete(id);
+    } catch (error) {
+      memory.planErrors = memory.planErrors || new Map();
+      memory.planErrors.set(id, String(error && (error.stack || error.message) || error).split("\n").slice(0, 2).join(" ").slice(0, 240));
+    }
+  }
   const label = (typeID) => typeLabel(typeID);
   const jobs = ((plan && plan.jobs) || []).slice(0, 200).map((job) => ({
     id: job.id, status: job.status, activity: job.activity || "manufacturing", typeID: positive(job.productTypeID || job.typeID),
@@ -1501,6 +1561,7 @@ function overview(corporationID) {
     builders: activeBuilders(id),
     queue: getQueue(id),
     maxQueue: MAX_QUEUE,
+    problem: plan ? "" : ((memory.planErrors && memory.planErrors.get(id)) ? `Planning failed: ${memory.planErrors.get(id)}` : planProblem(id)),
     canBuild: canBuild(id) || (!botRun && botMemberCount(id) > 0),
     botMembers: botMemberCount(id),
     fits: corpFits(id).map((fit) => ({ key: fit.key, name: fit.name, hullName: fit.hullName, role: fit.role, items: 1 + fit.moduleTypeIDs.length + fit.droneTypeIDs.length })),

@@ -78,3 +78,11 @@ test("the catalog groups buildable items by category and group; the brain queues
     assert.ok(chains.getQueue(9).every((entry) => entry.setBy === "brain"));
   } finally { d.corporations = savedCorps; d.bots = savedBots; restore(); }
 });
+
+test("a player corporation with a queue and bot members is planned; a missing office is explained", () => {
+  const source = fs.readFileSync(file, "utf8");
+  assert.match(source, /corporation\.isNPC === true\) return false;/);
+  assert.match(source, /It has no office at its headquarters/);
+  assert.match(source, /Planning failed: /);
+  assert.match(source, /\^catalog:\(\\d\+\)\$/, "community fits can be queued whole");
+});

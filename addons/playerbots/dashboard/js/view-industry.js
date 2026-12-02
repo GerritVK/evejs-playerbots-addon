@@ -32,6 +32,32 @@ async function loadCatalog() {
   return catalog;
 }
 
+// Fits: ship class > hull > fit. The first class lists the fits this
+// corporation's pilots fly now; the rest is every hull with a community fit.
+const fitPick = { group: "", hull: 0, key: "" };
+let corpFitList = [];
+function fitGroups() {
+  const groups = [];
+  if (corpFitList.length) {
+    const hulls = new Map();
+    for (const fit of corpFitList) {
+      if (!hulls.has(fit.hullName)) hulls.set(fit.hullName, { typeID: fit.hullName, name: fit.hullName, fits: [] });
+      hulls.get(fit.hullName).fits.push({ key: fit.key, name: `${fit.name} (${fit.role})` });
+    }
+    groups.push({ name: "Flown by this corporation", hulls: [...hulls.values()] });
+  }
+  return [...groups, ...((catalog && catalog.fits) || [])];
+}
+function fitPickerHtml() {
+  const groups = fitGroups();
+  const group = groups.find((entry) => entry.name === fitPick.group) || null;
+  const hull = group ? group.hulls.find((entry) => String(entry.typeID) === String(fitPick.hull)) || null : null;
+  const option = (value, label, current) => `<option value="${esc(value)}"${String(value) === String(current) ? " selected" : ""}>${esc(label)}</option>`;
+  return `<select class="field" data-fit="group" aria-label="Ship class"><option value="">Ship class…</option>${groups.map((entry) => option(entry.name, entry.name, fitPick.group)).join("")}</select>
+    <select class="field" data-fit="hull" aria-label="Ship"${group ? "" : " disabled"}><option value="0">Ship…</option>${group ? group.hulls.map((entry) => option(entry.typeID, entry.name, fitPick.hull)).join("") : ""}</select>
+    <select class="field" data-fit="key" aria-label="Fit"${hull ? "" : " disabled"}><option value="">Fit…</option>${hull ? hull.fits.map((entry) => option(entry.key, entry.name, fitPick.key)).join("") : ""}</select>`;
+}
+
 function pickerHtml() {
   const categories = (catalog && catalog.categories) || [];
   const category = categories.find((entry) => entry.id === pick.category) || null;
@@ -57,17 +83,17 @@ function queueHtml(industry) {
         <button class="btn ghost small" type="button" data-queue="down" data-id="${entry.id}" ${index === queue.length - 1 ? "disabled" : ""} title="Later">↓</button>
         <button class="btn ghost small" type="button" data-queue="remove" data-id="${entry.id}">${icon("trash")}<span>Remove</span></button>
       </td></tr>`);
-  const fits = industry.fits || [];
+  corpFitList = industry.fits || [];
   return `<form class="subform" id="industry-add">
       <span id="industry-picker">${pickerHtml()}</span>
       <input class="field" name="quantity" type="number" min="1" max="100000" value="1" required style="max-width:8rem" aria-label="Quantity">
       <button class="btn primary" type="submit">${icon("plus")}<span>Add to queue</span></button>
     </form>
-    ${fits.length ? `<form class="subform" id="industry-fit">
-      <select class="field" name="fitKey" aria-label="Corporation fit">${fits.map((fit) => `<option value="${esc(fit.key)}">${esc(fit.name)} (${esc(fit.hullName)}, ${esc(fit.role)}, ${num(fit.items)} items)</option>`).join("")}</select>
+    <form class="subform" id="industry-fit">
+      <span id="industry-fit-picker">${fitPickerHtml()}</span>
       <input class="field" name="quantity" type="number" min="1" max="50" value="1" required style="max-width:6rem" aria-label="Copies">
       <button class="btn ghost" type="submit">${icon("ship")}<span>Queue whole fit</span></button>
-    </form>` : ""}
+    </form>
     <div class="subform">
       ${queue.some((entry) => entry.status === "done") ? `<button class="btn ghost" type="button" data-queue="clear-done">Clear finished</button>` : ""}
       ${queue.length ? `<button class="btn ghost" type="button" data-queue="clear">Clear queue</button>` : ""}
@@ -81,7 +107,7 @@ function verdictFor(industry, corp) {
   if (!industry || !industry.enabled) return verdict("idle", "Industry chains are off", "EVEJS_PLAYER_BOTS_INDUSTRY_CHAINS=0 on this server.");
   if (!industry.botRun && !industry.botMembers) return verdict("idle", "A player corporation without bot members", "Its queue is a list only: no bots are in it to build.");
   if (!industry.botRun && !(industry.queue || []).some((entry) => entry.status !== "done")) return verdict("idle", "A player corporation", `Its ${num(industry.botMembers)} bot member(s) build what you queue here, with its wallet and hangars.`);
-  if (!industry.plannedAt) return verdict("warn", "No plan yet", "The corporation needs an office at its headquarters before it plans. Its CEO rents one when docked there.");
+  if (!industry.plannedAt) return verdict("warn", "No plan yet", industry.problem || "The plan is being worked out; this page shows it within a minute.");
   const running = (industry.counts.running || 0) + (industry.counts.claimed || 0);
   const queued = industry.counts.queued || 0;
   const open = (industry.queue || []).filter((entry) => entry.status !== "done").length;
@@ -160,7 +186,7 @@ function wire() {
   // Named apart from the module's item pick: a local "pick" here hid it, so
   // the category dropdown wrote onto this select and never moved on.
   const corpSelect = $("industry-corp");
-  if (corpSelect) corpSelect.addEventListener("change", () => { selected = Number(corpSelect.value) || 0; pick.category = 0; pick.group = 0; pick.typeID = 0; try { setPref("industryCorp", selected); } catch (_) { /* per-viewer only */ } void draw(true); });
+  if (corpSelect) corpSelect.addEventListener("change", () => { selected = Number(corpSelect.value) || 0; pick.category = 0; pick.group = 0; pick.typeID = 0; fitPick.group = ""; fitPick.hull = 0; fitPick.key = ""; try { setPref("industryCorp", selected); } catch (_) { /* per-viewer only */ } void draw(true); });
   const form = $("industry-add");
   if (form) {
     form.addEventListener("change", (event) => {
@@ -180,11 +206,22 @@ function wire() {
     });
   }
   const fitForm = $("industry-fit");
-  if (fitForm) fitForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const data = Object.fromEntries(new FormData(fitForm).entries());
-    void run("industry-queue-fit", { fitKey: String(data.fitKey || ""), quantity: Number(data.quantity) || 1 });
-  });
+  if (fitForm) {
+    fitForm.addEventListener("change", (event) => {
+      const kind = event.target.dataset.fit;
+      if (!kind) return;
+      if (kind === "group") { fitPick.group = event.target.value; fitPick.hull = 0; fitPick.key = ""; }
+      if (kind === "hull") { fitPick.hull = event.target.value; fitPick.key = ""; }
+      if (kind === "key") { fitPick.key = event.target.value; return; }
+      $("industry-fit-picker").innerHTML = fitPickerHtml();
+    });
+    fitForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!fitPick.key) return toast("Choose a ship class, a ship and a fit.", "bad");
+      const data = Object.fromEntries(new FormData(fitForm).entries());
+      void run("industry-queue-fit", { fitKey: fitPick.key, quantity: Number(data.quantity) || 1 });
+    });
+  }
   const queue = $("industry-queue");
   if (queue) queue.addEventListener("click", (event) => {
     const button = event.target.closest("[data-queue]");

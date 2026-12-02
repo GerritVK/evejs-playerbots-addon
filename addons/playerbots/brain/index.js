@@ -304,6 +304,15 @@ const GAME_TOOLS = Object.freeze([
     parameters: { type: "object", properties: {}, required: [] } },
 ]);
 const TOOL_KINDS = new Set(["reply", "mention", "pm"]);
+const ASKS_FOR_ACTION = /\b(fleet|join|follow|with me|on me|x up|where|location|position|link|fit|refit|fitting|swap|ship|dock|go home|head home|return|come)\b/i;
+
+// Chat comes first: decisions (job picks, corporation reviews, banter) wait
+// while a chat line is being written, so a player's answer never queues
+// behind a long review on a model that answers one request at a time.
+async function chatIdle(maxMs = 20_000) {
+  const until = Date.now() + maxMs;
+  while (lineJobs.size > 0 && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 150));
+}
 const noTools = new Set(); // models that refused a tool list
 
 function toolCommands(event, calls) {
@@ -329,7 +338,10 @@ async function writeLine(event) {
   const system = prompts.systemPrompt(guideFor(corporationID));
   const promptText = prompts.chatPrompt(event, memoryFor(event));
   // A player talking to a bot may ask it to do something: offer the tools.
-  if (TOOL_KINDS.has(String(event.kind)) && !noTools.has(model)) {
+  // Only when what they said reads like a request: a tool call costs a second
+  // round trip to the model, and most chat is just chat.
+  const heard = String((event.context || {}).heard || "");
+  if (TOOL_KINDS.has(String(event.kind)) && !noTools.has(model) && ASKS_FOR_ACTION.test(heard)) {
     try {
       const answer = await providers.chatWithTools(target(), {
         model, system, tools: GAME_TOOLS, maxTokens: 96, temperature: 0.9, timeoutMs: cfg.lineTimeoutMs,
@@ -531,12 +543,15 @@ async function corpStrategy(snapshot) {
   const now = Date.now();
   const corporations = (snapshot.corporations || [])
     .filter((corp) => now - Number(state.corpReviewedAt.get(Number(corp.corporationID)) || 0) >= CORP_REVIEW_MS)
-    .slice(0, 100)
+    // A few corporations a pass (a pass comes with every snapshot, about
+    // twice a minute), so the hourly review never holds the model for long.
+    .slice(0, 10)
     .map((corp) => ({ ...corp, orders: (snapshot.orders || {})[corp.corporationID] || [],
       industry: (snapshot.industry || {})[corp.corporationID] || null }));
   for (const corp of corporations) state.corpReviewedAt.set(Number(corp.corporationID), now);
-  for (let index = 0; index < corporations.length; index += 10) {
-    const batch = corporations.slice(index, index + 10);
+  for (let index = 0; index < corporations.length; index += 5) {
+    const batch = corporations.slice(index, index + 5);
+    await chatIdle();
     const answer = await askJSON([
       "You run EVE Online corporations like player CEOs. For each corporation choose 2 to 4 priorities, most important first, and up to 3 standing orders.",
       `Priorities: ${PRIORITY_IDS.join(", ")}. A corporation under attack (hostile: true) should weigh security and patrols.`,
@@ -546,7 +561,7 @@ async function corpStrategy(snapshot) {
       "Player corporations nearby: " + JSON.stringify([...new Set((snapshot.players || []).map((p) => p.corporationID))].slice(0, 30)),
       "Industry pass: each corporation's industry shows what it has queued, what it still needs (needs: ships and modules its own pilots fly) and a priced shortlist of products. Queue up to 2 items to build (build: typeID and quantity, with a short why): what it needs first; when it needs nothing, the best products from its shortlist. Only typeIDs from its needs or products. Leave build empty when its queue already covers it.",
       'Answer JSON only: {"corporations":[{"id":123,"priorities":["economy","security"],"orders":["industry","defend"],"build":[{"typeID":587,"quantity":5,"why":"replacement frigates"}],"warOn":456,"capitals":false}]}',
-    ].join("\n"), 1400);
+    ].join("\n"), 800);
     for (const corp of (answer && answer.corporations) || []) {
       if (Number(corp.warOn) > 0) {
         state.pending.push({ type: "declare-war", corporationID: Number(corp.id), targetCorporationID: Number(corp.warOn) });
@@ -695,14 +710,20 @@ async function think(snapshot) {
   try {
     if (Date.now() - state.lastJobsAt >= cfg.jobDecisionMs) {
       state.lastJobsAt = Date.now();
+      await chatIdle();
       await chooseJobs(snapshot);
     }
-    if (Date.now() - state.lastCorpStrategyAt >= CORP_STRATEGY_MS) {
+    // Each corporation is reviewed hourly, a few a pass.
+    if (Date.now() - state.lastCorpStrategyAt >= 60_000) {
       state.lastCorpStrategyAt = Date.now();
+      await chatIdle();
       await corpStrategy(snapshot);
     }
+    await chatIdle();
     await gangCalls(snapshot);
+    await chatIdle();
     await banter(snapshot);
+    await chatIdle();
     await growGuides(snapshot);
   } catch (error) {
     noteFailure("decision", activeModel(), error);

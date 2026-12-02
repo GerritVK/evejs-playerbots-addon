@@ -29,7 +29,7 @@ const SNAPSHOT_MS = 30_000;
 // line. A request itself never times out before the brain's own budget.
 const LINE_WAIT_MS = () => Math.max(250, Number(process.env.EVEJS_PLAYER_BOTS_BRAIN_CHAT_WAIT_MS) || 30_000);
 const REQUEST_TIMEOUT_MS = 20_000;
-const POLL_MS = 2_000;
+const POLL_MS = 750;
 const LOCAL_LOG = 8;
 const MAX_BATCH = 64;
 
@@ -413,7 +413,10 @@ function corpVoice(corporationID) {
 function requestLine(bot, kind, values = {}) {
   if (!enabled()) return Promise.resolve(null);
   const waitMs = REPLY_KINDS.has(String(kind)) ? Math.min(REPLY_WAIT_MS(), LINE_WAIT_MS()) : LINE_WAIT_MS();
+  // A player is waiting on these: send the batch now, not on the next beat.
+  const urgent = REPLY_KINDS.has(String(kind));
   return new Promise((resolve) => {
+    if (urgent && state.timer) { clearTimeout(state.timer); state.timer = null; }
     const id = enqueue({
       type: "line",
       kind,
@@ -422,6 +425,11 @@ function requestLine(bot, kind, values = {}) {
       voice: corpVoice(bot.corporationID),
       context: values,
     });
+    if (urgent) {
+      if (state.timer) { clearTimeout(state.timer); state.timer = null; }
+      state.timer = setTimeout(() => { state.timer = null; flush().catch(() => {}); }, 50);
+      if (state.timer.unref) state.timer.unref();
+    }
     const timer = setTimeout(() => { state.stats.lineTimeouts = (state.stats.lineTimeouts || 0) + 1; settle(id, null); }, waitMs);
     if (timer.unref) timer.unref();
     state.waiting.set(id, { resolve, timer });

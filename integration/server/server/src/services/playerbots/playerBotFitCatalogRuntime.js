@@ -577,7 +577,55 @@ function offStyle(bot, role, rung) {
   return !styles.fitMatches(list, rung, family);
 }
 
+// Every community fit, for the Industry tab's fit picker: ship class > hull >
+// fit, best-scored first, at most `perHull` fits a hull. Built once.
+let fitList = null;
+function listFits(perHull = 6) {
+  if (fitList) return fitList;
+  const groups = [];
+  let records = [];
+  try { records = deps.fitall() || []; } catch (_) { records = []; }
+  for (const [group, entries] of index()) {
+    const hulls = new Map();
+    for (const entry of entries) {
+      if (!hulls.has(entry.shipTypeID)) hulls.set(entry.shipTypeID, []);
+      const list = hulls.get(entry.shipTypeID);
+      if (list.length >= perHull) continue;
+      const record = records[entry.index] || {};
+      list.push({ key: `catalog:${entry.index}`, name: String(record.name || "").replace(/^FitALL \| /, "") || `fit ${entry.index}` });
+    }
+    // The hull's name from the type data, else from its first fit's name.
+    const hullName = (typeID, fits) => {
+      const named = typeName(typeID);
+      return named && !/^type \d+$/.test(named) ? named : String(fits[0] && fits[0].name || `type ${typeID}`).replace(/ #\d+$/, "");
+    };
+    groups.push({ name: group, hulls: [...hulls].map(([typeID, fits]) => ({ typeID, name: hullName(typeID, fits), fits }))
+      .sort((a, b) => a.name.localeCompare(b.name)) });
+  }
+  fitList = groups.sort((a, b) => a.name.localeCompare(b.name));
+  return fitList;
+}
+
+// One community fit's parts: hull, modules, drones, fighters and charges.
+function fitParts(position) {
+  try {
+    const record = deps.fitall()[Math.trunc(Number(position))];
+    const planned = record && deps.planner().buildFitPlan(record);
+    if (!planned || !planned.success) return null;
+    const plan = planned.plan;
+    return {
+      name: `${plan.shipName} (${String(record.name || "").replace(/^FitALL \| /, "")})`,
+      hullTypeID: positive(plan.shipTypeID),
+      moduleTypeIDs: (plan.moduleTypeIDs || []).map(positive).filter(Boolean),
+      droneTypeIDs: [...(plan.droneTypeIDs || []), ...(plan.fighterTypeIDs || [])].map(positive).filter(Boolean),
+      charges: (plan.cargoPlan || []).map((row) => ({ typeID: positive(row.typeID), quantity: Math.max(1, Math.trunc(Number(row.quantity) || 1)) })).filter((row) => row.typeID),
+    };
+  } catch (_) { return null; }
+}
+
 module.exports = {
+  listFits,
+  fitParts,
   rejectFit,
   isRejected,
   styledRungs,
