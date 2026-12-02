@@ -19,9 +19,16 @@ let ctxRef = null;
 let catalog = null; // { categories: [{ id, name, groups: [{ id, name, items: [{ typeID, name }] }] }] }
 const pick = { category: 0, group: 0, typeID: 0 };
 
+// Names for categories the server labels only by number.
+const CATEGORY_NAMES = { 2: "Containers", 3: "Stations", 5: "Accessories", 9: "Blueprints", 25: "Asteroids", 30: "Apparel", 34: "Ancient relics", 66: "Structure modules" };
+
 async function loadCatalog() {
-  if (catalog) return catalog;
+  if (catalog && catalog.categories && catalog.categories.length) return catalog;
   try { catalog = await getJSON("/api/industry-catalog"); } catch (_) { catalog = { categories: [] }; }
+  for (const category of (catalog && catalog.categories) || []) {
+    if (/^Category \d+$/.test(String(category.name)) && CATEGORY_NAMES[category.id]) category.name = CATEGORY_NAMES[category.id];
+  }
+  if (catalog && catalog.categories) catalog.categories.sort((a, b) => String(a.name).localeCompare(String(b.name)));
   return catalog;
 }
 
@@ -85,6 +92,11 @@ function verdictFor(industry, corp) {
 
 async function draw(fresh = false) {
   const store = ctxRef.store;
+  // Opened straight from a link, the page can draw before the summary has
+  // loaded: wait for it, or the corporation list is empty.
+  if (!store.summary && typeof ctxRef.loadSummary === "function") {
+    try { await ctxRef.loadSummary(); } catch (_) { /* shown as no corporations */ }
+  }
   const list = corporations(store);
   if (!selected || !list.some((corp) => corp.corporationID === selected)) selected = Number(prefs().industryCorp) || (list[0] && list[0].corporationID) || 0;
   if (!list.some((corp) => corp.corporationID === selected) && list[0]) selected = list[0].corporationID;
@@ -145,8 +157,10 @@ async function run(action, args, confirmText) {
 }
 
 function wire() {
-  const pick = $("industry-corp");
-  if (pick) pick.addEventListener("change", () => { selected = Number(pick.value) || 0; try { setPref("industryCorp", selected); } catch (_) { /* per-viewer only */ } void draw(true); });
+  // Named apart from the module's item pick: a local "pick" here hid it, so
+  // the category dropdown wrote onto this select and never moved on.
+  const corpSelect = $("industry-corp");
+  if (corpSelect) corpSelect.addEventListener("change", () => { selected = Number(corpSelect.value) || 0; pick.category = 0; pick.group = 0; pick.typeID = 0; try { setPref("industryCorp", selected); } catch (_) { /* per-viewer only */ } void draw(true); });
   const form = $("industry-add");
   if (form) {
     form.addEventListener("change", (event) => {
