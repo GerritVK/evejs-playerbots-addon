@@ -88,7 +88,8 @@ function saveState(state) {
   try {
     const store = getRepo();
     store.ensureTable(TABLE);
-    const result = store.write(TABLE, PATH, state);
+    const kept = Object.fromEntries(Object.entries(state).filter(([, entry]) => !(entry && entry.unmanaged)));
+    const result = store.write(TABLE, PATH, kept);
     if (!result.success) throw new Error(result.errorMsg || "write failed");
   } catch (_) { /* kept in memory; written again on the next change */ }
 }
@@ -126,7 +127,9 @@ function entryFor(corporationID) {
     // The founding specialty seeds the first order, once.
     const specialty = managedSpecialty(id);
     const seed = SEED[specialty];
-    if (!seed) return { orders: [] };
+    // Player corporations: remembered (in memory only) so the director's
+    // per-pilot rank does not look the corporation up again.
+    if (!seed) { state[String(id)] = { orders: [], unmanaged: true }; return state[String(id)]; }
     entry = { orders: [{ id: seed, text: ORDERS[seed].label, setBy: "founding", locked: false, at: new Date().toISOString() }], seededFrom: specialty };
     saveState({ ...state, [String(id)]: entry });
   }
@@ -149,7 +152,7 @@ function setOrders(corporationID, inputs) {
   const list = (Array.isArray(inputs) ? inputs : [inputs]).map((input) => normalizeOrder(input, "dashboard")).filter(Boolean);
   if (list.length > MAX_ORDERS) return { success: false, message: `At most ${MAX_ORDERS} standing orders per corporation.` };
   const state = { ...readState() };
-  state[String(id)] = { ...(state[String(id)] || {}), orders: list, updatedAt: new Date().toISOString() };
+  state[String(id)] = { ...(state[String(id)] || {}), orders: list, unmanaged: false, updatedAt: new Date().toISOString() };
   saveState(state);
   return { success: true, message: list.length ? `Standing orders: ${list.map((order) => order.text).join("; ")}.` : "Standing orders cleared.", orders: list };
 }

@@ -263,12 +263,15 @@ function maintain(now = Date.now()) {
   const raids = [...gangs.values()].filter((gang) => gang.purpose === "raid").length;
   if (raids < MAX_RAIDS) {
     const ids = [...corps.keys()];
+    let looked = 0;
     for (const [corporationID, count] of corps) {
-      if (formed >= 2 || count < MIN_SIZE) continue;
+      // At most three corporations look for a raid target per pass.
+      if (formed >= 2 || looked >= 3 || count < MIN_SIZE) continue;
       let ordered = false;
       try { ordered = require("./playerBotCorpOrdersRuntime").hasOrder(corporationID, "raid"); } catch (_) { ordered = false; }
       if (now - Number(lastRaid.get(corporationID) || 0) < (ordered ? RAID_ORDERED_EVERY_MS : RAID_EVERY_MS)) continue;
       lastRaid.set(corporationID, now);
+      looked += 1;
       const target = raidTarget(corporationID, ids);
       if (target && raid(corporationID, target.systemID, target.targetCorporationID)) formed += 1;
     }
@@ -301,6 +304,19 @@ function raidTarget(corporationID, corporationIDs) {
     if (!claims) return [];
     try { return [...new Set([...(claims.ownedSystems(id) || []), ...((claims.getClaims() || {})[id] || []).map(Number), ...(claims.anchorSystems(id) || [])])]; } catch (_) { return []; }
   };
+  // One breadth-first pass from home (RAID_JUMPS deep) instead of one per system.
+  const distance = new Map([[home, 0]]);
+  let frontier = [home];
+  const neighbours = deps.quietTravel()._testing.neighbours;
+  for (let hop = 1; hop <= RAID_JUMPS && frontier.length; hop += 1) {
+    const next = [];
+    for (const id of frontier) for (const other of neighbours(id) || []) {
+      if (distance.has(other)) continue;
+      distance.set(other, hop);
+      next.push(other);
+    }
+    frontier = next;
+  }
   const options = [];
   for (const other of corporationIDs) {
     if (other === corporationID) continue;
@@ -309,8 +325,8 @@ function raidTarget(corporationID, corporationIDs) {
     const systems = [...territory(other), homeSystem(other)].filter(Boolean);
     for (const systemID of systems) {
       if (!war && securityOf(systemID) >= 0.45) continue;
-      const away = jumps(home, systemID, RAID_JUMPS);
-      if (away > RAID_JUMPS) continue;
+      if (!distance.has(systemID)) continue;
+      const away = distance.get(systemID);
       options.push({ targetCorporationID: other, systemID, score: (war ? 0 : 100) + away });
     }
   }

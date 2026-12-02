@@ -494,7 +494,8 @@ function stepInner(bot, targetEntityID, options = {}) {
 
 function step(bot, targetEntityID, options = {}) {
   const result = stepInner(bot, targetEntityID, options);
-  if (result && !result.throttled && !result.outOfSight && result.role) {
+  if (result && !result.throttled && !result.outOfSight && result.role &&
+      Date.now() - Number(diagAt.get(positive(bot && bot.characterID)) || 0) >= DIAG_EVERY_MS) {
     try {
       const attached = deps.space().getActorSpace(bot);
       if (attached && attached.entity) diagnose(bot, attached, fittedModules(bot, attached.entity.itemID), result);
