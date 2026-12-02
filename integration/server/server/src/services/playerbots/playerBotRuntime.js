@@ -1285,6 +1285,7 @@ module.exports = {
   MAX_FUNDING_TRANSFER_ISK,
   MIN_BOTS_PER_CORPORATION,
   SPECIALTIES,
+  createBotInTeam,
   createBotSession,
   getBotByCharacterID,
   getMarketBotOwnerIDs,

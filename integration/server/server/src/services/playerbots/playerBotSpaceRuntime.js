@@ -2109,6 +2109,8 @@ function start() {
   try { require("./playerBotHqStewardRuntime").start(); } catch (_) { /* no HQ stewards */ }
   try { require("./playerBotCorpSkinsRuntime").start(); } catch (_) { /* ships stay plain */ }
   try { require("./playerBotMoonMiningRuntime").start(); } catch (_) { /* refineries stay idle */ }
+  try { require("./playerBotHiringRuntime").start(); } catch (_) { /* nobody is hired */ }
+  try { require("./playerBotTradeDealsRuntime").start(); } catch (_) { /* no trade deals */ }
   require("./playerBotPortraitRuntime").startPortraitRepair(playerBots.listBotProfiles());
   const bots = playerBots.listBots();
   const capacity = require("./playerBotDirectorRuntime").enforceConcurrentWorkLimit();

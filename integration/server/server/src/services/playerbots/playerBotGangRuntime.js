@@ -320,6 +320,8 @@ function raidTarget(corporationID, corporationIDs) {
   const options = [];
   for (const other of corporationIDs) {
     if (other === corporationID) continue;
+    // Trade partners (a deal open or proposed) are not raided.
+    try { if (require("./playerBotTradeDealsRuntime").isPartner(corporationID, other)) continue; } catch (_) { /* no deals */ }
     let war = false;
     try { war = deps.grievance().atWar(corporationID, other); } catch (_) { war = false; }
     const systems = [...territory(other), homeSystem(other)].filter(Boolean);

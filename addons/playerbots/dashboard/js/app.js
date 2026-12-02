@@ -123,6 +123,17 @@ let summaryRequest = null;
 
 // The page, its view and the watch panel all ask for the summary; callers in
 // the same moment share one request.
+// While new hires are being seeded every bot is paused: say so on every page.
+function showHiringBanner(summary) {
+  const banner = $("hiring-banner");
+  if (!banner) return;
+  const hiring = summary && summary.hiring;
+  if (!hiring || !hiring.seeding) { banner.classList.add("hidden"); return; }
+  const run = hiring.run || {};
+  banner.classList.remove("hidden");
+  banner.textContent = `Recruitment is under way: ${Number(run.hired || 0).toLocaleString("en-US")} of ${Number(run.ordered || 0).toLocaleString("en-US")} new pilots have joined ${Number(run.corporations || 0).toLocaleString("en-US")} corporation(s). All bots are paused until it is done: no new jobs or trips start.`;
+}
+
 export function loadSummary(force = false) {
   if (!force && store.summary && Date.now() - store.summaryAt < refreshMs() - 500) return Promise.resolve(store.summary);
   if (summaryRequest) return summaryRequest;
@@ -140,6 +151,7 @@ export function loadSummary(force = false) {
       store.summary = summary;
       if (logos) { setCorporationLogos(logos); logosAt = Date.now(); }
       store.summaryAt = startedAt;
+      showHiringBanner(store.summary);
       recordTrend(summary);
       setConnection(true, "Connected to EveJS", `Server up ${uptimeText(summary.process?.uptimeSeconds)}`);
       $("updated-at").textContent = `Updated ${new Date(summary.generatedAt).toLocaleTimeString()}`;

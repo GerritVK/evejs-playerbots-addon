@@ -813,6 +813,7 @@ function createPlayerBotDashboardRuntime(options = {}) {
     snapshot = {
       generatedAt: new Date(now).toISOString(),
       process: { pid: process.pid, uptimeSeconds: Math.floor(process.uptime()) },
+      hiring: (() => { try { return require("./playerBotHiringRuntime").status(); } catch { return null; } })(),
       roster: {
         total: roster.length,
         target: playerBots.getConfiguredTarget(),
@@ -1246,6 +1247,10 @@ function createPlayerBotDashboardRuntime(options = {}) {
     try { industry = require("./playerBotIndustryChainRuntime").overview(id); } catch { industry = null; }
     let skins = null;
     try { skins = require("./playerBotCorpSkinsRuntime").describe(id); } catch { skins = null; }
+    let hiring = null;
+    try { hiring = require("./playerBotHiringRuntime").describe(id); } catch { hiring = null; }
+    let deals = null;
+    try { deals = require("./playerBotTradeDealsRuntime").describe(id); } catch { deals = null; }
     let standing = null;
     try {
       const corpOrders = require("./playerBotCorpOrdersRuntime");
@@ -1274,6 +1279,8 @@ function createPlayerBotDashboardRuntime(options = {}) {
       voice,
       standing,
       skins,
+      hiring,
+      deals,
       industry,
       orders,
       log,

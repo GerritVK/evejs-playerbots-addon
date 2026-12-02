@@ -202,6 +202,28 @@ function skinsHtml() {
       : `<p class="muted mt-4">No ships to list yet. Hulls appear here once this corporation's pilots are flying them.</p>`}`;
 }
 
+// Hiring: buy new pilots for the corporation; they join in the nightly seeding.
+let hireDraft = "";
+function hiringHtml() {
+  const info = detail.hiring;
+  if (!info) return "";
+  const wanted = Math.max(0, Math.trunc(Number(hireDraft) || 0));
+  const isk = (value) => `${num(Math.round(Number(value) || 0))} ISK`;
+  const history = (info.history || []).map((row) => `<li>${esc(when(new Date(row.at).toISOString()))}: ${num(row.joined)} joined, ${isk(row.paid)} charged${row.note ? ` <span class="muted">(${esc(row.note)})</span>` : ""}</li>`).join("");
+  return `<h3>Hiring</h3>
+    <p class="muted">Order new pilots for this corporation. They are created together with every other order in one nightly seeding, from ${String(info.windowHour).padStart(2, "0")}:00 server time once no player is online; every bot pauses while it runs. Each pilot is paid for from the corporation wallet as it joins.</p>
+    ${info.enabled ? "" : `<p class="muted">Hiring is switched off on this server.</p>`}
+    <div class="corp-metrics"><div><b>${isk(info.each)}</b><span>per pilot at ${num(info.members)} members</span></div><div><b>${isk(info.balance)}</b><span>corporation wallet</span></div><div><b>${num(info.queued)}</b><span>pilots queued</span></div></div>
+    <div class="subform mt-4">
+      <label>New pilots <input class="field" type="number" min="1" max="${info.maxOrder}" step="1" data-hire="quantity" value="${esc(hireDraft)}" placeholder="e.g. 25"></label>
+      <button class="btn primary" type="button" data-hire="place">${icon("users")}<span>Place hire order</span></button>
+      ${info.queued ? `<button class="btn ghost" type="button" data-hire="cancel">Cancel queued order</button>` : ""}
+    </div>
+    <p class="muted small" data-hire-total>${wanted ? `${num(wanted)} pilots would cost ${isk(wanted * info.each)}.` : ""} Room under the member limit: ${num(info.room)}. At most ${num(info.perNight)} join a night; the rest carry over.</p>
+    ${info.note ? `<p class="muted small">Last night: ${esc(info.note)}.</p>` : ""}
+    ${history ? `<h3 class="section-label">Recent hires</h3><ul class="plain-list">${history}</ul>` : ""}`;
+}
+
 let standingDraft = null;
 function standingHtml() {
   const info = detail.standing;
@@ -423,6 +445,7 @@ const drawDetail = coalesce(async (reloadRoster) => {
   replaceKeepingFocus($("corp-voice"), voiceHtml());
   if ($("corp-standing")) replaceKeepingFocus($("corp-standing"), standingHtml());
   if ($("corp-skins") && !$("corp-skins").contains(document.activeElement)) $("corp-skins").innerHTML = skinsHtml();
+  if ($("corp-hiring") && !$("corp-hiring").contains(document.activeElement)) $("corp-hiring").innerHTML = hiringHtml();
   replaceKeepingFocus($("corp-roster"), rosterHtml(roster, { specialties: c.specialties || [], selectionActions: selectionActions() }));
   $("corp-log").innerHTML = logHtml();
 });
@@ -480,7 +503,8 @@ async function renderDetail(fresh) {
         <div class="tab-overview"><div id="corp-status" class="panel"></div>
           <div class="grid-2 top"><div id="corp-orders" class="panel"></div><div id="corp-hq" class="panel"></div></div>
           <div class="grid-2 top"><div id="corp-standing" class="panel"></div><div id="corp-prio" class="panel"></div></div>
-          <div class="grid-2 top"><div id="corp-ships" class="panel"></div><div id="corp-voice" class="panel"></div></div></div>
+          <div class="grid-2 top"><div id="corp-ships" class="panel"></div><div id="corp-voice" class="panel"></div></div>
+          <div id="corp-hiring" class="panel"></div></div>
         <div class="tab-skins"><div id="corp-skins" class="panel"></div></div>
         <div class="tab-pilots"><div id="corp-roster" class="panel"></div></div>
         <div class="tab-logo"><div id="corp-logo" class="panel"></div></div>
@@ -589,6 +613,25 @@ async function renderDetail(fresh) {
         return void runCorp("orders-set", { orders: [...new Set(orders)] }, null);
       }
       if (button.dataset.standing === "clear") { standingDraft = null; return void runCorp("orders-clear", {}, "Clear this corporation's standing orders? The brain may set new ones at its next review."); }
+    });
+    $("corp-hiring").addEventListener("input", (event) => {
+      if (event.target.dataset.hire !== "quantity") return;
+      hireDraft = event.target.value;
+      const info = detail.hiring || {};
+      const wanted = Math.max(0, Math.trunc(Number(hireDraft) || 0));
+      const total = $("corp-hiring").querySelector("[data-hire-total]");
+      if (total) total.textContent = `${wanted ? `${num(wanted)} pilots would cost ${num(wanted * Number(info.each || 0))} ISK. ` : ""}Room under the member limit: ${num(info.room)}. At most ${num(info.perNight)} join a night; the rest carry over.`;
+    });
+    $("corp-hiring").addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-hire]");
+      if (!button) return;
+      if (button.dataset.hire === "cancel") return void runCorp("hire-cancel", {}, "Cancel this corporation's queued hire order?");
+      const quantity = Math.trunc(Number(hireDraft) || 0);
+      if (quantity < 1) return toast("Enter how many pilots to hire.", "bad");
+      const each = Number((detail.hiring || {}).each) || 0;
+      hireDraft = "";
+      document.activeElement && document.activeElement.blur();
+      return void runCorp("hire", { quantity }, `Order ${num(quantity)} new pilots for about ${num(quantity * each)} ISK from the corporation wallet? They join in the next nightly seeding.`);
     });
     $("corp-skins").addEventListener("change", (event) => {
       const target = event.target;

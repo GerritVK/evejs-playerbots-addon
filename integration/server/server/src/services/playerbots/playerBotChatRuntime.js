@@ -425,6 +425,7 @@ module.exports = {
   onPrivateMessage,
   onSighting,
   say,
+  speak,
   deliverToRoom,
   _testing: { canned, context, fill, said, deps, recent, sayNow, speak, trimSalute, cries, audience, lastSalute, resetAudience() { audienceCache = null; } },
 };

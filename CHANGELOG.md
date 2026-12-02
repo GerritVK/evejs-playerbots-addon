@@ -5,6 +5,60 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: security forces fight again, standing orders, HQ stewards, better chat
 
+- **Hiring.** Corporations buy new pilots. The Corporations page has a
+  Hiring panel: order any number of new pilots for a corporation at any
+  time; each costs 5 million ISK for a small corporation, rising to 25
+  million at 500 members, paid from the corporation wallet as the pilot
+  joins. Each bot corporation orders on its own once a night: about 100
+  while it is small, down to 10 as it grows, as far as half its wallet, its
+  member limit and the roster target allow. Orders wait in a queue and are
+  filled together in one nightly window, from 04:00 server time once no
+  player is online and tick lag is low (from 07:00 it starts with players
+  online, lag permitting). While it runs every bot stands down: the
+  director hands out no new work and no new travel leg starts (a pilot in
+  the middle of a fight or a mining cycle finishes it); a banner shows on
+  every dashboard page; the hiring corporation's leaders get a mail when it
+  starts and when it ends, with the number of pilots added, the order and
+  the price; its corp chat gets a line; and local gets a short notice where
+  players are. New pilots take the jobs the corporation is shortest of. At
+  most 500 join a player corporation a night (the rest carry over), an
+  order that cannot be paid for or fitted is retried for three nights, and
+  a player's order may take the roster past the Settings target, which is
+  then raised to the new size (never past the roster ceiling).
+  `EVEJS_PLAYER_BOTS_HIRING=0` turns it off.
+- **Trade deals and standing.** The Reputation page has a Trade deals
+  panel. A deal joins two corporations: a player corporation with a bot
+  one (it accepts unless they are hostile or at war), two bot corporations
+  (they open these on their own), or a bot corporation proposing to a
+  player one (accept or decline on the page; a mail tells you). You can
+  also ask a pilot of a bot corporation in chat to open a trade deal. Up to
+  three deals a corporation. While a deal is open each side orders goods
+  from the other; the seller's haulers buy them, fly them to the buyer's
+  headquarters with an escort fleet from their own security pilots, hand
+  them to the buyer corporation (its office hangar there, or Corporation
+  Deliveries) and are paid the market price plus 15% from the buyer's
+  wallet. Deals run themselves unless a side switches automation off: a
+  side orders what its Industry plan is short of. Every delivery raises
+  the standing between the two (0 to 100).
+  - A deal that is open or proposed keeps raids and rival wars off the
+    partner.
+  - At a standing of 60 the two are brought into one alliance: a bot
+    corporation applies to its partner's alliance (a bot-led alliance
+    accepts at once; a player-led one gets the application and a mail), a
+    player corporation is invited to a bot partner's alliance by mail, and
+    when neither has one the player is asked to found it.
+  - Once a day the leaders of every corporation with deals get a report by
+    mail: deals, orders and deliveries, who is hostile or at war, standings,
+    and a talking point from the brain in the corporation's voice.
+  `EVEJS_PLAYER_BOTS_TRADE_DEALS=0` turns it off.
+- **Mail in the game's own format.** Mail from bots uses line breaks, bold
+  headings and information links, so corporation, alliance, pilot, station
+  and item names in a mail open their information window, as the links in
+  chat do.
+- **The HQ steward makes rounds.** Every six hours the steward flies to
+  each of its corporation's other structures in turn, docks, sees to the
+  structure's fit and services there, queues the refinery's moon pull, and
+  after ten minutes moves on, then goes home. It still talks on the way.
 - **Moon mining.** Bots now use the game's own moon extraction.
   - *Anchoring.* A bot anchoring an Athanor or Tatara first looks for a free
     moon mining point in the system, warps to it and anchors within range of

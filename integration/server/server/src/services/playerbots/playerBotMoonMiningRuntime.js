@@ -295,6 +295,52 @@ function gmAssist() {
   try { return deps.gmOutfit().gmAssist() === true; } catch (_) { return false; }
 }
 
+// One refinery: its drill, its pull, and (GM assistance) bringing the pull
+// forward. Returns true when the pull record changed.
+function tendOne(structure, Service, service, seen, now) {
+  let changed = false;
+  const structureID = positive(structure.structureID);
+  try {
+    const running = activeExtraction(service, structureID);
+    if (running) {
+      const key = String(structureID);
+      if (!seen[key] || positive(seen[key].extractionID) !== positive(running.extractionID)) { seen[key] = { extractionID: positive(running.extractionID), at: now }; changed = true; }
+      // GM assistance: fields the same day, not in six days.
+      if (gmAssist() && !seen[key].advanced && now - Number(seen[key].at) >= pullHours() * 3_600_000) {
+        const result = Service.gmAdvanceExtraction(structureID, "decay", {});
+        if (result && result.success !== false) { seen[key].advanced = true; changed = true; stats.advanced += 1; note(`adv:${structureID}`, `brought the pull at refinery ${structureID} forward to fracture (GM assistance).`); }
+      }
+      return changed;
+    }
+    try { ensureDrill(structure); } catch (error) { note(`drillerr:${structureID}`, `moon drill check failed at refinery ${structureID} (${String(error && error.message || error).slice(0, 100)}).`); }
+    const session = managerSession(structure);
+    if (!session) { note(`ceo:${structureID}`, `refinery ${structureID} has no CEO to start a pull.`); return changed; }
+    const started = service.Handle_StartNewExtraction([structureID, MIN_PULL_SECONDS, false], session);
+    if (started) { stats.started += 1; seen[String(structureID)] = { extractionID: 0, at: now }; changed = true; note(`start:${structureID}:${now}`, `started a moon pull at refinery ${structureID} (moon ${bindingOf(structure).moonID}).`); }
+    else { stats.refused += 1; note(`none:${structureID}`, `refinery ${structureID} could not start a pull (no moon resources seeded for it).`); }
+  } catch (error) {
+    stats.refused += 1;
+    // The usual reasons: the moon drill is not fitted, fuelled or online yet.
+    note(`err:${structureID}`, `refinery ${structureID} cannot pull yet (${String((error && (error.reason || error.message)) || error).slice(0, 120)}).`);
+  }
+  return changed;
+}
+
+// The HQ steward on its rounds, docked at one of the corporation's
+// refineries: queue its moon pull now instead of waiting for the next pass.
+function tend(structureID, now = Date.now()) {
+  if (!enabled()) return false;
+  refineryCache.at = 0;
+  const structure = refineries(now).find((row) => positive(row.structureID) === positive(structureID));
+  if (!structure || !bindingOf(structure)) return false;
+  let Service = null;
+  let service = null;
+  try { Service = deps.extractions(); service = new Service(); } catch (_) { return false; }
+  const seen = loadPulls();
+  if (tendOne(structure, Service, service, seen, now)) savePulls();
+  return true;
+}
+
 function pass(now = Date.now()) {
   stats.passes += 1;
   if (!enabled()) return { skipped: true };
@@ -309,32 +355,7 @@ function pass(now = Date.now()) {
   let Service = null;
   let service = null;
   try { Service = deps.extractions(); service = new Service(); } catch (error) { note("service", `the extraction service is unavailable (${error.message})`); return { refineries: rows.length }; }
-  for (const structure of slice) {
-    const structureID = positive(structure.structureID);
-    try {
-      const running = activeExtraction(service, structureID);
-      if (running) {
-        const key = String(structureID);
-        if (!seen[key] || positive(seen[key].extractionID) !== positive(running.extractionID)) { seen[key] = { extractionID: positive(running.extractionID), at: now }; changed = true; }
-        // GM assistance: fields the same day, not in six days.
-        if (gmAssist() && !seen[key].advanced && now - Number(seen[key].at) >= pullHours() * 3_600_000) {
-          const result = Service.gmAdvanceExtraction(structureID, "decay", {});
-          if (result && result.success !== false) { seen[key].advanced = true; changed = true; stats.advanced += 1; note(`adv:${structureID}`, `brought the pull at refinery ${structureID} forward to fracture (GM assistance).`); }
-        }
-        continue;
-      }
-      try { ensureDrill(structure); } catch (error) { note(`drillerr:${structureID}`, `moon drill check failed at refinery ${structureID} (${String(error && error.message || error).slice(0, 100)}).`); }
-      const session = managerSession(structure);
-      if (!session) { note(`ceo:${structureID}`, `refinery ${structureID} has no CEO to start a pull.`); continue; }
-      const started = service.Handle_StartNewExtraction([structureID, MIN_PULL_SECONDS, false], session);
-      if (started) { stats.started += 1; seen[String(structureID)] = { extractionID: 0, at: now }; changed = true; note(`start:${structureID}:${now}`, `started a moon pull at refinery ${structureID} (moon ${bindingOf(structure).moonID}).`); }
-      else { stats.refused += 1; note(`none:${structureID}`, `refinery ${structureID} could not start a pull (no moon resources seeded for it).`); }
-    } catch (error) {
-      stats.refused += 1;
-      // The usual reasons: the moon drill is not fitted, fuelled or online yet.
-      note(`err:${structureID}`, `refinery ${structureID} cannot pull yet (${String((error && (error.reason || error.message)) || error).slice(0, 120)}).`);
-    }
-  }
+  for (const structure of slice) if (tendOne(structure, Service, service, seen, now)) changed = true;
   if (changed) savePulls();
   return { refineries: rows.length, looked: slice.length };
 }
@@ -417,7 +438,7 @@ function stop() {
 }
 
 module.exports = {
-  corpHasMoon, deploymentStep, enabled, fieldFor, freePoints, isRefinery, nextRock, notePaperTrip, pass, seedSpot, start, stop,
+  corpHasMoon, deploymentStep, enabled, fieldFor, freePoints, isRefinery, nextRock, notePaperTrip, pass, seedSpot, start, stop, tend,
   status: () => ({ enabled: enabled(), ...stats, refineries: refineries().length, bound: refineries().filter(bindingOf).length, fields: liveFields().length }),
   _testing: { deps, stats, paperTaken, spotAround, reset() { refineryCache = { at: 0, rows: [] }; fieldCache = { at: 0, rows: [] }; pulls = null; repo = null; cursor = 0; paperTaken.clear(); noted.clear(); } },
 };

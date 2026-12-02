@@ -11,6 +11,11 @@
 //     kills, losses, wars and new structures, it broadcasts a line of
 //     pro-corporation propaganda in corp chat, and in local when a player is
 //     there to read it (the brain writes it in the corporation's voice).
+// The steward also makes rounds: every ROUND_EVERY_MS it flies to each of
+// the corporation's other structures in turn (refineries, engineering
+// complexes, citadels), docks, sees to the structure's fit and services
+// there, queues the refinery's moon pull, and after STOP_MS moves on, then
+// goes home. It talks as usual on the way.
 // A corporation without a structure HQ (an NPC station) gets no gun control
 // until it anchors one; the steward still keeps its hangars and talks. The
 // steward is chosen among the corporation's industry and trade pilots (never
@@ -26,6 +31,10 @@ const EVENT_GAP_MS = 5 * 60_000;
 const RELEASE_AFTER_MS = 2 * 60_000;
 const MAX_TIDY_MERGES = 40;
 const MAX_STEWARDS_PER_PASS = 50;
+const ROUND_EVERY_MS = 6 * 60 * 60_000;
+const STOP_MS = 10 * 60_000;
+const MAX_STOPS = 6;
+const MAX_TRIES = 4;
 
 const lazy = (path) => { let cached; return () => (cached ||= require(path)); };
 const deps = {
@@ -44,13 +53,14 @@ const deps = {
   hangars: lazy("./playerBotCorpHangarRuntime"),
   corporations: lazy("../corporation/corporationState"),
   logger: lazy("../../utils/logger"),
+  structures: lazy("../structure/structureState"),
 };
 
 const stewards = new Map(); // corporationID -> characterID
 const notes = new Map(); // corporationID -> { tidiedAt, spokeAt, nextSpeakAt, eventAt, controlling, clearSince, events: [] }
 let chosenAt = 0;
 let timer = null;
-const stats = { passes: 0, controlTaken: 0, controlReleased: 0, merges: 0, broadcasts: 0, lastError: "" };
+const stats = { passes: 0, controlTaken: 0, controlReleased: 0, merges: 0, broadcasts: 0, rounds: 0, visits: 0, lastError: "" };
 
 function positive(value) {
   const number = Math.trunc(Number(value) || 0);
@@ -240,6 +250,49 @@ function propaganda(bot, note, now) {
 
 // ------------------------------------------------------------------- pass
 
+// The corporation's other structures a pilot can dock at, nearest IDs first.
+function otherStructures(corporationID, homeID) {
+  try {
+    const structureState = deps.structures();
+    const rows = typeof structureState.peekStructures === "function" ? structureState.peekStructures() : structureState.listStructures({ includeDestroyed: false, refresh: false });
+    return rows.filter((row) => row && !row.destroyedAt && !row.unanchoring && positive(row.ownerCorpID || row.ownerID) === positive(corporationID) &&
+      positive(row.structureID) !== positive(homeID) && (typeof structureState.isDockingServiceOnline !== "function" || structureState.isDockingServiceOnline(row)))
+      .map((row) => positive(row.structureID)).filter(Boolean).slice(0, MAX_STOPS);
+  } catch (_) { return []; }
+}
+
+// The steward's rounds. Returns true while it is away from the HQ on them.
+function rounds(bot, depot, note, docked, now) {
+  const characterID = positive(bot.characterID);
+  const corporationID = positive(bot.corporationID);
+  if (!note.round) {
+    if (!depot || docked !== positive(depot.stationID) || now - Number(note.lastRoundAt || 0) < ROUND_EVERY_MS) return false;
+    note.lastRoundAt = now;
+    const stops = otherStructures(corporationID, depot.stationID);
+    if (!stops.length) return false;
+    note.round = { stops, index: 0, arrivedAt: 0, tries: 0 };
+    stats.rounds += 1;
+    log(`HQ steward ${bot.characterName} is starting its rounds of ${stops.length} structure(s).`);
+  }
+  const round = note.round;
+  const target = positive(round.stops[round.index]);
+  if (!target) { note.round = null; return false; }
+  if (docked === target) {
+    if (!round.arrivedAt) { round.arrivedAt = now; stats.visits += 1; }
+    const stop = { kind: "structure", stationID: target };
+    try { require("./playerBotStructureFitRuntime").pass(bot, stop, now); } catch (_) { /* next pass */ }
+    try { require("./playerBotMoonMiningRuntime").tend(target, now); } catch (_) { /* next pass */ }
+    if (now - round.arrivedAt >= STOP_MS) { round.index += 1; round.arrivedAt = 0; round.tries = 0; if (round.index >= round.stops.length) note.round = null; }
+    return Boolean(note.round);
+  }
+  const job = deps.operations().getOperation(characterID);
+  if (job && ["active", "holding", "review"].includes(job.status)) return true; // on its way
+  round.tries += 1;
+  if (round.tries > MAX_TRIES) { round.index += 1; round.tries = 0; round.arrivedAt = 0; if (round.index >= round.stops.length) note.round = null; return Boolean(note.round); }
+  try { deps.operations().startRelocation(bot.characterName, target); } catch (_) { /* tried again next pass */ }
+  return true;
+}
+
 function log(line) {
   try { deps.logger().info(`[PlayerBots] ${line}`); } catch (_) { /* logging is a bonus */ }
 }
@@ -260,7 +313,11 @@ function pass(now = Date.now()) {
       try { depot = deps.depot().resolveDepot(corporationID); } catch (_) { depot = null; }
       const character = deps.characters().getCharacterRecord(characterID) || {};
       const docked = positive(character.stationID || character.structureID);
-      if (depot && docked !== positive(depot.stationID)) {
+      let away = false;
+      try { away = rounds(bot, depot, note, docked, now); } catch (_) { note.round = null; away = false; }
+      if (away) {
+        // On its rounds: the structure it is docked at is seen to in rounds().
+      } else if (depot && docked !== positive(depot.stationID)) {
         // Go home to the HQ when nothing else holds the pilot.
         const job = deps.operations().getOperation(characterID);
         if (!job || !["active", "holding", "review"].includes(job.status)) {

@@ -662,6 +662,12 @@ function applyCommands(commands) {
         if (job && ["mine", "haul", "sell", "pi-collect", "gather", "trade-run"].includes(job.kind)) {
           operations.requestThreatRetreat(bot.characterID, 0, String(command.reason || "corp recall").slice(0, 80));
         }
+      } else if (command.type === "trade-deal") {
+        // A player asked this pilot's corporation for a trade deal.
+        const result = require("./playerBotTradeDealsRuntime").openFromChat(bot, positive(command.playerCharacterID));
+        const chat = require("./playerBotChatRuntime");
+        chat._testing.said.delete(positive(bot.characterID));
+        chat.say(bot, "brain", { text: String(result.message || "").slice(0, 190) }, command.room ? { room: String(command.room) } : {}).catch(() => {});
       } else if (command.type === "fleet-up") {
         require("./playerBotFleetUpRuntime").fleetUp(bot, positive(command.playerCharacterID));
       } else if (command.type === "share-location") {

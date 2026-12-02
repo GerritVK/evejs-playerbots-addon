@@ -838,7 +838,8 @@ function formEscortFleets(active, taken, settings) {
     if (!operation || operation.status !== "active" || !BOT_FLEET_COMMANDER_WORK.escort.has(operation.kind)) continue;
     const corporationID = positive(operation.corporationID);
     const commanderID = positive(operation.characterID);
-    if (!corporationID || taken.has(commanderID) || !isSuperHauler(commanderID)) continue;
+    // Super haulers always; any hauler on a trade deal delivery.
+    if (!corporationID || taken.has(commanderID) || (!isSuperHauler(commanderID) && !operation.deal)) continue;
     const character = deps.characters().getCharacterRecord(commanderID) || {};
     if (!positive(character.stationID || character.structureID)) continue;
     // Unseen, the haul goes on paper (quiet travel); an escort would keep it live.

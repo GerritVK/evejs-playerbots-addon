@@ -304,11 +304,13 @@ const GAME_TOOLS = Object.freeze([
     parameters: { type: "object", properties: {}, required: [] } },
   { name: "change_fit", description: "Go and refit your ship, when the player asks you to change your fit or your ship. style: what they asked for (for example armor, shield, missiles, drones, lasers), or empty.",
     parameters: { type: "object", properties: { style: { type: "string" } }, required: [] } },
+  { name: "trade_deal", description: "Open a trade deal between your corporation and the player's corporation, when the player asks to trade with your corporation, open a trade deal or set up a trade route.",
+    parameters: { type: "object", properties: {}, required: [] } },
   { name: "go_home", description: "Stop what you are doing and dock at home, when the player tells you to go home or dock up.",
     parameters: { type: "object", properties: {}, required: [] } },
 ]);
 const TOOL_KINDS = new Set(["reply", "mention", "pm"]);
-const ASKS_FOR_ACTION = /\b(fleet|join|follow|with me|on me|x up|where|location|position|link|fit|refit|fitting|swap|ship|dock|go home|head home|return|come)\b/i;
+const ASKS_FOR_ACTION = /\b(fleet|join|follow|with me|on me|x up|where|location|position|link|fit|refit|fitting|swap|ship|dock|go home|head home|return|come|trade deal|trade route|trade with|deal)\b/i;
 
 // Chat comes first: decisions (job picks, corporation reviews, banter) wait
 // while a chat line is being written, so a player's answer never queues
@@ -326,6 +328,7 @@ function toolCommands(event, calls) {
   const playerCharacterID = Number(c.playerID) || 0;
   for (const call of (calls || []).slice(0, 3)) {
     if (call.name === "fleet_up" && playerCharacterID) commands.push({ type: "fleet-up", characterID, playerCharacterID });
+    else if (call.name === "trade_deal" && playerCharacterID) commands.push({ type: "trade-deal", characterID, playerCharacterID, room: c.room || "" });
     else if (call.name === "share_location") commands.push({ type: "share-location", characterID, room: c.room || "" });
     else if (call.name === "change_fit") commands.push({ type: "change-fit", characterID, style: String((call.arguments || {}).style || "").slice(0, 40) });
     else if (call.name === "go_home") commands.push({ type: "go-home", characterID });

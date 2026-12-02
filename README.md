@@ -420,6 +420,8 @@ and so on; see [Roster and population](GUIDE.md#roster-and-population)).
 | `EVEJS_PLAYER_BOTS_LAST_RESORT_JOBS` | 1 | A pilot with no work in its corporation's priorities takes a job of last resort: what its ship is fitted for, an agent mission, or (GM assistance on) the ship its job needs (0: it waits) |
 | `EVEJS_PLAYER_BOTS_MOON_MINING` | 1 | Bots anchor refineries at free moons, run moon pulls for bot corporations and mine their ore fields before belts (0: off) |
 | `EVEJS_PLAYER_BOTS_MOON_PULL_HOURS` | 6 | With GM assistance on, hours after which a bot corporation's moon pull is brought forward to fracture (the game's shortest pull is 6 days) |
+| `EVEJS_PLAYER_BOTS_HIRING` | 1 | Corporations hire new pilots: orders from the Corporations page and from bot corporations nightly, seeded in one window from 04:00 while every bot stands down (0: off) |
+| `EVEJS_PLAYER_BOTS_TRADE_DEALS` | 1 | Trade deals between corporations, deliveries by escorted haulers, standing, alliance offers and the daily report by mail (0: off) |
 | `EVEJS_PLAYER_BOTS_SECURITY_CALL` | 1 | Security pilots answer a player's "security" or "under attack" in local or corp chat (0: off) |
 | `EVEJS_PLAYER_BOTS_STRUCTURE_FIT` | 1 | The HQ steward fits its headquarters structure with weapons, defences, ammunition and services (0: off) |
 | `EVEJS_PLAYER_BOTS_HQ_STEWARD` | 1 | One pilot per bot corporation holds its HQ: takes control of its guns, tidies its hangars, broadcasts propaganda (0: off) |

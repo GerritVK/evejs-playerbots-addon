@@ -477,6 +477,13 @@ function releaseStalledRoute(task) {
 async function handleNavigationJob(job = {}) {
   const taskID = String(job && job.payload && job.payload.taskID || "").trim().toUpperCase();
   if (!taskID) return { processed: false, reason: "missing-task-id" };
+  // New hires are being created: no new travel leg starts until they are aboard.
+  try {
+    if (require("./playerBotHiringRuntime").isSeeding()) {
+      await scheduleNavigationTask(taskID, Date.now() + 20_000);
+      return { processed: false, reason: "paused-for-hiring" };
+    }
+  } catch (_) { /* no hiring */ }
   const tasks = require("./playerBotTaskRuntime");
   const queuedTask = tasks.getTask(taskID);
   const stalled = await releaseStalledRouteDurable(queuedTask);

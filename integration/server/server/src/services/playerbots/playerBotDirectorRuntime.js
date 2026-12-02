@@ -267,6 +267,8 @@ function isEnabled() {
 // set not to assign work meanwhile (the default).
 function isPausedForSeeding() {
   try {
+    // New hires are being created (playerBotHiringRuntime): everyone stands down.
+    try { if (require("./playerBotHiringRuntime").isSeeding()) return true; } catch (_) { /* no hiring */ }
     // The world seed moves pilots itself; the director waits until it is done.
     try { if (require("./playerBotWorldSeedRuntime").isRunning()) return true; } catch (_) { /* no world seed */ }
     const settings = require("./playerBotConfigurationRuntime").getSettings();
@@ -1398,6 +1400,13 @@ function gateCampWanted(bot, operations) {
 // swaps to a mining ship); undefined means it has no hauler yet.
 const TRADE_RUN_COOLDOWN_MS = 30 * 60 * 1000;
 function chooseTradeAssignment(bot, options, balance, operations) {
+  // A trade partner's order comes before stocking the hub (playerBotTradeDealsRuntime).
+  try {
+    if (operations.hasRoleShipFit(bot, "trade")) {
+      const delivery = require("./playerBotTradeDealsRuntime").planDelivery(bot, { balance });
+      if (delivery) return { kind: "trade-run", plan: delivery };
+    }
+  } catch (_) { /* no deals */ }
   const upgrade = typeof operations.nextShipUpgrade === "function" ? operations.nextShipUpgrade(bot, "trade") : null;
   const lastOperation = typeof operations.peekOperation === "function"
     ? operations.peekOperation(bot.characterID)

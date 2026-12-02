@@ -1311,7 +1311,8 @@ function selectBots(corporationID, characterIDs) {
 
 const DASHBOARD_ACTIONS = new Set(["recall", "work", "cancel", "hq-set", "hq-clear", "deposit", "pause", "resume",
   "ships-set", "ships-clear", "voice-set", "voice-clear", "voice-forget", "voice-roll", "voices-fill", "voices-reroll", "orders-set", "orders-clear",
-  "skins-set", "skins-emblems",
+  "skins-set", "skins-emblems", "hire", "hire-cancel",
+  "deal-open", "deal-accept", "deal-decline", "deal-end", "deal-auto", "deal-order", "deal-order-cancel",
   "industry-queue-add", "industry-queue-fit", "industry-queue-remove", "industry-queue-move", "industry-queue-clear"]);
 
 // A rolled guide for a bot corporation, from its name (playerBotCorpVoiceRollRuntime).
@@ -1381,6 +1382,24 @@ function runCorporationCommand(corporationID, action, args = {}) {
     const result = name === "orders-set" ? orders.setOrders(id, Array.isArray(args.orders) ? args.orders : [args.orders].filter(Boolean)) : orders.clearOrders(id);
     appendCommandLog(id, { source: "dashboard", action: name, message: result.message, success: result.success });
     return { success: result.success, message: result.message, orders: describeOrders(id), standing: orders.describe(id) };
+  }
+  if (name === "hire" || name === "hire-cancel") {
+    const hiring = require("./playerBotHiringRuntime");
+    const result = name === "hire" ? hiring.place(id, args.quantity, { by: "player" }) : hiring.cancel(id);
+    appendCommandLog(id, { source: "dashboard", action: name, message: result.message, success: result.success });
+    return { success: result.success, message: result.message, orders: describeOrders(id), hiring: hiring.describe(id) };
+  }
+  if (name.startsWith("deal-")) {
+    const deals = require("./playerBotTradeDealsRuntime");
+    const result = name === "deal-open" ? deals.open(id, args.targetCorporationID, { by: "dashboard" })
+      : name === "deal-accept" ? deals.answer(args.dealID, id, true)
+        : name === "deal-decline" ? deals.answer(args.dealID, id, false)
+          : name === "deal-end" ? deals.end(args.dealID, id)
+            : name === "deal-auto" ? deals.setAuto(args.dealID, id, args.on !== false)
+              : name === "deal-order" ? deals.placeOrder(args.dealID, id, args.item, args.quantity, { by: "dashboard" })
+                : deals.cancelOrder(args.dealID, id, args.orderID);
+    appendCommandLog(id, { source: "dashboard", action: name, message: result.message, success: result.success });
+    return { success: result.success, message: result.message, orders: describeOrders(id), deals: deals.describe(id) };
   }
   if (name === "skins-set" || name === "skins-emblems") {
     const skins = require("./playerBotCorpSkinsRuntime");
