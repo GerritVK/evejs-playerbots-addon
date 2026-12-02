@@ -298,6 +298,8 @@ export const TOPICS = [
       p("How the corporation's pilots talk to each other and to strangers and how they handle danger, in your own words. It comes first in every line they write: a formal corporation stays formal. <strong>Roll from name</strong> writes one from the corporation's name; <strong>Fill empty guides</strong> does it for every bot corporation without one. The brain also learns lessons for the corporation on its own from its fights, losses and sightings; you can make it forget them."),
       h("HQ steward"),
       p("One industry or trade pilot of each bot corporation stays at headquarters. It takes control of a structure headquarters' guns when hostiles come onto its grid, tidies the corporation hangars there and broadcasts the corporation's propaganda every 45 minutes and after kills, losses and wars."),
+      h("Ship SKINs"),
+      p("One row for each hull the corporation's pilots fly, with the SKINs that hull can wear. Pick one and every bot of the corporation flying that hull wears it within a few minutes; <em>Plain hull</em> takes it off. SKINned ships also show the corporation and alliance emblems unless you untick the box."),
       h("Ordering just some pilots"),
       p("On the <strong>Pilots</strong> tab, tick pilots, then pick an order from the bar that appears: recall, send to work, pause, resume, stop, mine, PI colony, combat patrol or upgrade. The rest of the corporation is not disturbed. <em>Send to work</em> uses the mode and trips chosen under Orders on the Overview tab."),
       h("Command log"),

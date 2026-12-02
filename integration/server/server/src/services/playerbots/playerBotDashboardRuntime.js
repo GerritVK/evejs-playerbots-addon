@@ -1244,6 +1244,8 @@ function createPlayerBotDashboardRuntime(options = {}) {
     try { voice = require("./playerBotCorpVoiceRuntime").describe(id); } catch { voice = null; }
     let industry = null;
     try { industry = require("./playerBotIndustryChainRuntime").overview(id); } catch { industry = null; }
+    let skins = null;
+    try { skins = require("./playerBotCorpSkinsRuntime").describe(id); } catch { skins = null; }
     let standing = null;
     try {
       const corpOrders = require("./playerBotCorpOrdersRuntime");
@@ -1271,6 +1273,7 @@ function createPlayerBotDashboardRuntime(options = {}) {
       shipStyles,
       voice,
       standing,
+      skins,
       industry,
       orders,
       log,

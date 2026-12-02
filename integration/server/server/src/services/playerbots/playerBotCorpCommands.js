@@ -1311,6 +1311,7 @@ function selectBots(corporationID, characterIDs) {
 
 const DASHBOARD_ACTIONS = new Set(["recall", "work", "cancel", "hq-set", "hq-clear", "deposit", "pause", "resume",
   "ships-set", "ships-clear", "voice-set", "voice-clear", "voice-forget", "voice-roll", "voices-fill", "orders-set", "orders-clear",
+  "skins-set", "skins-emblems",
   "industry-queue-add", "industry-queue-fit", "industry-queue-remove", "industry-queue-move", "industry-queue-clear"]);
 
 // A rolled guide for a bot corporation, from its name (playerBotCorpVoiceRollRuntime).
@@ -1380,6 +1381,12 @@ function runCorporationCommand(corporationID, action, args = {}) {
     const result = name === "orders-set" ? orders.setOrders(id, Array.isArray(args.orders) ? args.orders : [args.orders].filter(Boolean)) : orders.clearOrders(id);
     appendCommandLog(id, { source: "dashboard", action: name, message: result.message, success: result.success });
     return { success: result.success, message: result.message, orders: describeOrders(id), standing: orders.describe(id) };
+  }
+  if (name === "skins-set" || name === "skins-emblems") {
+    const skins = require("./playerBotCorpSkinsRuntime");
+    const result = name === "skins-set" ? skins.setSkin(id, args.typeID, args.skinID) : skins.setEmblems(id, args.on !== false);
+    appendCommandLog(id, { source: "dashboard", action: name, message: result.message, success: result.success });
+    return { success: result.success, message: result.message, orders: describeOrders(id), skins: skins.describe(id) };
   }
   if (name.startsWith("industry-queue-")) {
     const chains = require("./playerBotIndustryChainRuntime");

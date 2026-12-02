@@ -5,6 +5,19 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: security forces fight again, standing orders, HQ stewards, better chat
 
+- **Corporation ship SKINs.** The Corporations page has a Ship SKINs panel:
+  one row for each hull the corporation's bots are flying, with a dropdown of
+  every SKIN that hull can wear (a CONCORD corporation's Marshal lists
+  Discovery Bound, for example). Pick one and every bot of that corporation
+  flying the hull is licensed for it and wears it within a few minutes;
+  players on grid see live bots change at once. "Plain hull" takes it off
+  again. By default SKINned ships also show the corporation emblem, and the
+  alliance emblem when the corporation is in one, on hulls that have them; a
+  tick box turns emblems off. These are the game's own SKINs; player-made
+  SKINR designs are not offered. The emblem positions are the add-on's best
+  reading of the client (`EVEJS_PLAYER_BOTS_EMBLEM_SLOTS`), so please report
+  a hull that shows them in the wrong place.
+  `EVEJS_PLAYER_BOTS_CORP_SKINS=0` turns the feature off.
 - **Security pilots and mining-fleet guards fight with everything they have.**
   Fleet guards and combat fleets now fight through the same combat step as
   patrols: lock, load the charge that reaches, bring offline guns online,

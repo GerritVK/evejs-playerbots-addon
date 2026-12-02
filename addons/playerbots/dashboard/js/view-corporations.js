@@ -181,6 +181,26 @@ function voiceHtml() {
 
 // Standing orders: up to three lasting goals that shape the job mix, the
 // work order and the brain (bot corporations only).
+// Ship SKINs: one row per hull the corporation's pilots fly, with the SKINs
+// that hull can wear.
+function skinsHtml() {
+  const info = detail.skins;
+  if (!info) return "";
+  const rows = info.hulls.map((hull) => {
+    const options = [`<option value="0">Plain hull</option>`].concat(hull.skins.map((skin) =>
+      `<option value="${skin.skinID}"${skin.skinID === hull.selected ? " selected" : ""}>${esc(skin.name)}</option>`)).join("");
+    return `<tr><td>${esc(hull.name)}</td><td class="muted">${num(hull.pilots)} flying</td><td>${hull.skins.length
+      ? `<select class="field" data-skin="${hull.typeID}" aria-label="SKIN for ${esc(hull.name)}">${options}</select>`
+      : `<span class="muted">No SKINs for this hull</span>`}</td></tr>`;
+  }).join("");
+  return `<h3>Ship SKINs</h3>
+    <p class="muted">Pick a SKIN for a hull and every bot of this corporation flying it wears it, within a few minutes.</p>
+    ${info.enabled ? "" : `<p class="muted">Corporation SKINs are switched off on this server.</p>`}
+    <label><input type="checkbox" data-skin-emblems${info.emblems ? " checked" : ""}> <span>Show corporation and alliance emblems on SKINned ships</span></label>
+    ${rows ? `<div class="table-wrap mt-4"><table><thead><tr><th>Ship</th><th>Pilots</th><th>SKIN</th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : `<p class="muted mt-4">No ships to list yet. Hulls appear here once this corporation's pilots are flying them.</p>`}`;
+}
+
 let standingDraft = null;
 function standingHtml() {
   const info = detail.standing;
@@ -401,6 +421,7 @@ const drawDetail = coalesce(async (reloadRoster) => {
   replaceKeepingFocus($("corp-ships"), shipsHtml());
   replaceKeepingFocus($("corp-voice"), voiceHtml());
   if ($("corp-standing")) replaceKeepingFocus($("corp-standing"), standingHtml());
+  if ($("corp-skins") && !$("corp-skins").contains(document.activeElement)) $("corp-skins").innerHTML = skinsHtml();
   replaceKeepingFocus($("corp-roster"), rosterHtml(roster, { specialties: c.specialties || [], selectionActions: selectionActions() }));
   $("corp-log").innerHTML = logHtml();
 });
@@ -458,7 +479,8 @@ async function renderDetail(fresh) {
         <div class="tab-overview"><div id="corp-status" class="panel"></div>
           <div class="grid-2 top"><div id="corp-orders" class="panel"></div><div id="corp-hq" class="panel"></div></div>
           <div class="grid-2 top"><div id="corp-standing" class="panel"></div><div id="corp-prio" class="panel"></div></div>
-          <div class="grid-2 top"><div id="corp-ships" class="panel"></div><div id="corp-voice" class="panel"></div></div></div>
+          <div class="grid-2 top"><div id="corp-ships" class="panel"></div><div id="corp-voice" class="panel"></div></div>
+          <div id="corp-skins" class="panel"></div></div>
         <div class="tab-pilots"><div id="corp-roster" class="panel"></div></div>
         <div class="tab-logo"><div id="corp-logo" class="panel"></div></div>
         <div class="tab-log"><div id="corp-log" class="panel"></div></div>
@@ -565,6 +587,11 @@ async function renderDetail(fresh) {
         return void runCorp("orders-set", { orders: [...new Set(orders)] }, null);
       }
       if (button.dataset.standing === "clear") { standingDraft = null; return void runCorp("orders-clear", {}, "Clear this corporation's standing orders? The brain may set new ones at its next review."); }
+    });
+    $("corp-skins").addEventListener("change", (event) => {
+      const target = event.target;
+      if (target.dataset.skin) { target.blur(); return void runCorp("skins-set", { typeID: Number(target.dataset.skin), skinID: Number(target.value) || 0 }, null); }
+      if ("skinEmblems" in target.dataset) { target.blur(); return void runCorp("skins-emblems", { on: target.checked }, null); }
     });
     $("corp-hq").addEventListener("input", (event) => {
       if (event.target.dataset.hq === "id") hqDraft = event.target.value;
