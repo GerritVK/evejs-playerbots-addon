@@ -105,7 +105,9 @@ function classify(text) {
 function normalizeOrder(input, setBy) {
   const raw = typeof input === "string" ? { text: input } : (input && typeof input === "object" ? input : {});
   const id = Object.hasOwn(ORDERS, String(raw.id || "")) ? String(raw.id) : classify(raw.text || raw.id);
-  const text = String(raw.text || (id ? ORDERS[id].label : "")).replace(/\s+/g, " ").trim().slice(0, 120);
+  // A catalog id given as the text ("expand") shows as its label.
+  const given = String(raw.text || "").trim();
+  const text = String(id && (!given || Object.hasOwn(ORDERS, given)) ? ORDERS[id].label : given).replace(/\s+/g, " ").trim().slice(0, 120);
   if (!text) return null;
   return { id, text, setBy, locked: setBy === "dashboard", at: new Date().toISOString() };
 }
@@ -137,7 +139,8 @@ function entryFor(corporationID) {
 }
 
 function getOrders(corporationID) {
-  return (entryFor(corporationID).orders || []).slice(0, MAX_ORDERS);
+  return (entryFor(corporationID).orders || []).slice(0, MAX_ORDERS)
+    .map((order) => (order && order.id && Object.hasOwn(ORDERS, String(order.text)) ? { ...order, text: ORDERS[order.id].label } : order));
 }
 
 function hasOrder(corporationID, orderID) {
