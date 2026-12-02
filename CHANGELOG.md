@@ -3,6 +3,79 @@
 Newest first. The Docker add-on keeps the upstream version number (0.2.152);
 the Windows launcher package adds a fourth number for its own releases.
 
+## Unreleased: security forces fight again, standing orders, HQ stewards, better chat
+
+- **Security pilots and mining-fleet guards fight with everything they have.**
+  Fleet guards and combat fleets now fight through the same combat step as
+  patrols: lock, load the charge that reaches, bring offline guns online,
+  fire guns and launchers, run tackle and propulsion, launch drones and fly
+  the fit's role. Before, a guard hugged its fleet commander, fired only
+  when the target happened to be locked, and pilots in CONCORD hulls (which
+  carry no drones) turned away as "no combat drones" before their guns were
+  read. A guard answers any threat on its miners without being asked, and
+  leaves the commander's side to do it.
+- **Guards are replaced.** A guard that loses its ship is replaced at once;
+  it refits and comes back as a second guard. A miner whose guard is out on
+  grid no longer calls for help; a fleet without one does, with a clickable
+  location link.
+- **Achievements are off.** Thousands of bots fed the achievement catalog on
+  every chat line, jump, kill and market order. Nobody needs them here, so
+  they are off for bots and players (`EVEJS_PLAYER_BOTS_ACHIEVEMENTS=1` turns
+  them back on).
+- **Standing orders replace corporation specialties.** Each bot corporation
+  has up to three standing orders ("Expand our borders", "Work on industry
+  tasks", "Raid our rivals", ...), set on the Corporations page or by the
+  brain, which now reviews every bot corporation hourly and leaves the
+  orders you set alone. Every bot corporation keeps at least one pilot in
+  every job (trade, industry, planetary, security or piracy, sovereignty) and
+  shares the rest by its orders and priorities; the founding specialty only
+  seeded the first order. Pilots move a few at a time, only when docked and
+  between jobs, so a big roster takes a day or two to rebalance.
+- **Priorities lead in order.** A corporation's first priority now gets the
+  biggest share of the director's attention (the old order took turns
+  equally), and standing orders imply priorities when none are set. Until 90%
+  of a corporation's security and piracy pilots fly combat ships, they are
+  looked at first, so their ship and fit upgrades come before anyone else's.
+- **Raids.** Corporations send gangs into rivals' space every few hours
+  (hourly under a "Raid our rivals" order): only in low and null security
+  space, or anywhere against a corporation they are at war with.
+- **HQ stewards.** One industry or trade pilot of each bot corporation lives
+  at its headquarters: it takes control of a structure HQ's guns when
+  hostiles come onto its grid, keeps the corporation hangars there tidy, and
+  broadcasts pro-corporation propaganda every 45 minutes and after kills,
+  losses and wars. A corporation without a structure keeps building toward
+  one; its steward talks and tidies meanwhile.
+- **Chat follows the corporation's voice.** A corporation's guide now comes
+  first and is repeated last in every prompt: a formal corporation stays
+  formal (no "noob" or "scrub"). Guides can be rolled from the corporation's
+  name on the Corporations page, one at a time or for every bot corporation
+  without one; player corporations are never rolled.
+- **Less noise, more talk.** Lines nobody can read are never written (local
+  only where a player is, corp chat only while a person of that corporation
+  is online), which takes most of the load off the brain and the chat
+  server. o7 at most once per system every 15 minutes; losses are mourned
+  less and without whining; bots banter about every six minutes where a
+  player can read local. With the brain live, bots say only its words, never
+  a stock line.
+- **Bots act on what you tell them.** Through the brain's game tools, a bot
+  you talk to can fleet up with you ("fleet up with me": it joins your fleet,
+  or makes you one), post where it is, refit, or go home.
+- **Pick the brain's model by hand.** The Brain page can pin a model,
+  overriding "fastest first" until you set it back to automatic. Test
+  connection lists only the models that can use the bots' game tools.
+- **Combat diagnostics.** Every pilot in a fight logs one line every 10
+  minutes: ship, role, guns fitted, online and loaded, what it fired, and
+  why it left.
+
+Upgrading: rebuild with `RebuildPlayerbots.bat` (or `playerbots.py`), then
+restart. Allow about an hour after a restart for bots to look busy, and a
+day or two for corporations to reach their new job mix.
+
+Coming next: an Industry tab with a per-corporation build queue.
+
+For the love of the Emperor, please open an issue on the linked GitHub if
+something is not working as intended, rather than reporting it in Discord.
+
 ## Unreleased: bots fight with their guns, remember players, and corporations choose their ships
 
 - **Security pilots fire their guns again.** Pilots whose guns had gone
