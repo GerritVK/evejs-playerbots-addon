@@ -386,7 +386,7 @@ function logHtml() {
 function drawTabs() {
   if (!$("corp-tabs") || !detail) return;
   const c = detail.corporation;
-  const tabs = [["overview", "Overview", "corporations", ""], ["pilots", "Pilots", "users", num(c.botCount)], ["logo", "Logo", "image", ""], ["log", "Command log", "list", num((detail.log || []).length)]];
+  const tabs = [["overview", "Overview", "corporations", ""], ["pilots", "Pilots", "users", num(c.botCount)], ["skins", "Ship SKINs", "ship", detail.skins ? num(detail.skins.hulls.filter((hull) => hull.selected).length) : ""], ["logo", "Logo", "image", ""], ["log", "Command log", "list", num((detail.log || []).length)]];
   $("corp-tabs").innerHTML = tabs.map(([id, label, iconName, count]) => `<button type="button" data-tab="${id}" class="${id === detailTab ? "active" : ""}" aria-pressed="${id === detailTab}">${icon(iconName, { size: 18 })}${label}${count ? `<span class="tab-count">${count}</span>` : ""}</button>`).join("");
 }
 
@@ -479,8 +479,8 @@ async function renderDetail(fresh) {
         <div class="tab-overview"><div id="corp-status" class="panel"></div>
           <div class="grid-2 top"><div id="corp-orders" class="panel"></div><div id="corp-hq" class="panel"></div></div>
           <div class="grid-2 top"><div id="corp-standing" class="panel"></div><div id="corp-prio" class="panel"></div></div>
-          <div class="grid-2 top"><div id="corp-ships" class="panel"></div><div id="corp-voice" class="panel"></div></div>
-          <div id="corp-skins" class="panel"></div></div>
+          <div class="grid-2 top"><div id="corp-ships" class="panel"></div><div id="corp-voice" class="panel"></div></div></div>
+        <div class="tab-skins"><div id="corp-skins" class="panel"></div></div>
         <div class="tab-pilots"><div id="corp-roster" class="panel"></div></div>
         <div class="tab-logo"><div id="corp-logo" class="panel"></div></div>
         <div class="tab-log"><div id="corp-log" class="panel"></div></div>

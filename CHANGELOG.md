@@ -17,7 +17,7 @@ the Windows launcher package adds a fourth number for its own releases.
   work even when the working cap is full. Pilots in capsules are still
   handled by ship recovery first. `EVEJS_PLAYER_BOTS_LAST_RESORT_JOBS=0`
   turns the last-resort jobs off.
-- **Corporation ship SKINs.** The Corporations page has a Ship SKINs panel:
+- **Corporation ship SKINs.** A corporation's page has a Ship SKINs tab:
   one row for each hull the corporation's bots are flying, with a dropdown of
   every SKIN that hull can wear (a CONCORD corporation's Marshal lists
   Discovery Bound, for example). Pick one and every bot of that corporation
