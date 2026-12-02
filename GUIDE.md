@@ -337,6 +337,17 @@ Bots in a player-led corporation pay it 75% of their cumulative net profit
 counted as capital, not loss). Bots in a bot-led corporation pay it 35% of
 each profitable job.
 
+Corporations no longer stay with their founding specialty. Every bot
+corporation keeps at least one pilot in every job (trade, industry,
+planetary, security or piracy, sovereignty) and shares the rest by its
+**standing orders** (up to three: set on the Corporations page, or by the
+brain's hourly review, which keeps the ones you set) and priorities. The
+founding specialty seeds the first order. Pilots move a few at a time when
+docked and between jobs; a big roster takes a day or two to settle. One
+industry or trade pilot per bot corporation is its **HQ steward**: it takes
+control of a structure HQ's guns against hostiles, tidies the hangars there
+and broadcasts the corporation's propaganda.
+
 ### Work limits and director timing
 
 Work slots (`EVEJS_PLAYER_BOTS_MAX_CONCURRENT_WORK`, default 25,000) is the

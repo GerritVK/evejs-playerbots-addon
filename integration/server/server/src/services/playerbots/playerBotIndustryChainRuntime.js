@@ -373,13 +373,16 @@ function queueAddFit(corporationID, fitKey, count) {
 function brainQueue(corporationID, picks) {
   const id = positive(corporationID);
   if (!id || !isBotRun(id)) return { success: false, message: "bot corporations only" };
+  // Only what the plan itself listed: the corporation's needs or its priced shortlist.
+  const plan = getPlan(id) || {};
+  const allowed = new Set([...(plan.needs || []), ...(plan.shortlist || [])].map((row) => positive(row.typeID)));
   const queue = readQueue(id);
   let open = queue.entries.filter((entry) => entry.setBy === "brain" && entry.status !== "done").length;
   let added = 0;
   for (const pick of (Array.isArray(picks) ? picks : []).slice(0, 2)) {
     if (open >= 5) break;
     const typeID = positive(pick && pick.typeID);
-    if (!typeID || queue.entries.some((entry) => entry.typeID === typeID && entry.status !== "done")) continue;
+    if (!typeID || !allowed.has(typeID) || queue.entries.some((entry) => entry.typeID === typeID && entry.status !== "done")) continue;
     const result = queueAdd(id, String(typeID), Math.max(1, Math.min(100, Math.trunc(Number(pick.quantity) || 1))), { setBy: "brain", why: String(pick.why || "").slice(0, 120) });
     if (result.success) { added += 1; open += 1; }
   }

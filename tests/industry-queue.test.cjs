@@ -71,6 +71,8 @@ test("the catalog groups buildable items by category and group; the brain queues
     const ships = catalog.categories.find((category) => category.name === "Ships");
     assert.equal(ships.groups[0].name, "Combat Battlecruiser");
     assert.equal(ships.groups[0].items[0].name, "Drake");
+    chains._testing.memory.plans = { 9: { corporationID: 9, needs: [{ typeID: 2, units: 3 }], shortlist: [{ typeID: 3 }, { typeID: 4 }] } };
+    assert.equal(chains.brainQueue(9, [{ typeID: 24698, quantity: 1 }]).added, 0, "only needs and shortlist");
     const result = chains.brainQueue(9, [{ typeID: 2, quantity: 3 }, { typeID: 3, quantity: 1 }, { typeID: 4, quantity: 1 }]);
     assert.equal(result.added, 2);
     assert.ok(chains.getQueue(9).every((entry) => entry.setBy === "brain"));

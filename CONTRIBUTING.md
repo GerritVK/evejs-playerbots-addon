@@ -142,3 +142,20 @@ disposable EveJS server built from a stock checkout with the add-on
 installed. Use copied test data, never a player's save. Record what was run
 and what it proves in the pull request. Earlier native validation notes (PRs
 #2–#6 and local defense) are in the git history.
+
+## Corporations, orders and industry (December 2026)
+
+- A corporation's founding specialty only seeds its first standing order
+  (`playerBotCorpOrdersRuntime.js`). The job mix comes from `jobTargets`:
+  one pilot in every job, the rest by order and priority weight. Do not
+  reintroduce fixed per-specialty shares.
+- Orders set on the dashboard are `locked`; brain commands must never replace
+  them. The brain may only pick catalog order ids, and the server applies at
+  most one review per corporation per hour.
+- Fleet duty and patrols fight through `playerBotCombatStepRuntime.step`;
+  new combat paths should do the same rather than activate weapons directly.
+- Chat lines are written only for an audience (a player in the system, or an
+  online person in the corporation); keep new chat kinds behind `say()`.
+- The industry build queue (`playerBotIndustryChainRuntime.js`) comes before
+  doctrine and profit targets and is never sold. The brain may queue only
+  typeIDs from the plan's own `needs` and `shortlist`, server-side checked.

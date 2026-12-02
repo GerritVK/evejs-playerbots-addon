@@ -466,6 +466,20 @@ pilots, patrols (salvage) and gatherers (gas, moon materials, relics,
 datacores) feed it, and anything short is bought. Output is sold at
 headquarters. `/bots` corp deposit settings still apply.
 
+**The Industry tab** (dashboard, Manage) shows one corporation's production:
+targets and why, jobs by state, raw materials still owed, purchases, its plan
+log and sales. Its **build queue** comes before everything else: pick items
+from the dropdowns (category, group, item: anything with a blueprint or
+reaction), or queue a whole corporation fit (hull, modules, drones). Queued
+items are built from the whole tree, raw materials are delivered or bought with
+corp funds, and the finished items stay in the Industry hangar, never sold.
+What the hangar already held when you queued an item is not counted. **Player
+corporations** can queue too: their bot members build it with the
+corporation's wallet and hangars (they get factory and wallet roles for
+that). The brain's hourly review queues what a bot corporation needs, or
+profitable products when it needs nothing (two items a pass, five of its own
+open at most; it never touches what you queued).
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `EVEJS_PLAYER_BOTS_INDUSTRY_CHAINS` | `1` | `0` turns corporation chains off (the old per-pilot cycle runs instead) |
