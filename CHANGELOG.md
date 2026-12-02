@@ -71,7 +71,13 @@ Upgrading: rebuild with `RebuildPlayerbots.bat` (or `playerbots.py`), then
 restart. Allow about an hour after a restart for bots to look busy, and a
 day or two for corporations to reach their new job mix.
 
-Coming next: an Industry tab with a per-corporation build queue.
+- **Industry tab.** Pick a corporation and see its production: targets
+  and why (queue, members' ships, profit), jobs by state, the raw materials
+  its miners and PI pilots still owe, what it buys instead, its plan log and
+  sales. Queue items to build (by name or type ID, up to 20 open): queued
+  items come before anything else, bots build the whole tree, raw materials
+  are delivered or bought with corp funds, and the finished items stay in
+  the corporation hangar at headquarters (Industry) and are never sold.
 
 For the love of the Emperor, please open an issue on the linked GitHub if
 something is not working as intended, rather than reporting it in Discord.

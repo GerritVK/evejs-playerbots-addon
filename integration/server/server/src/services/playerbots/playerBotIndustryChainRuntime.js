@@ -149,6 +149,146 @@ function note(plan, message) {
   plan.history = [...(plan.history || []), { at: new Date().toISOString(), message: String(message).slice(0, 300) }].slice(-40);
 }
 
+// ---------------------------------------------------------------- build queue
+// A corporation's build queue, set on the dashboard's Industry tab: items and
+// quantities the corporation builds before anything else, in order. Each is
+// expanded into its whole production tree like any target (components,
+// reactions, invention), its raw needs go to the corp's miners and PI pilots
+// and the rest is bought with corp funds; the finished items stay in the
+// corporation hangar at headquarters (division 3, Industry) and are never
+// put up for sale. An entry is done once the hangar holds its quantity.
+
+const QUEUE_PREFIX = "_playerBotIndustryQueue_";
+const MAX_QUEUE = 20;
+const MAX_QUEUE_UNITS = 100_000;
+const queues = new Map(); // corporationID -> { entries, nextID }
+
+function readQueue(corporationID) {
+  const id = positive(corporationID);
+  if (!queues.has(id)) {
+    let stored = null;
+    try {
+      const result = store().read(TABLE, `/${QUEUE_PREFIX}${id}`);
+      stored = result && result.success && result.data && result.data.playerBotIndustryQueue || null;
+    } catch (_) { stored = null; }
+    queues.set(id, { entries: Array.isArray(stored && stored.entries) ? stored.entries : [], nextID: Number(stored && stored.nextID) || 1 });
+  }
+  return queues.get(id);
+}
+
+function saveQueue(corporationID, queue) {
+  const id = positive(corporationID);
+  queues.set(id, queue);
+  try { store().write(TABLE, `/${QUEUE_PREFIX}${id}`, { playerBotIndustryQueue: queue }); } catch (_) { /* kept in memory */ }
+  // The next plan puts the queue first at once.
+  memory.noPlan.delete(id);
+  memory.replanSoon = memory.replanSoon || new Set();
+  memory.replanSoon.add(id);
+}
+
+function typeLabel(typeID) {
+  try { return String((deps.registry().resolveItemByTypeID(positive(typeID)) || {}).name || `type ${positive(typeID)}`); } catch (_) { return `type ${positive(typeID)}`; }
+}
+
+function getQueue(corporationID) {
+  return readQueue(corporationID).entries.map((entry) => ({ ...entry, name: entry.name || typeLabel(entry.typeID) }));
+}
+
+function queueAdd(corporationID, item, quantity) {
+  const id = positive(corporationID);
+  if (!id) return { success: false, message: "A corporation is required." };
+  const count = Math.trunc(Number(quantity) || 0);
+  if (count <= 0 || count > MAX_QUEUE_UNITS) return { success: false, message: `Choose a quantity from 1 to ${MAX_QUEUE_UNITS.toLocaleString("en-US")}.` };
+  let match = null;
+  try {
+    const registry = deps.registry();
+    match = /^\d+$/.test(String(item).trim()) ? registry.resolveItemByTypeID(positive(item)) : null;
+    if (!match) {
+      const found = registry.resolveItemByName(String(item || ""));
+      if (!found || !found.success) {
+        const hint = found && found.suggestions && found.suggestions.length ? ` Did you mean: ${found.suggestions.slice(0, 5).join(", ")}?` : "";
+        return { success: false, message: `No single item matches "${String(item).slice(0, 60)}".${hint}` };
+      }
+      match = found.match;
+    }
+  } catch (_) { match = null; }
+  const typeID = positive(match && match.typeID);
+  if (!typeID) return { success: false, message: "That item was not found." };
+  let buildable = false;
+  try {
+    const graph = deps.graph().getServerGraph();
+    buildable = Boolean(graph && graph.producers && graph.producers.get(typeID));
+  } catch (_) { buildable = false; }
+  if (!buildable) return { success: false, message: `${typeLabel(typeID)} has no blueprint or reaction the corporation can use, so it cannot be queued.` };
+  const queue = readQueue(id);
+  if (queue.entries.filter((entry) => entry.status !== "done").length >= MAX_QUEUE) return { success: false, message: `The queue holds at most ${MAX_QUEUE} open items.` };
+  const entry = { id: queue.nextID++, typeID, name: typeLabel(typeID), quantity: count, status: "queued", addedAt: new Date().toISOString() };
+  queue.entries.push(entry);
+  saveQueue(id, queue);
+  return { success: true, message: `Queued ${count.toLocaleString("en-US")} x ${entry.name}. Builders start on it at the next plan.`, entry };
+}
+
+function queueRemove(corporationID, entryID) {
+  const id = positive(corporationID);
+  const queue = readQueue(id);
+  const before = queue.entries.length;
+  queue.entries = queue.entries.filter((entry) => entry.id !== positive(entryID));
+  if (queue.entries.length === before) return { success: false, message: "That queue item is gone already." };
+  saveQueue(id, queue);
+  return { success: true, message: "Removed from the queue. Jobs already running finish; nothing new starts for it." };
+}
+
+function queueMove(corporationID, entryID, direction) {
+  const id = positive(corporationID);
+  const queue = readQueue(id);
+  const index = queue.entries.findIndex((entry) => entry.id === positive(entryID));
+  const to = index + (String(direction) === "up" ? -1 : 1);
+  if (index < 0 || to < 0 || to >= queue.entries.length) return { success: false, message: "It cannot move further." };
+  [queue.entries[index], queue.entries[to]] = [queue.entries[to], queue.entries[index]];
+  saveQueue(id, queue);
+  return { success: true, message: "Queue order changed." };
+}
+
+function queueClear(corporationID, onlyDone = false) {
+  const id = positive(corporationID);
+  const queue = readQueue(id);
+  queue.entries = onlyDone ? queue.entries.filter((entry) => entry.status !== "done") : [];
+  saveQueue(id, queue);
+  return { success: true, message: onlyDone ? "Finished items cleared from the queue." : "Queue cleared." };
+}
+
+// Open queue entries as plan targets, first in line; entries whose quantity
+// is in the hangar are marked done.
+function queueTargets(corporationID, stock) {
+  const id = positive(corporationID);
+  const queue = readQueue(id);
+  let changed = false;
+  const targets = [];
+  for (const entry of queue.entries) {
+    if (entry.status === "done") continue;
+    const have = Number(stock[String(entry.typeID)] || 0);
+    entry.inHangar = have;
+    if (have >= entry.quantity && entry.status === "building") {
+      entry.status = "done";
+      entry.doneAt = new Date().toISOString();
+      changed = true;
+      continue;
+    }
+    targets.push({ typeID: entry.typeID, units: entry.quantity, reason: "queue", queueID: entry.id });
+  }
+  if (changed) saveQueue(id, queue);
+  return targets;
+}
+
+function markQueue(corporationID, queueID, status) {
+  const queue = readQueue(corporationID);
+  const entry = queue.entries.find((row) => row.id === positive(queueID));
+  if (!entry || entry.status === status || entry.status === "done") return;
+  entry.status = status;
+  if (status === "done") entry.doneAt = new Date().toISOString();
+  saveQueue(corporationID, queue);
+}
+
 // ---------------------------------------------------------------- prices
 
 function priceOf(typeID) {
@@ -348,6 +488,10 @@ function planCorporation(corporationID, options = {}) {
     return null;
   }
   const previous = getPlan(corp);
+  if (memory.replanSoon && memory.replanSoon.has(corp)) {
+    memory.replanSoon.delete(corp);
+    options = { ...options, force: true };
+  }
   if (previous && !options.force) {
     const age = Date.now() - (Date.parse(previous.plannedAt || 0) || 0);
     const queued = (previous.jobs || []).some((job) => job.status === "queued");
@@ -380,17 +524,22 @@ function planCorporation(corporationID, options = {}) {
     }
   } catch (_) { /* market unavailable: plan from hangar stock */ }
   const members = options.members || corpMembers(corp);
-  const targets = doctrineTargets(corp, members);
+  // The corporation's own build queue comes first.
+  const queued = queueTargets(corp, stock);
+  const targets = [...queued, ...doctrineTargets(corp, members)];
   const budget = corpBalance(corp) * CORP_BUDGET_SHARE;
   const profit = profitTarget(graph, budget, isBuildable);
   if (profit) targets.push(profit);
   const meByType = blueprintMEs(corp, officeID);
-  for (const target of targets.filter((entry) => !(Number(plan.dropped[String(entry.typeID)]) > Date.now())).slice(0, MAX_TARGETS)) {
+  for (const target of targets.filter((entry) => !(Number(plan.dropped[String(entry.typeID)]) > Date.now())).slice(0, Math.max(MAX_TARGETS, queued.length + 2))) {
     const expanded = deps.graph().expand(graph, target.typeID, target.units, {
       stock,
       buildable: isBuildable,
       blueprintME: (blueprintTypeID) => meByType.get(positive(blueprintTypeID)) || 0,
     });
+    // Nothing left to build: done when the hangar covers it, otherwise it is
+    // waiting on something the corporation cannot build here (bought instead).
+    if (target.reason === "queue") markQueue(corp, target.queueID, expanded.jobs.length ? "building" : Object.keys(expanded.buy || {}).length ? "waiting" : "done");
     if (!expanded.jobs.length) continue;
     // Expansion consumed stock; carry the remainder to the next target.
     plan.targets.push({ ...target, jobs: expanded.jobs.length });
@@ -1097,6 +1246,8 @@ async function sellFinished(operation, bot, kit, plan) {
     }
     let listed = 0;
     for (const [typeID, target] of done) {
+      // Queued builds stay in the corporation hangar for its members.
+      if (target.reason === "queue") continue;
       if (target.reason === "doctrine" && (target.listed || 0) >= 1) continue;
       const stacks = corpItems(plan.corporationID, plan.officeID, FLAG_CORP_HANGAR_1 + INDUSTRY_DIVISION - 1)
         .filter((item) => positive(item.typeID) === positive(typeID) && !(item.singleton && isBlueprintItem(item)));
@@ -1165,8 +1316,49 @@ function describe(corporationID) {
   return `Industry plan for ${plan.corporationID} at ${plan.hubStationID}: ${plan.targets.length} target(s); jobs ${JSON.stringify(counts)}; planned ${plan.plannedAt}.`;
 }
 
+// Everything the Industry tab shows for one corporation.
+function overview(corporationID) {
+  const id = positive(corporationID);
+  const plan = getPlan(id);
+  const label = (typeID) => typeLabel(typeID);
+  const jobs = ((plan && plan.jobs) || []).slice(0, 200).map((job) => ({
+    id: job.id, status: job.status, activity: job.activity || "manufacturing", typeID: positive(job.productTypeID || job.typeID),
+    name: label(job.productTypeID || job.typeID), runs: Number(job.runs) || 0, units: Number(job.units || job.quantity) || 0,
+    target: positive(job.target), targetName: job.target ? label(job.target) : "", reason: job.reason || "",
+    builderID: positive(job.claimedBy || job.characterID), message: String(job.message || "").slice(0, 160),
+  }));
+  const counts = {};
+  for (const job of jobs) counts[job.status] = (counts[job.status] || 0) + 1;
+  const listOf = (map) => Object.entries(map || {}).map(([typeID, quantity]) => ({ typeID: positive(typeID), name: label(typeID), quantity: Number(quantity) || 0 }))
+    .sort((a, b) => b.quantity - a.quantity).slice(0, 60);
+  let botRun = false;
+  try { botRun = isBotRun(id); } catch (_) { botRun = false; }
+  return {
+    enabled: enabled(),
+    botRun,
+    hubStationID: positive(plan && plan.hubStationID),
+    plannedAt: plan ? plan.plannedAt : null,
+    targets: ((plan && plan.targets) || []).map((target) => ({ ...target, name: label(target.typeID) })),
+    jobs,
+    counts,
+    raw: listOf(plan && plan.raw),
+    buy: listOf(plan && plan.buy),
+    history: ((plan && plan.history) || []).slice(-20).reverse(),
+    sold: ((plan && plan.sold) || []).slice(-15).reverse().map((row) => ({ ...row, name: label(row.typeID) })),
+    builders: activeBuilders(id),
+    queue: getQueue(id),
+    maxQueue: MAX_QUEUE,
+  };
+}
+
 module.exports = {
   INDUSTRY_DIVISION,
+  overview,
+  getQueue,
+  queueAdd,
+  queueClear,
+  queueMove,
+  queueRemove,
   advance,
   describe,
   ensureBuilderRoles,
@@ -1185,6 +1377,6 @@ module.exports = {
     memory,
     deps,
     setRepo(value) { repo = value; },
-    reset() { memory.plans = null; memory.prices.clear(); memory.demand.clear(); memory.noPlan.clear(); memory.profitCursor = 0; memory.candidates = null; repo = null; },
+    reset() { queues.clear(); memory.plans = null; memory.prices.clear(); memory.demand.clear(); memory.noPlan.clear(); memory.profitCursor = 0; memory.candidates = null; repo = null; },
   },
 };
