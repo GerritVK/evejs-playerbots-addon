@@ -379,6 +379,7 @@ function markRivalWar(corporationID, targetCorporationID, reason = "rival") {
   record.rivalReason = String(reason).slice(0, 40);
   data.pairs[key] = record;
   save();
+  try { require("./playerBotHqStewardRuntime").onCorpEvent(corporationID, `we are going to war with corporation ${targetCorporationID}`); } catch (_) { /* no steward */ }
   return true;
 }
 

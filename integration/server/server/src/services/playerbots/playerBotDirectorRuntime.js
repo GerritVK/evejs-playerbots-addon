@@ -1500,6 +1500,8 @@ function chooseStructureMaintenanceAssignment(bot, plan, operations, options = {
 }
 
 function chooseAssignment(bot, options = {}) {
+  // The HQ steward stays at its headquarters (playerBotHqStewardRuntime).
+  try { if (require("./playerBotHqStewardRuntime").isSteward(bot && bot.characterID)) return null; } catch (_) { /* no steward */ }
   try { fitDoctrines()?.tickDirectorPilot(bot); } catch (_) {}
   const balance = Number(getCharacterWallet(bot.characterID)?.balance) || 0;
   const operations = require("./playerBotOperationRuntime");

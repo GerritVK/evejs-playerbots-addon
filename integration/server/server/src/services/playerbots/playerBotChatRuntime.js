@@ -44,6 +44,13 @@ const CANNED = Object.freeze({
   salt: ["Enjoy it while it lasts, {attacker}.", "This isn't over, {attacker}.", "Lucky shot. I'll be back."],
   mourn: ["Lost my ship to {attacker} in {system}. Who's up for revenge?", "{attacker} killed me in {system}. Hunt them."],
   warn: ["Hostile {attacker} in {system}. Heads up.", "{attacker} spotted in {system}, watch yourselves."],
+  // The HQ steward's broadcasts (playerBotHqStewardRuntime); the brain writes
+  // them in the corporation's voice when it is live.
+  propaganda: [
+    "{corpName} holds the line. Fly with us, fly proud.",
+    "Another good day for {corpName}. Our pilots deliver.",
+    "{corpName}: steady hands, full hangars, sharp guns.",
+  ],
 });
 const BRAIN_OFF_NOTICE = "Brain offline. Running on autopilot until it is back.";
 const BRAIN_ON_NOTICE = "Brain back online.";
@@ -374,11 +381,17 @@ function onMentioned(bot, details = {}) {
 
 // After a fight: gloat in local on a kill; salt in local and mourn in corp on a loss.
 function onKill(bot, details = {}) {
+  stewardEvent(bot, `${bot.characterName} scored a kill${details.systemID ? ` in system ${details.systemID}` : ""}`);
   said.delete(positive(bot.characterID));
   return say(bot, "gloat", context(bot, { attackerCharacterID: details.victimCharacterID, systemID: details.systemID }));
 }
 
+function stewardEvent(bot, text) {
+  try { require("./playerBotHqStewardRuntime").onCorpEvent(bot && bot.corporationID, text); } catch (_) { /* no steward */ }
+}
+
 function onLoss(bot, details = {}) {
+  stewardEvent(bot, `${bot.characterName} lost a ship${details.systemID ? ` in system ${details.systemID}` : ""}`);
   said.delete(positive(bot.characterID));
   const values = context(bot, { attackerCharacterID: details.killerCharacterID, systemID: details.systemID });
   return say(bot, "salt", values).then(() => {

@@ -28,6 +28,7 @@ const KIND = {
   salt: "{attacker} just destroyed your ship. React in local like a good sport or a sore loser, briefly; no crying.",
   mourn: "Your ship was just destroyed by {attacker}. Tell your corporation in corp chat in a few words: shrug it off, joke, or plan payback. No whining.",
   warn: "Warn your corporation in corp chat: hostile {attacker} spotted in {system}.",
+  propaganda: "You are {corpName}'s propagandist at its headquarters. Broadcast one line of rousing pro-corporation propaganda: praise its pilots and its cause. Its standing orders: {orders}. Lately: {events}. Make it sound like a corporation's own announcement, not an advert.",
 };
 
 function fill(text, values) {

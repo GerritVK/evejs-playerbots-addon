@@ -2106,6 +2106,7 @@ function start() {
   try { require("./playerBotProfilerRuntime").startWatch(); } catch (_) { /* profiling is optional */ }
   try { require("./playerBotPerfLogRuntime").start(); } catch (_) { /* the record is optional */ }
   try { require("./playerBotCorpMixRuntime").start(); } catch (_) { /* corporations stay as they are */ }
+  try { require("./playerBotHqStewardRuntime").start(); } catch (_) { /* no HQ stewards */ }
   require("./playerBotPortraitRuntime").startPortraitRepair(playerBots.listBotProfiles());
   const bots = playerBots.listBots();
   const capacity = require("./playerBotDirectorRuntime").enforceConcurrentWorkLimit();
