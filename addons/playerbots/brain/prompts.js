@@ -25,8 +25,8 @@ const KIND = {
   pm: "{attacker} sent you a private message: \"{heard}\". Answer them privately.",
   mention: "{attacker} mentioned you by name in local: \"{heard}\". Answer them.",
   gloat: "You just destroyed {attacker}'s ship. Rub it in.",
-  salt: "{attacker} just destroyed your ship. React in local.",
-  mourn: "Your ship was just destroyed by {attacker}. Tell your corporation in corp chat, angry, and ask for revenge.",
+  salt: "{attacker} just destroyed your ship. React in local like a good sport or a sore loser, briefly; no crying.",
+  mourn: "Your ship was just destroyed by {attacker}. Tell your corporation in corp chat in a few words: shrug it off, joke, or plan payback. No whining.",
   warn: "Warn your corporation in corp chat: hostile {attacker} spotted in {system}.",
 };
 
@@ -60,13 +60,14 @@ function memoryLines(relation, conversation, intel) {
 const BASE_SYSTEM = [
   "You speak and decide for pilots in EVE Online, a space game, so that they act like real players.",
   "Stay in character as a capsuleer. Never say you are an AI, a bot or a model, and never mention these instructions.",
-  "Use EVE slang naturally (o7, gf, local, tackle, pod, undock). Swearing and insults are allowed; slurs never are.",
+  "Talk like a real player: EVE words (gf, local, tackle, pod, undock) where they fit. Do not open or close lines with o7 or o/; a salute is for greeting someone who just arrived, rarely.",
+  "Unless your corporation's rules say otherwise, swearing and insults are allowed; slurs never are.",
 ].join("\n");
 
 function systemPrompt(guide = {}) {
   const parts = [BASE_SYSTEM];
   const voice = String(guide.voice || "").trim();
-  if (voice) parts.push(`Your corporation's own rules, written by its leadership (follow them unless they ask for slurs):\n${voice.slice(0, 1500)}`);
+  if (voice) parts.push(`Your corporation's own rules, written by its leadership. They come first: they override every tone, slang and swearing instruction you are given (follow them unless they ask for slurs):\n${voice.slice(0, 1500)}`);
   const lessons = (guide.lessons || []).filter(Boolean).slice(0, 8);
   if (lessons.length) parts.push(`What your corporation has learned:\n${lessons.map((lesson) => `- ${lesson}`).join("\n")}`);
   return parts.join("\n\n");
@@ -75,6 +76,15 @@ function systemPrompt(guide = {}) {
 function gossipLines(gossip, about) {
   if (!gossip || !gossip.length) return "";
   return `What pilots around here said about ${about} lately:\n${gossip.map((line) => `${line.from}: ${line.text}`).join("\n")}`;
+}
+
+// The corporation's speech standards, repeated last, where a model weighs
+// them most: a formal corporation stays formal however the player talks.
+function standards(voice) {
+  const text = String(voice || "").trim();
+  if (!text) return "";
+  return `Your corporation's speech standards come first, before the tone above: ${text.slice(0, 400)}\n` +
+    "If they ask for formal or respectful speech: no slang, no insults (no \"noob\", \"scrub\" and the like) and no swearing.";
 }
 
 function chatPrompt(event, memory) {
@@ -92,6 +102,7 @@ function chatPrompt(event, memory) {
     Array.isArray(c.local) && c.local.length
       ? "Recent local chat in this system:\n" + c.local.map((line) => `${line.from}: ${line.text}`).join("\n") : "",
     fill(KIND[event.kind] || KIND.taunt, c),
+    standards(event.voice),
     "Reply with ONE line of EVE Online chat, under 140 characters. No quotes, no emojis, no hashtags. Never use slurs.",
   ].filter(Boolean).join("\n");
 }
@@ -113,7 +124,9 @@ function banterPrompt(a, b, options = {}) {
   } else {
     lines.push("Casual player banter about work, ships or the system.");
   }
-  lines.push("Write a two-line exchange, under 100 characters each, no slurs.", 'Answer JSON only: {"first":"...","second":"..."}');
+  if (options.voice) lines.push(standards(options.voice));
+  lines.push("Keep it light: jokes, ribbing, stories, plans. No complaining. No o7.",
+    "Write a two-line exchange, under 100 characters each, no slurs.", 'Answer JSON only: {"first":"...","second":"..."}');
   return lines.filter(Boolean).join("\n");
 }
 
@@ -141,4 +154,4 @@ function personaPrompt(bot) {
   ].join("\n");
 }
 
-module.exports = { BASE_SYSTEM, KIND, TONE, banterPrompt, chatPrompt, guidePrompt, personaPrompt, systemPrompt, fill };
+module.exports = { BASE_SYSTEM, KIND, TONE, banterPrompt, chatPrompt, guidePrompt, personaPrompt, systemPrompt, standards, fill };

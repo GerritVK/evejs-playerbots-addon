@@ -583,6 +583,17 @@ function applyCommands(commands) {
         if (job && ["mine", "haul", "sell", "pi-collect", "gather", "trade-run"].includes(job.kind)) {
           operations.requestThreatRetreat(bot.characterID, 0, String(command.reason || "corp recall").slice(0, 80));
         }
+      } else if (command.type === "fleet-up") {
+        require("./playerBotFleetUpRuntime").fleetUp(bot, positive(command.playerCharacterID));
+      } else if (command.type === "share-location") {
+        const chat = require("./playerBotChatRuntime");
+        const link = chat.locationLink(bot);
+        if (link) {
+          chat._testing.said.delete(positive(bot.characterID));
+          chat.say(bot, "brain", { text: link }, command.room ? { room: String(command.room) } : {}).catch(() => {});
+        }
+      } else if (command.type === "change-fit") {
+        require("./playerBotFleetUpRuntime").changeFit(bot, String(command.style || ""));
       } else if (command.type === "go-home") {
         const home = require("./playerBotEconomyRuntime").getHubStationIDForBot(bot);
         if (home) require("./playerBotOperationRuntime").startRelocation(bot.characterName, home);

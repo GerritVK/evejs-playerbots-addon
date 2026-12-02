@@ -106,6 +106,7 @@ function settingsPanel(cfg) {
       <label>Decision model<input class="field" name="model" list="brain-models" value="${esc(cfg.model || "")}"><small>Job picks, corp strategy, personalities, corporation guides. Pick from Test connection or type a name.</small></label>
       <label>Chat model<input class="field" name="chatModel" list="brain-models" placeholder="Same as decisions" value="${esc(cfg.chatModel || "")}"><small>Only one model runs: the faster of the two (the smaller until Test connection times them).</small></label>
       <datalist id="brain-models">${modelOptions("")}</datalist>
+      <label>Use this model<select class="field" name="pinnedModel" id="brain-pinned"><option value="">Fastest (automatic)</option>${modelOptions(cfg.pinnedModel || "")}</select><small>Pick a model by hand to override "fastest first"; it stays until you set this back to automatic. Only models that can use the bots' game tools are listed (Test connection fills the list).</small></label>
       <label>Line timeout (ms)<input class="field" name="lineTimeoutMs" type="number" min="1000" max="120000" step="500" value="${esc(cfg.lineTimeoutMs)}"><small>A line later than this falls back to a built-in one.</small></label>
       <label>Lines at once<input class="field" name="concurrency" type="number" min="1" max="16" step="1" value="${esc(cfg.concurrency)}"></label>
       <label>Keep loaded for<input class="field" name="keepAlive" type="text" value="${esc(cfg.keepAlive)}"><small>Ollama keep-alive, e.g. 10m.</small></label>
@@ -143,6 +144,11 @@ function wireServerForm(ctx) {
         status.textContent = `Answered in ${result.ms} ms with ${testedModels.length} model(s).${speed ? ` ${speed}.` : ""}${result.using ? ` Using ${result.using}.` : ""} Pick them and save.`;
         const list = document.getElementById("brain-models");
         if (list) list.innerHTML = modelOptions("");
+        const pinned = document.getElementById("brain-pinned");
+        if (pinned) pinned.innerHTML = `<option value="">Fastest (automatic)</option>${modelOptions(result.pinnedModel || pinned.value || "")}`;
+        if (result.toolsKnown && result.allModels && result.allModels.length > testedModels.length) {
+          status.textContent += ` ${result.allModels.length - testedModels.length} model(s) without tool support are hidden.`;
+        }
       } else {
         status.textContent = `No answer: ${result && result.error || "unknown error"}`;
       }

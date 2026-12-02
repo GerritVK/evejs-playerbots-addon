@@ -93,7 +93,7 @@ function normalizeSettings(input, base) {
   if (typeof input.remoteUrl === "string") out.remoteUrl = input.remoteUrl.trim().replace(/\/+$/, "").slice(0, 300);
   if (typeof input.apiUrl === "string") out.apiUrl = input.apiUrl.trim().replace(/\/+$/, "").slice(0, 300);
   if (typeof input.apiKey === "string" && input.apiKey !== KEY_MASK) out.apiKey = input.apiKey.trim().slice(0, 500);
-  for (const key of ["model", "chatModel", "keepAlive", "pauseWhenLoaded"]) if (typeof input[key] === "string") out[key] = input[key].trim().slice(0, 200);
+  for (const key of ["model", "chatModel", "keepAlive", "pauseWhenLoaded", "pinnedModel"]) if (typeof input[key] === "string") out[key] = input[key].trim().slice(0, 200);
   for (const [key, [min, max]] of Object.entries(SETTING_LIMITS)) {
     if (input[key] !== undefined && input[key] !== "" && Number.isFinite(Number(input[key]))) out[key] = Math.max(min, Math.min(max, Math.trunc(Number(input[key]))));
   }
@@ -148,9 +148,12 @@ function noteSpeed(model, ms) {
   speed.set(model, { ms: Math.round(ms), at: Date.now() });
 }
 function modelCandidates() { return [...new Set([cfg.model, cfg.chatModel].filter(Boolean))]; }
-function activeModel() { return state.activeModel || cfg.model; }
+// A model picked by hand on the dashboard (pinnedModel) overrides "fastest
+// first" until it is cleared; it is still the one model for everything.
+function activeModel() { return cfg.pinnedModel || state.activeModel || cfg.model; }
 const chatModel = activeModel;
 function pickActive(reason, choice) {
+  if (cfg.pinnedModel) { state.activeReason = "picked on the dashboard"; return; }
   if (!choice || choice === state.activeModel) return;
   state.activeModel = choice;
   state.activeReason = reason;
@@ -191,7 +194,8 @@ function publicSettings() {
     defaultUrls: providers.DEFAULT_URLS };
 }
 const CORP_STRATEGY_MS = 15 * 60_000;
-const BANTER_MS = 20 * 60_000;
+// Bots chat among themselves often where a player can read local.
+const BANTER_MS = Number(process.env.BRAIN_BANTER_MS) || 6 * 60_000;
 // Bots do not banter over a player who is talking: they wait this long after
 // the last thing a player said in that system.
 const BANTER_QUIET_MS = 3 * 60_000;
@@ -287,24 +291,78 @@ function guideFor(corporationID) {
   return { voice: id ? state.voices.get(id) || "" : "", lessons: id ? memory.corpGuide(id).lessons : [] };
 }
 
+// What a bot can do when a player talks to it: the model calls these as
+// tools, and the game carries them out (playerBotBrainBridge applyCommands).
+const GAME_TOOLS = Object.freeze([
+  { name: "fleet_up", description: "Join or form a fleet with the player you are talking to, when they ask you to fleet up, join them, or fly with them.",
+    parameters: { type: "object", properties: {}, required: [] } },
+  { name: "share_location", description: "Post a link to where you are right now in chat, when someone asks where you are or you want help to find you.",
+    parameters: { type: "object", properties: {}, required: [] } },
+  { name: "change_fit", description: "Go and refit your ship, when the player asks you to change your fit or your ship. style: what they asked for (for example armor, shield, missiles, drones, lasers), or empty.",
+    parameters: { type: "object", properties: { style: { type: "string" } }, required: [] } },
+  { name: "go_home", description: "Stop what you are doing and dock at home, when the player tells you to go home or dock up.",
+    parameters: { type: "object", properties: {}, required: [] } },
+]);
+const TOOL_KINDS = new Set(["reply", "mention", "pm"]);
+const noTools = new Set(); // models that refused a tool list
+
+function toolCommands(event, calls) {
+  const commands = [];
+  const c = event.context || {};
+  const characterID = Number(event.characterID) || 0;
+  const playerCharacterID = Number(c.playerID) || 0;
+  for (const call of (calls || []).slice(0, 3)) {
+    if (call.name === "fleet_up" && playerCharacterID) commands.push({ type: "fleet-up", characterID, playerCharacterID });
+    else if (call.name === "share_location") commands.push({ type: "share-location", characterID, room: c.room || "" });
+    else if (call.name === "change_fit") commands.push({ type: "change-fit", characterID, style: String((call.arguments || {}).style || "").slice(0, 40) });
+    else if (call.name === "go_home") commands.push({ type: "go-home", characterID });
+  }
+  return commands;
+}
+
 async function writeLine(event) {
   ensurePersona(event);
   const model = chatModel();
   const corporationID = Number(event.persona && event.persona.corporationID) || 0;
   if (corporationID && typeof event.voice === "string") rememberVoice(corporationID, event.voice);
   let response;
-  try {
-    response = await complete({
-      model,
-      system: prompts.systemPrompt(guideFor(corporationID)),
-      prompt: prompts.chatPrompt(event, memoryFor(event)),
-      maxTokens: 64,
-      temperature: 0.95,
-      timeoutMs: cfg.lineTimeoutMs,
-    });
-  } catch (error) {
-    noteFailure("chat line", model, error);
-    return "";
+  const system = prompts.systemPrompt(guideFor(corporationID));
+  const promptText = prompts.chatPrompt(event, memoryFor(event));
+  // A player talking to a bot may ask it to do something: offer the tools.
+  if (TOOL_KINDS.has(String(event.kind)) && !noTools.has(model)) {
+    try {
+      const answer = await providers.chatWithTools(target(), {
+        model, system, tools: GAME_TOOLS, maxTokens: 96, temperature: 0.9, timeoutMs: cfg.lineTimeoutMs,
+        keepAlive: isOllama() ? cfg.keepAlive : undefined,
+        prompt: `${promptText}\nIf they ask you to do something you have a tool for, call the tool and also answer them in one line.`,
+      });
+      const commands = toolCommands(event, answer.toolCalls);
+      for (const command of commands) {
+        state.pending.push(command);
+        remember(state.recentDecisions, { type: command.type, corporationID, priorityIDs: [String(command.style || command.playerCharacterID || "")] });
+      }
+      state.toolCalls = (state.toolCalls || 0) + commands.length;
+      response = answer.text || (commands.length ? "On it." : "");
+    } catch (error) {
+      // A model without tools answers 400: remember it and write plain lines.
+      if (Number(error && error.status) === 400) noTools.add(model);
+      else { noteFailure("chat line", model, error); return ""; }
+    }
+  }
+  if (response === undefined || response === "") {
+    try {
+      response = await complete({
+        model,
+        system,
+        prompt: promptText,
+        maxTokens: 64,
+        temperature: 0.95,
+        timeoutMs: cfg.lineTimeoutMs,
+      });
+    } catch (error) {
+      noteFailure("chat line", model, error);
+      return "";
+    }
   }
   const text = clean(response);
   if (!text) return "";
@@ -538,7 +596,7 @@ async function banter(snapshot) {
       name: memory.preferred(subject.characterID) || subject.name || memory.playerName(subject.characterID) || "that pilot",
       facts: playerFacts(subject.characterID, [a, b]),
     } : null;
-    const answer = await askJSON(prompts.banterPrompt(a, b, { past: memory.conversation(a.characterID, b.characterID), player }),
+    const answer = await askJSON(prompts.banterPrompt(a, b, { past: memory.conversation(a.characterID, b.characterID), player, voice: guideFor(a.corporationID).voice }),
       120, prompts.systemPrompt(guideFor(a.corporationID)));
     const spoken = [];
     for (const [who, text] of [[a, answer && answer.first], [b, answer && answer.second]]) {
@@ -694,9 +752,11 @@ async function testServer(body = {}) {
   if (!key && (provider === "anthropic" || url === providers.DEFAULT_URLS.openai)) return { ok: false, provider, mode, url, error: "This provider needs an API key." };
   const started = Date.now();
   let models = [];
+  let listed = [];
   let listError = "";
   try {
-    models = (await providers.listModels(where, 8_000)).map((m) => m.name).sort();
+    listed = await providers.listModels(where, 8_000, { capabilities: true });
+    models = listed.map((m) => m.name).sort();
   } catch (error) {
     // An OpenAI-compatible server without a model list can still answer.
     if (provider === "ollama" || /401|403/.test(String(error.message))) {
@@ -724,7 +784,11 @@ async function testServer(body = {}) {
   const fastest = timings.filter((row) => row.ok).sort((a, b) => a.ms - b.ms)[0];
   if (fastest && url === serverUrl() && modelCandidates().includes(fastest.model)) pickActive("the fastest on Test connection", fastest.model);
   const ok = timings.some((row) => row.ok) || (models.length > 0 && !timings.length);
-  return { ok, provider, mode, url, ms: Date.now() - started, models, timings, lineTimeoutMs: cfg.lineTimeoutMs, using: activeModel(),
+  // Models that can call the bots' game tools; a server that does not say
+  // what its models can do lists them all.
+  const knows = listed.some((m) => m.tools !== null && m.tools !== undefined);
+  const toolModels = knows ? listed.filter((m) => m.tools === true).map((m) => m.name).sort() : models;
+  return { ok, provider, mode, url, ms: Date.now() - started, models: toolModels, allModels: models, toolsKnown: knows, timings, lineTimeoutMs: cfg.lineTimeoutMs, using: activeModel(), pinnedModel: cfg.pinnedModel || "",
     ...(listError ? { note: `No model list (${listError}).` } : {}), ...(ok ? {} : { error: (timings[0] && timings[0].error) || listError || "no answer" }) };
 }
 

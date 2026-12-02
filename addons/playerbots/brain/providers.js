@@ -96,15 +96,81 @@ async function generate(target, options) {
   return String(result && result.response || "");
 }
 
-// The models a server offers, with sizes where it says (Ollama only).
-async function listModels(target, timeoutMs = 8_000) {
+// The models a server offers, with sizes where it says (Ollama only). With
+// options.capabilities an Ollama server is asked what each model can do
+// (/api/show): tools: true marks a model that can call the bots' game tools
+// (fleet up, share a location, change fits); null means the server did not say.
+async function listModels(target, timeoutMs = 8_000, options = {}) {
   const provider = target.provider || "ollama";
   if (provider === "ollama") {
     const tags = await request(target, "/api/tags", undefined, timeoutMs, "GET");
-    return (tags.models || []).map((m) => ({ name: String(m.name || m.model || ""), size: Number(m.size) || 0 })).filter((m) => m.name);
+    const models = (tags.models || []).map((m) => ({ name: String(m.name || m.model || ""), size: Number(m.size) || 0, tools: null })).filter((m) => m.name);
+    if (options.capabilities) {
+      await Promise.all(models.slice(0, 60).map(async (model) => {
+        try {
+          const shown = await request(target, "/api/show", { model: model.name }, timeoutMs);
+          if (Array.isArray(shown && shown.capabilities)) model.tools = shown.capabilities.includes("tools");
+          else if (typeof (shown && shown.template) === "string") model.tools = /\.Tools\b|tool_call|<tools>/i.test(shown.template);
+        } catch (_) { model.tools = null; }
+      }));
+    }
+    return models;
   }
   const listed = await request(target, provider === "anthropic" ? "/v1/models" : "/models", undefined, timeoutMs, "GET");
   return (listed.data || listed.models || []).map((m) => ({ name: String(m.id || m.name || ""), size: 0 })).filter((m) => m.name);
+}
+
+// A chat turn that may call tools. options: { system, prompt, model, tools
+// ([{ name, description, parameters }]), maxTokens, temperature, timeoutMs,
+// keepAlive }. Returns { text, toolCalls: [{ name, arguments }] }. The Claude
+// API and OpenAI-compatible servers take the same tool list.
+async function chatWithTools(target, options) {
+  const provider = target.provider || "ollama";
+  const maxTokens = Math.max(1, Math.trunc(Number(options.maxTokens) || 96));
+  const temperature = Number.isFinite(Number(options.temperature)) ? Number(options.temperature) : 0.7;
+  const system = String(options.system || "");
+  const prompt = String(options.prompt || "");
+  const tools = Array.isArray(options.tools) ? options.tools : [];
+  const parseArgs = (value) => {
+    if (value && typeof value === "object") return value;
+    try { return JSON.parse(String(value || "{}")); } catch (_) { return {}; }
+  };
+  if (provider === "anthropic") {
+    const result = await request(target, "/v1/messages", {
+      model: options.model, max_tokens: maxTokens, temperature: Math.min(1, temperature),
+      ...(system ? { system } : {}),
+      messages: [{ role: "user", content: prompt }],
+      ...(tools.length ? { tools: tools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.parameters })) } : {}),
+    }, options.timeoutMs);
+    const parts = result && Array.isArray(result.content) ? result.content : [];
+    return {
+      text: parts.filter((part) => part && part.type === "text").map((part) => part.text).join(""),
+      toolCalls: parts.filter((part) => part && part.type === "tool_use").map((part) => ({ name: String(part.name), arguments: parseArgs(part.input) })),
+    };
+  }
+  const messages = [...(system ? [{ role: "system", content: system }] : []), { role: "user", content: prompt }];
+  const openaiTools = tools.map((tool) => ({ type: "function", function: { name: tool.name, description: tool.description, parameters: tool.parameters } }));
+  if (provider === "openai") {
+    const result = await request(target, "/chat/completions", {
+      model: options.model, messages, max_tokens: maxTokens, temperature, ...(openaiTools.length ? { tools: openaiTools } : {}),
+    }, options.timeoutMs);
+    const message = (result && Array.isArray(result.choices) && result.choices[0] && result.choices[0].message) || {};
+    return {
+      text: String(message.content || ""),
+      toolCalls: (message.tool_calls || []).map((call) => ({ name: String(call.function && call.function.name || ""), arguments: parseArgs(call.function && call.function.arguments) })),
+    };
+  }
+  const result = await request(target, "/api/chat", {
+    model: options.model, messages, stream: false,
+    ...(openaiTools.length ? { tools: openaiTools } : {}),
+    options: { num_predict: maxTokens, temperature },
+    ...(options.keepAlive ? { keep_alive: options.keepAlive } : {}),
+  }, options.timeoutMs);
+  const message = (result && result.message) || {};
+  return {
+    text: String(message.content || ""),
+    toolCalls: (message.tool_calls || []).map((call) => ({ name: String(call.function && call.function.name || ""), arguments: parseArgs(call.function && call.function.arguments) })),
+  };
 }
 
 // The first JSON object in a model's answer (APIs without a JSON mode wrap
@@ -118,4 +184,4 @@ function parseJSON(text) {
   try { return JSON.parse(value.slice(start, end + 1)); } catch (_) { return null; }
 }
 
-module.exports = { DEFAULT_URLS, PROVIDERS, ProviderError, baseUrl, generate, headersFor, listModels, parseJSON };
+module.exports = { DEFAULT_URLS, PROVIDERS, ProviderError, baseUrl, chatWithTools, generate, headersFor, listModels, parseJSON };
