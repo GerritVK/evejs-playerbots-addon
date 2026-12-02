@@ -1310,7 +1310,7 @@ function selectBots(corporationID, characterIDs) {
 }
 
 const DASHBOARD_ACTIONS = new Set(["recall", "work", "cancel", "hq-set", "hq-clear", "deposit", "pause", "resume",
-  "ships-set", "ships-clear", "voice-set", "voice-clear", "voice-forget", "voice-roll", "voices-fill", "orders-set", "orders-clear",
+  "ships-set", "ships-clear", "voice-set", "voice-clear", "voice-forget", "voice-roll", "voices-fill", "voices-reroll", "orders-set", "orders-clear",
   "skins-set", "skins-emblems",
   "industry-queue-add", "industry-queue-fit", "industry-queue-remove", "industry-queue-move", "industry-queue-clear"]);
 
@@ -1414,6 +1414,18 @@ function runCorporationCommand(corporationID, action, args = {}) {
     // One write for all of them.
     if (filled) corpVoice().flush();
     return done(true, `Rolled guides for ${filled} bot corporation(s) that had none. Player corporations were left alone.`);
+  }
+  if (name === "voices-reroll") {
+    // Every bot corporation's guide is cleared and rolled again from its name.
+    const corporations = new Set(state.deps.playerBots().listBots().map((bot) => positive(bot.corporationID)).filter(Boolean));
+    const roll = Number(args.roll) || Date.now();
+    let rolled = 0;
+    for (const corporationID of corporations) {
+      if (rollCorporationVoice(corporationID, roll, { save: false }).success) rolled += 1;
+    }
+    if (rolled) corpVoice().flush();
+    appendCommandLog(id, { source: "dashboard", action: name, message: `Cleared and re-rolled ${rolled} guide(s).`, success: true });
+    return done(true, `Cleared and re-rolled the guides of ${rolled} bot corporation(s) from their names. Player corporations were left alone, and what the brain learned is kept.`);
   }
   if (name === "voice-set" || name === "voice-clear" || name === "voice-forget") {
     const voices = corpVoice();

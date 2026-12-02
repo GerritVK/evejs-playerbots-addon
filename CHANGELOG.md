@@ -5,6 +5,41 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: security forces fight again, standing orders, HQ stewards, better chat
 
+- **Moon mining.** Bots now use the game's own moon extraction.
+  - *Anchoring.* A bot anchoring an Athanor or Tatara first looks for a free
+    moon mining point in the system, warps to it and anchors within range of
+    its beacon, so the server binds the refinery to that moon. With no free
+    moon it anchors where it would have before. New world seeds place their
+    refineries the same way and fit a Standup Moon Drill I. Refineries that
+    are already anchored away from a moon stay where they are.
+  - *Pulls.* Every 10 minutes a few bot-corporation refineries are looked
+    at. One that is bound to a moon and has its drill online gets a pull of
+    the shortest length the game allows (6 days); the chunk fractures by
+    itself. With GM assistance on, a refinery without a drill is given one
+    and fuel, and a pull is brought forward to fracture after
+    `EVEJS_PLAYER_BOTS_MOON_PULL_HOURS` (default 6), so fields appear the
+    same day. Player corporations' refineries are left to their owners.
+  - *Mining.* It is part of the ordinary mining job: a miner whose
+    corporation or alliance has an ore field in its home system mines the
+    field before any asteroid belt, warping to a rock of the field, and goes
+    back to belts when the field is mined out or decays. Out of sight the
+    trip is on paper and pays the field's ores.
+  - *Fits.* Every ore laser mines moon ore on this server (a crystal only
+    changes the yield), so the barges and exhumers miners already fly work
+    on a field. Modulated strip miners with moon crystals are not part of
+    the ladder yet: a loaded moon crystal stops a laser mining any other
+    ore class, and that needs crystal swapping per rock first.
+  `EVEJS_PLAYER_BOTS_MOON_MINING=0` turns all of it off.
+- **Corporation guides in the voice of the name.** The default corporation
+  names come from science fiction, and every one of them now rolls a guide
+  with that company's personality: Aperture Science is confident and
+  science-first, Tyrell and Buy n Large are corporate (cold pride and
+  megastore cheer), Omni Consumer Products is brash, all-American and
+  pro-cop, Torgue shouts about explosions. Three new kinds for other names:
+  science, arms and corporate. The Corporations page has **Clear and
+  re-roll all**, which replaces the guide of every bot corporation with a
+  fresh roll from its name. Player corporations are never touched, and what
+  the brain learned is kept.
 - **Banter that follows the game and does not repeat.** Every banter
   prompt now carries the pilots' real ships, one topic from a rotating list
   of things pilots do talk about, and a short set of the game's rules (no

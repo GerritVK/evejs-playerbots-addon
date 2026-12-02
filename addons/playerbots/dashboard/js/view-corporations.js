@@ -170,6 +170,7 @@ function voiceHtml() {
       <button class="btn primary" type="button" data-voice="set">${icon("check")}<span>Save guide</span></button>
       ${detail.standing ? `<button class="btn ghost" type="button" data-voice="roll">${icon("refresh")}<span>Roll from name</span></button>` : ""}
       ${detail.standing ? `<button class="btn ghost" type="button" data-voice="fill">Fill empty guides</button>` : ""}
+      ${detail.standing ? `<button class="btn ghost" type="button" data-voice="reroll-all">Clear and re-roll all</button>` : ""}
       ${info.voice ? `<button class="btn ghost" type="button" data-voice="clear">Clear guide</button>` : ""}
       ${info.lessons.length ? `<button class="btn ghost" type="button" data-voice="forget">Forget what it learned</button>` : ""}
     </div>
@@ -568,6 +569,7 @@ async function renderDetail(fresh) {
         return void runCorp("voice-set", { text }, null);
       }
       if (kind === "roll") { voiceDraft = null; return void runCorp("voice-roll", { roll: Date.now() }, detail.voice && detail.voice.voice ? "Replace this corporation's guide with a new one rolled from its name?" : null); }
+      if (kind === "reroll-all") { voiceDraft = null; return void runCorp("voices-reroll", { roll: Date.now() }, "Clear the guide of EVERY bot corporation and roll each a new one from its name? Guides you wrote by hand for bot corporations are replaced. Player corporations are left alone."); }
       if (kind === "fill") return void runCorp("voices-fill", {}, "Roll a guide from the name for every bot corporation that has none? Player corporations are left alone.");
       if (kind === "clear") { voiceDraft = null; return void runCorp("voice-clear", {}, "Clear this corporation's brain guide? Its pilots go back to the brain's own judgement."); }
       if (kind === "forget") return void runCorp("voice-forget", {}, "Forget everything the brain learned for this corporation? It starts learning again from new fights and sightings.");

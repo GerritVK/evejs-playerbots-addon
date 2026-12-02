@@ -1343,14 +1343,14 @@ function observeLiveMiningTrip(bot, delivered, elapsedMs, systemID = 0) {
   } catch (_) { /* calibration is best effort */ }
 }
 
-function startSimulatedMiningTrip(operation, bot, belt) {
+function startSimulatedMiningTrip(operation, bot, belt, moonField = null) {
   const fidelity = require("./playerBotFidelityRuntime");
   const systemID = stationSystemID(operation.homeStationID);
   if (!fidelity.shouldSimulate(systemID, { characterID: bot.characterID })) return null;
   const character = getCharacterRecord(bot.characterID) || {};
   if (Number(character.stationID || character.structureID) !== Number(operation.homeStationID)) return null;
   const plan = fidelity.planMiningTrip({
-    ores: fidelity.oreCandidates(systemID),
+    ores: moonField ? moonField.ores : fidelity.oreCandidates(systemID),
     capacityM3: getInventory().getCargoCapacity(bot).free,
     rawRateM3s: fidelity.estimateMiningRate(getMiningModules(bot)),
     maxTripMs: operation.maxTripMs,
@@ -1362,7 +1362,8 @@ function startSimulatedMiningTrip(operation, bot, belt) {
   try { lost = require("./playerBotSimJobRuntime").plan("mining", stationSystemID(operation.homeStationID)).lost; } catch (_) { lost = false; }
   operation.simTrip = { startedAt: now, endsAt: now + plan.durationMs, ore: plan.ore, shipID: Number(character.shipID) || 0, lost };
   operation.stage = "sim-mining";
-  record(operation, `Trip ${operation.trips + 1} to asteroid belt ${operation.beltID} is simulated (no player nearby): about ${Math.round(plan.m3)} m³ over ${Math.round(plan.durationMs / 60_000)} min.`);
+  if (moonField) { try { require("./playerBotMoonMiningRuntime").notePaperTrip(moonField.extractionID, plan.m3); } catch (_) { /* tally only */ } }
+  record(operation, `Trip ${operation.trips + 1} to ${moonField ? `the moon ore field at refinery ${moonField.structureID}` : `asteroid belt ${operation.beltID}`} is simulated (no player nearby): about ${Math.round(plan.m3)} m³ over ${Math.round(plan.durationMs / 60_000)} min.`);
   saveOperation(operation);
   return { delayMs: Math.min(plan.durationMs, 60_000) };
 }
@@ -1610,8 +1611,12 @@ async function advanceMining(operation, bot) {
       return await (typeof blockDurable === "function" ? blockDurable : block)(operation, "blocked", "No mining ship is available (capsule or no fitted miner); the director must assign another ship.");
     }
     const belts = worldData.getAsteroidBeltsForSystem(stationSystemID(operation.homeStationID)) || [];
-    if (!belts.length) return await (typeof blockDurable === "function" ? blockDurable : block)(operation, "blocked", `The system for ${operation.homeStationID} has no asteroid belts.`);
-    const belt = pickBelt(operation);
+    // A moon ore field of the pilot's corporation or alliance comes before any belt.
+    let moonField = null;
+    try { moonField = require("./playerBotMoonMiningRuntime").fieldFor(bot, stationSystemID(operation.homeStationID)); } catch (_) { moonField = null; }
+    if (!belts.length && !moonField) return await (typeof blockDurable === "function" ? blockDurable : block)(operation, "blocked", `The system for ${operation.homeStationID} has no asteroid belts.`);
+    operation.moonFieldID = moonField ? moonField.extractionID : 0;
+    const belt = moonField ? { itemID: moonField.rockID } : pickBelt(operation);
     if (!belt) {
       const now = Date.now();
       if (operation.autonomous === true && operation.territorialOperation !== true) {
@@ -1640,7 +1645,7 @@ async function advanceMining(operation, bot) {
       await (typeof saveOperationDurable === "function" ? saveOperationDurable : saveOperation)(operation);
       return { delayMs };
     }
-    const simulated = startSimulatedMiningTrip(operation, bot, belt);
+    const simulated = startSimulatedMiningTrip(operation, bot, belt, moonField);
     if (simulated) return simulated;
     const result = space.undock(bot, { allowOverCapacityDeparture: true });
     if (!result.success) return result.capacityQueued
@@ -1649,7 +1654,9 @@ async function advanceMining(operation, bot) {
     operation.beltID = Number(belt.itemID);
     operation.tripStartedAt = Date.now();
     operation.stage = "to-belt";
-    record(operation, `Undocked; trip ${operation.trips + 1} to asteroid belt ${operation.beltID}.`);
+    record(operation, moonField
+      ? `Undocked; trip ${operation.trips + 1} to the moon ore field at refinery ${moonField.structureID}.`
+      : `Undocked; trip ${operation.trips + 1} to asteroid belt ${operation.beltID}.`);
     await (typeof saveOperationDurable === "function" ? saveOperationDurable : saveOperation)(operation);
     return { delayMs: TRAVEL_DELAY_MS };
   }
@@ -1778,7 +1785,27 @@ async function advanceMining(operation, bot) {
   if (operation.stage === "to-belt") {
     const state = space.getSpaceState(bot);
     if (!state.inSpace || state.busy) return { delayMs: TRAVEL_DELAY_MS };
-    const distance = state.distanceTo(operation.beltID);
+    let distance = state.distanceTo(operation.beltID);
+    if (distance === null && Number(operation.moonFieldID) > 0) {
+      // That rock is gone: another rock of the field, or a belt when the field is mined out.
+      let rockID = 0;
+      try { rockID = require("./playerBotMoonMiningRuntime").nextRock(operation.moonFieldID, (id) => state.distanceTo(id) !== null); } catch (_) { rockID = 0; }
+      if (rockID) operation.beltID = rockID;
+      else {
+        operation.moonFieldID = 0;
+        const belt = pickBelt(operation);
+        if (!belt) {
+          operation.stage = "return";
+          record(operation, "The moon ore field is mined out and no belt is safe; returning to station.");
+          await (typeof saveOperationDurable === "function" ? saveOperationDurable : saveOperation)(operation);
+          return { delayMs: STEP_DELAY_MS };
+        }
+        operation.beltID = Number(belt.itemID);
+        record(operation, `The moon ore field is mined out; going to asteroid belt ${operation.beltID} instead.`);
+      }
+      await (typeof saveOperationDurable === "function" ? saveOperationDurable : saveOperation)(operation);
+      distance = state.distanceTo(operation.beltID);
+    }
     if (distance !== null && distance > DOCK_WARP_RANGE_METERS) {
       // A bot leading its own fleet waits for its pilots, as a person would.
       if (fleetCommanderShouldWait(bot.characterID, "warp")) return { delayMs: STEP_DELAY_MS };
