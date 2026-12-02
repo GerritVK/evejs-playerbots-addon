@@ -977,7 +977,7 @@ async function repairNavigation() {
 }
 function startNavigationRepair() {
   if (navigationRepairTimer) return;
-  navigationRepairTimer = setInterval(() => { repairNavigation().catch(() => {}); }, pendingNavigationCheckMs());
+  navigationRepairTimer = setInterval(() => { if (require("./playerBotOverrideRuntime").isOn()) return; repairNavigation().catch(() => {}); }, pendingNavigationCheckMs());
   if (navigationRepairTimer.unref) navigationRepairTimer.unref();
 }
 

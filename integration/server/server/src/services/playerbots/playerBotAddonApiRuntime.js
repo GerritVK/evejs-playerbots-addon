@@ -752,6 +752,11 @@ function createPlayerBotAddonApiRuntime(options = {}) {
       }
       return;
     }
+    if (request.method === "POST" && (url.pathname === "/v1/cycles" || url.pathname === "/v1/roster/seed-step") &&
+        require("./playerBotOverrideRuntime").isOn()) {
+      sendJson(response, 429, { error: "PLAYERBOTS_PLAYER_OVERRIDE", retryAfterMs: 15_000 });
+      return;
+    }
     if (request.method === "POST" && url.pathname === "/v1/cycles") {
       const playerPriorityLoad = loadController.getStatus();
       if (playerPriorityLoad.pauseAddonCycles) {
