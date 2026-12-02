@@ -26,7 +26,7 @@ function queueHtml(industry) {
   const queue = industry.queue || [];
   const rows = queue.map((entry, index) => `<tr>
       <td>${index + 1}</td><td>${esc(entry.name)}</td><td>${num(entry.quantity)}</td>
-      <td>${num(entry.inHangar || 0)}</td><td>${esc(STATUS[entry.status] || entry.status)}</td>
+      <td>${num(entry.built || 0)}${entry.baseline ? ` <span class="muted small">(+${num(entry.baseline)} held before)</span>` : ""}</td><td>${esc(STATUS[entry.status] || entry.status)}</td>
       <td class="actions">
         <button class="btn ghost small" type="button" data-queue="up" data-id="${entry.id}" ${index === 0 ? "disabled" : ""} title="Earlier">↑</button>
         <button class="btn ghost small" type="button" data-queue="down" data-id="${entry.id}" ${index === queue.length - 1 ? "disabled" : ""} title="Later">↓</button>
@@ -39,9 +39,9 @@ function queueHtml(industry) {
       ${queue.some((entry) => entry.status === "done") ? `<button class="btn ghost" type="button" data-queue="clear-done">Clear finished</button>` : ""}
       ${queue.length ? `<button class="btn ghost" type="button" data-queue="clear">Clear queue</button>` : ""}
     </form>
-    ${queue.length ? table(["#", "Item", "Wanted", "In hangar", "State", ""], rows)
+    ${queue.length ? table(["#", "Item", "Wanted", "Built", "State", ""], rows)
       : `<p class="muted mt-4">Nothing queued. The corporation builds for its own pilots' ships and for profit until you add something.</p>`}
-    <p class="muted small mt-4">At most ${num(industry.maxQueue || 20)} open items. Queued items come first, top to bottom; finished items stay in the corporation hangar at headquarters (Industry) and are never sold.</p>`;
+    <p class="muted small mt-4">At most ${num(industry.maxQueue || 20)} open items. Queued items come first, top to bottom; finished items stay in the corporation hangar at headquarters (Industry) and are never sold. What the hangar already held when you queued an item is not counted: the queue builds new ones.</p>`;
 }
 
 function verdictFor(industry, corp) {

@@ -222,7 +222,15 @@ function queueAdd(corporationID, item, quantity) {
   if (!buildable) return { success: false, message: `${typeLabel(typeID)} has no blueprint or reaction the corporation can use, so it cannot be queued.` };
   const queue = readQueue(id);
   if (queue.entries.filter((entry) => entry.status !== "done").length >= MAX_QUEUE) return { success: false, message: `The queue holds at most ${MAX_QUEUE} open items.` };
-  const entry = { id: queue.nextID++, typeID, name: typeLabel(typeID), quantity: count, status: "queued", addedAt: new Date().toISOString() };
+  // What the hangar already holds is not counted: the queue builds new ones
+  // on top of it (done when the hangar holds that much more).
+  let baseline = 0;
+  try {
+    const hub = isBotRun(id) ? headquarters(id) : 0;
+    const officeID = hub ? officeLocationID(id, hub) : 0;
+    baseline = officeID ? Number(corpStock(id, officeID)[String(typeID)] || 0) : 0;
+  } catch (_) { baseline = 0; }
+  const entry = { id: queue.nextID++, typeID, name: typeLabel(typeID), quantity: count, baseline, status: "queued", addedAt: new Date().toISOString() };
   queue.entries.push(entry);
   saveQueue(id, queue);
   return { success: true, message: `Queued ${count.toLocaleString("en-US")} x ${entry.name}. Builders start on it at the next plan.`, entry };
@@ -267,14 +275,16 @@ function queueTargets(corporationID, stock) {
   for (const entry of queue.entries) {
     if (entry.status === "done") continue;
     const have = Number(stock[String(entry.typeID)] || 0);
+    const wanted = Number(entry.baseline || 0) + entry.quantity;
     entry.inHangar = have;
-    if (have >= entry.quantity && entry.status === "building") {
+    entry.built = Math.max(0, Math.min(entry.quantity, have - Number(entry.baseline || 0)));
+    if (have >= wanted) {
       entry.status = "done";
       entry.doneAt = new Date().toISOString();
       changed = true;
       continue;
     }
-    targets.push({ typeID: entry.typeID, units: entry.quantity, reason: "queue", queueID: entry.id });
+    targets.push({ typeID: entry.typeID, units: wanted, reason: "queue", queueID: entry.id, wanted });
   }
   if (changed) saveQueue(id, queue);
   return targets;
@@ -539,7 +549,12 @@ function planCorporation(corporationID, options = {}) {
     });
     // Nothing left to build: done when the hangar covers it, otherwise it is
     // waiting on something the corporation cannot build here (bought instead).
-    if (target.reason === "queue") markQueue(corp, target.queueID, expanded.jobs.length ? "building" : Object.keys(expanded.buy || {}).length ? "waiting" : "done");
+    // Nothing left to build means the hangar covers it (done) or it waits on
+    // something the corporation cannot build here (bought instead).
+    if (target.reason === "queue") {
+      const held = Number(stock[String(target.typeID)] || 0);
+      markQueue(corp, target.queueID, expanded.jobs.length ? "building" : Object.keys(expanded.buy || {}).length || held < target.wanted ? "waiting" : "done");
+    }
     if (!expanded.jobs.length) continue;
     // Expansion consumed stock; carry the remainder to the next target.
     plan.targets.push({ ...target, jobs: expanded.jobs.length });

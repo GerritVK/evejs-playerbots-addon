@@ -53,4 +53,5 @@ test("the plan puts the queue first and never sells queued builds", () => {
   const source = fs.readFileSync(file, "utf8");
   assert.match(source, /const targets = \[\.\.\.queued, \.\.\.doctrineTargets\(corp, members\)\]/);
   assert.match(source, /if \(target\.reason === "queue"\) continue;/);
+  assert.match(source, /const wanted = Number\(entry\.baseline \|\| 0\) \+ entry\.quantity;/, "stock already held is not counted");
 });

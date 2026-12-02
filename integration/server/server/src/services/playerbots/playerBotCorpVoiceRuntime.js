@@ -64,7 +64,7 @@ function tell(corporationID, voice) {
   try { deps.bridge().noteEvent("corp-voice", { corporationID: positive(corporationID), voice }); } catch (_) { /* sent with the next snapshot */ }
 }
 
-function setVoice(corporationID, text) {
+function setVoice(corporationID, text, options = {}) {
   const id = positive(corporationID);
   const value = String(text || "").replace(/\r\n?/g, "\n").replace(/[^\S\n]+/g, " ").trim();
   if (!id) return { success: false, message: "A corporation is required." };
@@ -73,7 +73,7 @@ function setVoice(corporationID, text) {
   if (!deps.filter().available()) return { success: false, message: "The chat filter is not installed, so the guide cannot be checked; it was not saved." };
   if (!deps.filter().allowed(value)) return { success: false, message: "The guide has words the chat filter blocks (slurs); it was not saved." };
   load()[String(id)] = { text: value, at: Date.now() };
-  save();
+  if (options.save !== false) save();
   tell(id, value);
   return { success: true, message: "Guide saved. The corporation's pilots follow it from their next line and decision." };
 }
@@ -118,5 +118,5 @@ function describe(corporationID) {
   return { voice: voiceFor(corporationID), lessons: learned.lessons, revisedAt: learned.revisedAt };
 }
 
-module.exports = { MAX_VOICE, clearVoice, describe, forgetLessons, learnedFor, noteLessons, setVoice, voiceFor, voicesFor,
+module.exports = { MAX_VOICE, flush: save, clearVoice, describe, forgetLessons, learnedFor, noteLessons, setVoice, voiceFor, voicesFor,
   _testing: { deps, lessons, reset() { voices = null; lessons.clear(); }, set(value) { voices = value; } } };

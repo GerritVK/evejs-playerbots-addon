@@ -70,3 +70,16 @@ test("achievements are off by default: recorders become no-ops, helpers stay", (
   if (previous === undefined) delete process.env.EVEJS_PLAYER_BOTS_ACHIEVEMENTS; else process.env.EVEJS_PLAYER_BOTS_ACHIEVEMENTS = previous;
   delete process.env.ELYSIAN_EVE_NATIVE_ACHIEVEMENTS_ENABLED;
 });
+
+test("a guard counts only on the miner's grid, and a withdraw from the combat step is honoured", () => {
+  const fleet = src("playerBotFleetCommandRuntime");
+  assert.match(fleet, /if \(!onSameGrid\(id, guardID\)\) continue;/);
+  assert.match(fleet, /GUARD_GRID_METERS = 250_000/);
+  assert.match(fleet, /stepped\.withdraw && stepped\.withdraw !== "no-combat-drones"/);
+});
+
+test("filling empty guides writes the guide file once", () => {
+  const commands = src("playerBotCorpCommands");
+  assert.match(commands, /rollCorporationVoice\(corporationID, 0, \{ save: false \}\)/);
+  assert.match(commands, /if \(filled\) corpVoice\(\)\.flush\(\);/);
+});

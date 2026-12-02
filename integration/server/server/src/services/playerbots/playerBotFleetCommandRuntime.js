@@ -472,8 +472,22 @@ function noteIncomingThreat(characterID, attackerEntityID) {
   } catch { /* the guard sees it on its next step */ }
 }
 
-// A guard of this pilot's bot mining fleet that is out in its ship in the
-// same system (not docked, not in a capsule), or 0.
+// A guard of this pilot's bot mining fleet that is out in its ship on the
+// same grid (within 250 km, not docked, not in a capsule), or 0. A guard at
+// another belt of the system does not count: the miner calls for help.
+const GUARD_GRID_METERS = 250_000;
+function onSameGrid(leftID, rightID) {
+  try {
+    const left = deps.space().getActorSpace(getBot(leftID));
+    const right = deps.space().getActorSpace(getBot(rightID));
+    if (!left || !right || !left.entity || !right.entity || left.scene !== right.scene) return false;
+    const a = left.entity.position || {};
+    const b = right.entity.position || {};
+    const distance = Math.hypot((a.x || 0) - (b.x || 0), (a.y || 0) - (b.y || 0), (a.z || 0) - (b.z || 0));
+    return Number.isFinite(distance) && distance <= GUARD_GRID_METERS;
+  } catch { return false; }
+}
+
 function liveGuardFor(characterID) {
   const id = positive(characterID);
   try {
@@ -486,6 +500,7 @@ function liveGuardFor(characterID) {
       const guard = deps.characters().getCharacterRecord(guardID) || {};
       if (positive(guard.solarSystemID) !== positive(here.solarSystemID)) continue;
       if (positive(guard.stationID || guard.structureID) || positive(guard.shipTypeID) === 670) continue;
+      if (!onSameGrid(id, guardID)) continue;
       return guardID;
     }
   } catch { /* no fleet */ }
@@ -2182,6 +2197,17 @@ async function workCombat(context, escort) {
   // the step cannot act (no weapons it can read).
   let stepped = null;
   try { stepped = require("./playerBotCombatStepRuntime").step(bot, targetID, { force: !operation.lastCombatStepAtMs || Date.now() - operation.lastCombatStepAtMs > 2_000 }); } catch { stepped = null; }
+  // The step says leave (tank low, hull hit, capacitor, out of ammunition):
+  // the pilot withdraws to dock, repair and rearm, then rejoins the FC. Only
+  // a ship whose weapons the step could not read falls back to drones.
+  if (stepped && stepped.withdraw && stepped.withdraw !== "no-combat-drones") {
+    stopLasers(bot);
+    operation.withdrawing = true;
+    operation.withdrawStationID = 0;
+    kit.record(operation, `Leaving the fight (${stepped.withdraw}); docking to repair and rearm, then rejoining the FC.`);
+    await saveFleetKit(kit, operation);
+    return await withdraw(operation, bot, attached, kit);
+  }
   if (stepped && stepped.handled && !stepped.withdraw) {
     operation.lastCombatStepAtMs = Date.now();
     await setStageDurable(operation, "engaging", `Engaging ${String(target.itemName || target.name || "hostile").slice(0, 60)} (${targetID})` +

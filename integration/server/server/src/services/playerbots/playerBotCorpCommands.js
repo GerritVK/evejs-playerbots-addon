@@ -1314,12 +1314,12 @@ const DASHBOARD_ACTIONS = new Set(["recall", "work", "cancel", "hq-set", "hq-cle
   "industry-queue-add", "industry-queue-remove", "industry-queue-move", "industry-queue-clear"]);
 
 // A rolled guide for a bot corporation, from its name (playerBotCorpVoiceRollRuntime).
-function rollCorporationVoice(corporationID, roll) {
+function rollCorporationVoice(corporationID, roll, options = {}) {
   const orders = require("./playerBotCorpOrdersRuntime");
   if (!orders.managedSpecialty(corporationID)) return { success: false, message: "Rolled guides are for bot corporations only; write a player corporation's guide by hand." };
   const record = require("../corporation/corporationState").getCorporationRecord(positive(corporationID)) || {};
   const rolled = require("./playerBotCorpVoiceRollRuntime").rollVoice(record.corporationName || String(corporationID), roll);
-  const result = corpVoice().setVoice(positive(corporationID), rolled.text);
+  const result = corpVoice().setVoice(positive(corporationID), rolled.text, options);
   return result.success ? { ...result, message: `Rolled a ${rolled.kind} guide from the name. ${result.message}` } : result;
 }
 
@@ -1401,8 +1401,10 @@ function runCorporationCommand(corporationID, action, args = {}) {
     let filled = 0;
     for (const corporationID of corporations) {
       if (corpVoice().voiceFor(corporationID)) continue;
-      if (rollCorporationVoice(corporationID, 0).success) filled += 1;
+      if (rollCorporationVoice(corporationID, 0, { save: false }).success) filled += 1;
     }
+    // One write for all of them.
+    if (filled) corpVoice().flush();
     return done(true, `Rolled guides for ${filled} bot corporation(s) that had none. Player corporations were left alone.`);
   }
   if (name === "voice-set" || name === "voice-clear" || name === "voice-forget") {
