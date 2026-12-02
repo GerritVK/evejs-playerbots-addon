@@ -269,3 +269,19 @@ test("hiring pauses the director and travel; deals reach trade runs, escorts, ra
   assert.match(read("playerBotGrievanceRuntime.js"), /isPartner\(corporationID, target\)\) target = 0;/);
   assert.match(read("playerBotHqStewardRuntime.js"), /playerBotMoonMiningRuntime"\)\.tend\(target, now\)/);
 });
+
+test("override: pilots come back a few at a time after it is switched off", () => {
+  const override = require(path.join(process.env.EVEJS_ROOT, "server/src/services/playerbots/playerBotOverrideRuntime"));
+  const saved = {};
+  override._testing.setRepo({ ensureTable() {}, read: () => ({ success: true, data: saved.value }), write: (_t, _p, value) => { saved.value = value; } });
+  override.set(true);
+  assert.equal(override.holdMs(140000001), 20_000);
+  override.set(false);
+  const at = override.status().at;
+  const ids = Array.from({ length: 1000 }, (_, i) => 140000001 + i);
+  const free = (ms) => ids.filter((id) => override.holdMs(id, at + ms) === 0).length;
+  assert.ok(free(1_000) < 60);
+  assert.ok(free(300_000) > 350 && free(300_000) < 650);
+  assert.equal(free(600_000), 1000);
+  override._testing.reset();
+});

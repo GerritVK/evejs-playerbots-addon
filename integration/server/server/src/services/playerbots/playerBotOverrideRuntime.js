@@ -44,4 +44,23 @@ function set(on) {
   return { success: true, on: state.on, message: state.on ? "Override on: all bot work is stopped until you switch it off." : "Override off: bots are going back to work." };
 }
 
-module.exports = { isOn, set, status: () => ({ ...load() }), _testing: { reset() { state = null; repo = null; }, setRepo(value) { repo = value; state = null; } } };
+// How long this pilot's next step waits: 20 s at a time while the override is
+// on; after it is switched off pilots are let back in evenly over RAMP_MS
+// (EVEJS_PLAYER_BOTS_OVERRIDE_RAMP_MINUTES, default 10), so thousands of held
+// steps do not all land in the same few seconds.
+function rampMs() {
+  const minutes = Number(process.env.EVEJS_PLAYER_BOTS_OVERRIDE_RAMP_MINUTES);
+  return (Number.isFinite(minutes) && minutes >= 0 ? minutes : 10) * 60_000;
+}
+
+function holdMs(characterID, now = Date.now()) {
+  const current = load();
+  if (current.on) return 20_000;
+  const ramp = rampMs();
+  const since = now - (Number(current.at) || 0);
+  if (!current.at || ramp <= 0 || since >= ramp) return 0;
+  const slot = ((Number(characterID) || 0) * 2654435761 % 4294967296) / 4294967296 * ramp;
+  return slot <= since ? 0 : Math.max(1_000, Math.min(60_000, slot - since));
+}
+
+module.exports = { isOn, set, holdMs, status: () => ({ ...load() }), _testing: { reset() { state = null; repo = null; }, setRepo(value) { repo = value; state = null; } } };
