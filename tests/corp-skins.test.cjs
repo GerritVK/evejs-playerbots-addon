@@ -21,7 +21,7 @@ function setup() {
   deps.cosmetics = () => ({
     readCatalog: () => ({
       shipTypesByTypeID: { 44996: { skinIDs: [7, 8] }, 587: { skinIDs: [] } },
-      skinsBySkinID: { 7: { skinID: 7, internalName: "marshal_discovery", material: { displayName: "Discovery Bound" } }, 8: { skinID: 8, internalName: "Marshal Other" } },
+      skinsBySkinID: { 7: { skinID: 7, internalName: "marshal_discovery", material: { displayName: { en: "Discovery Bound" } } }, 8: { skinID: 8, internalName: "Marshal Other" } },
       materialsByMaterialID: {},
     }),
     getAppliedSkinRecord: (shipID) => (applied.has(shipID) ? { skinID: applied.get(shipID) } : null),

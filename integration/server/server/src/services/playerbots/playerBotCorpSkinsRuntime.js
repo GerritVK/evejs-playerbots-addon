@@ -84,9 +84,16 @@ function typeName(typeID) {
   try { return String((deps.registry().resolveItemByTypeID(positive(typeID)) || {}).name || `type ${typeID}`); } catch (_) { return `type ${typeID}`; }
 }
 
+// The catalog keeps names as { en: "Discovery Bound" }; older data has plain text.
+function text(value) {
+  if (typeof value === "string") return value.trim();
+  if (value && typeof value === "object") return String(value.en || Object.values(value).find((entry) => typeof entry === "string") || "").trim();
+  return "";
+}
+
 function skinName(skin, catalog) {
   const material = catalog.materialsByMaterialID && catalog.materialsByMaterialID[String(skin.skinMaterialID)];
-  return String((skin.material && skin.material.displayName) || (material && material.displayName) || skin.internalName || `SKIN ${skin.skinID}`).slice(0, 80);
+  return (text(skin.material && skin.material.displayName) || text(material && material.displayName) || text(skin.internalName) || `SKIN ${skin.skinID}`).slice(0, 80);
 }
 
 // The SKINs a hull can wear: [{ skinID, name }].

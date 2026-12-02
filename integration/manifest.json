@@ -641,8 +641,8 @@
     "server/src/services/playerbots/playerBotCorpSkinsRuntime.js": {
       "baseSha256": null,
       "subsystem": "playerbots-core",
-      "sourceSha256": "e6f3cb646c4407aea80f534e68588f9da9375d7e0d71dc9ff63184f71d4b50a4",
-      "overlaySha256": "e6f3cb646c4407aea80f534e68588f9da9375d7e0d71dc9ff63184f71d4b50a4"
+      "sourceSha256": "ee853d70e86593511b10ac4c8de663ccb4930a4aed29f3458d15aad955c469ec",
+      "overlaySha256": "ee853d70e86593511b10ac4c8de663ccb4930a4aed29f3458d15aad955c469ec"
     },
     "server/src/services/playerbots/playerBotCorpVoiceRollRuntime.js": {
       "baseSha256": null,
