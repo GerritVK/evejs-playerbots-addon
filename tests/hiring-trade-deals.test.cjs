@@ -260,7 +260,7 @@ test("mail uses the game's formatting: showinfo links and line breaks", { skip: 
 test("hiring pauses the director and travel; deals reach trade runs, escorts, raids and rival wars", { skip: !ready }, () => {
   const read = (name) => fs.readFileSync(path.join(dir, name), "utf8");
   assert.match(read("playerBotDirectorRuntime.js"), /playerBotHiringRuntime"\)\.isSeeding\(\)\) return true;/);
-  assert.match(read("playerBotAutonomyRuntime.js"), /isSeeding\(\)\) \{\s+await scheduleNavigationTask\(taskID, Date\.now\(\) \+ 20_000\);/);
+  assert.match(read("playerBotAutonomyRuntime.js"), /isOn\(\)\) \{\s+await scheduleNavigationTask\(taskID, Date\.now\(\) \+ 20_000\);/);
   assert.match(read("playerBotDirectorRuntime.js"), /playerBotTradeDealsRuntime"\)\.planDelivery\(bot, \{ balance \}\)/);
   assert.match(read("playerBotTradeRunRuntime.js"), /operation\.stage === "list" && operation\.deal\) \{[\s\S]{0,160}\.deliver\(operation, bot, kit\)/);
   assert.match(read("playerBotOperationRuntime.js"), /\.\.\.\(run\.deal \? \{ deal: \{ \.\.\.run\.deal \} \} : \{\}\)/);

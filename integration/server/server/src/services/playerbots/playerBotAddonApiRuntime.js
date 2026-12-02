@@ -587,6 +587,13 @@ function createPlayerBotAddonApiRuntime(options = {}) {
     }
     if (request.method === "PATCH" && url.pathname === "/v1/dashboard/settings") {
       const body = await readBody(request);
+      // The player override is a switch of its own, not a stored setting.
+      if (Object.hasOwn(body, "playerOverride")) {
+        const override = require("./playerBotOverrideRuntime").set(body.playerOverride === true);
+        if (typeof dashboard.invalidate === "function") dashboard.invalidate();
+        sendJson(response, 200, { settings: configuration.getSettings(), playerOverride: override.on, message: override.message });
+        return;
+      }
       const result = configuration.updateSettings(body);
       if (!result.success) {
         sendJson(response, 400, { error: result.message || "PLAYERBOT_SETTINGS_INVALID" });
