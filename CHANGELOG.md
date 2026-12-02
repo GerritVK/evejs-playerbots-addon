@@ -5,6 +5,15 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: security forces fight again, standing orders, HQ stewards, better chat
 
+- **Memory relief.** After ten hours with 5,000 bots the server's heap sat
+  at 90% of its limit and the game loop froze for seconds at a time
+  collecting garbage. Most of it was two EveJS caches with no size limit,
+  keyed by character and by ship (skill maps and fitting snapshots), which
+  thousands of bots fill. The add-on now measures the heap every two
+  minutes and, above 70% of the limit, drops every cached skill map and the
+  fitting snapshots of bots that are not in space (at most every ten
+  minutes). Both are rebuilt on next use. `EVEJS_PLAYER_BOTS_MEMORY_TRIM_AT`
+  sets the percentage; `EVEJS_PLAYER_BOTS_MEMORY_KEEPER=0` turns it off.
 - **Hiring.** Corporations buy new pilots. The Corporations page has a
   Hiring panel: order any number of new pilots for a corporation at any
   time; each costs 5 million ISK for a small corporation, rising to 25
