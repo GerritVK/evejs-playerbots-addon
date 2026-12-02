@@ -1805,6 +1805,39 @@ function chooseFallbackAssignment(bot, operations) {
   return null;
 }
 
+// The job of last resort: an online pilot with nothing in its corporation's
+// priorities still gets work, so none sits idle. In order: whatever its
+// current ship is fitted for, an agent mission (any job may run one), then,
+// with GM assistance on, the ship its own job needs (playerBotGmOutfitRuntime).
+// EVEJS_PLAYER_BOTS_LAST_RESORT_JOBS=0 turns it off.
+function lastResortEnabled() {
+  return String(process.env.EVEJS_PLAYER_BOTS_LAST_RESORT_JOBS || "1").trim() !== "0";
+}
+
+function chooseLastResortAssignment(bot, operations, context = {}) {
+  if (!lastResortEnabled()) return null;
+  const fits = (role) => { try { return operations.hasRoleShipFit(bot, role) === true; } catch (_) { return false; } };
+  try {
+    if (fits("mining")) return { kind: "mine", lastResort: true };
+    const last = peekDirectorOperation(operations, bot.characterID);
+    if (!combatCoolingDown(last)) {
+      if (fits("piracy") && bot.specialty === "piracy") return { kind: "combat", mode: "piracy", lastResort: true };
+      if (fits("security")) return { kind: "combat", mode: "security", lastResort: true };
+    }
+  } catch (_) { /* next option */ }
+  if (context.missionAllowed === true) {
+    try {
+      const plan = require("./playerBotAgentMissionRuntime").getPlan(bot, readSharedCharacterRecord(bot.characterID), operations, null, { anyJob: true });
+      if (plan) return { kind: "agent-mission", plan, lastResort: true };
+    } catch (_) { /* next option */ }
+  }
+  try {
+    const plan = require("./playerBotGmOutfitRuntime").plan(bot, { lastResort: true });
+    if (plan) return { kind: "gm-outfit", plan, lastResort: true };
+  } catch (_) { /* nothing fits */ }
+  return null;
+}
+
 // The first kind of work in the pilot's order that has a job for it.
 function chooseByWorkOrder(workOrder, tried, bot, options, context) {
   for (const kind of workOrder) {
@@ -2661,6 +2694,11 @@ async function runDirectorInternal(bots = [], options = {}) {
       allowTerritorialMining: true,
     });
     if (!assignment && options.fallback === true && !humanControlled) assignment = chooseFallbackAssignment(bot, operationRuntime);
+    if (!assignment && options.fallback === true && !humanControlled && !hasReviewCycleLock) {
+      assignment = chooseLastResortAssignment(bot, operationRuntime, {
+        missionAllowed: !overSystemLimit && (!liveMission || (activeAgentMissions < maxAgentMissions && summary["agent-mission"] < 4)),
+      });
+    }
     const colonySetupLimit = getMaxConcurrentColonySetups();
     let colonyMarketCapacityBlocked = null;
     let upgradeMarketCapacityBlocked = null;
@@ -3268,6 +3306,7 @@ module.exports = {
   getBotDirectorAssignment,
   listActiveWorkEntries,
   chooseFallbackAssignment,
+  chooseLastResortAssignment,
   createDashboardAssignmentReader,
   getQueuedColonySetupCount,
   listQueuedColonySetupAssignments,

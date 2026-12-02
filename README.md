@@ -417,6 +417,7 @@ and so on; see [Roster and population](GUIDE.md#roster-and-population)).
 | `EVEJS_PLAYER_BOTS_ACHIEVEMENTS` | 0 | `1` keeps EVE achievements on (off by default: they cost the game loop time) |
 | `EVEJS_PLAYER_BOTS_CORP_SKINS` | 1 | Bots wear the ship SKINs their corporation chose on the Corporations page (0: off) |
 | `EVEJS_PLAYER_BOTS_EMBLEM_SLOTS` | 0,1 | Emblem positions used for bots' ships, as "alliance,corporation" |
+| `EVEJS_PLAYER_BOTS_LAST_RESORT_JOBS` | 1 | A pilot with no work in its corporation's priorities takes a job of last resort: what its ship is fitted for, an agent mission, or (GM assistance on) the ship its job needs (0: it waits) |
 | `EVEJS_PLAYER_BOTS_SECURITY_CALL` | 1 | Security pilots answer a player's "security" or "under attack" in local or corp chat (0: off) |
 | `EVEJS_PLAYER_BOTS_STRUCTURE_FIT` | 1 | The HQ steward fits its headquarters structure with weapons, defences, ammunition and services (0: off) |
 | `EVEJS_PLAYER_BOTS_HQ_STEWARD` | 1 | One pilot per bot corporation holds its HQ: takes control of its guns, tidies its hangars, broadcasts propaganda (0: off) |

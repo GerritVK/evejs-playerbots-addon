@@ -132,7 +132,9 @@ function costOf(rung) {
 }
 
 // Should this pilot be outfitted now? Returns { role, rung } or null.
-function plan(bot) {
+// options.lastResort: the director found no other job for this pilot, so it
+// is outfitted for its own job even where a player can see it.
+function plan(bot, options = {}) {
   if (!enabled() || !bot) return null;
   const id = positive(bot.characterID);
   if (Date.now() - Number(tried.get(id) || 0) < RETRY_MS) return null;
@@ -140,7 +142,7 @@ function plan(bot) {
   const stationID = positive(character.stationID || character.structureID);
   if (!stationID) return null;
   // Near players pilots are "real": no GM help.
-  if (!deps.fidelity().shouldSimulate(positive(character.solarSystemID), { characterID: id })) return null;
+  if (options.lastResort !== true && !deps.fidelity().shouldSimulate(positive(character.solarSystemID), { characterID: id })) return null;
   const role = roleFor(bot);
   // Fighters fly real fits from the community catalog (guns, missiles or
   // drones, with their charges); the ladder is the fallback.
