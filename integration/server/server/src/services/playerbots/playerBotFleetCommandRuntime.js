@@ -472,6 +472,26 @@ function noteIncomingThreat(characterID, attackerEntityID) {
   } catch { /* the guard sees it on its next step */ }
 }
 
+// A guard of this pilot's bot mining fleet that is out in its ship in the
+// same system (not docked, not in a capsule), or 0.
+function liveGuardFor(characterID) {
+  const id = positive(characterID);
+  try {
+    const commanderID = enrolled.get(id) || (botFleetForCommander(id) ? id : 0);
+    const entry = commanderID ? botFleetForCommander(commanderID) : null;
+    if (!entry) return 0;
+    const here = deps.characters().getCharacterRecord(id) || {};
+    for (const guardID of entry.guardIDs || []) {
+      if (guardID === id) continue;
+      const guard = deps.characters().getCharacterRecord(guardID) || {};
+      if (positive(guard.solarSystemID) !== positive(here.solarSystemID)) continue;
+      if (positive(guard.stationID || guard.structureID) || positive(guard.shipTypeID) === 670) continue;
+      return guardID;
+    }
+  } catch { /* no fleet */ }
+  return 0;
+}
+
 function recentThreat(characterID) {
   const entry = threats.get(positive(characterID));
   if (!entry) return 0;
@@ -735,7 +755,18 @@ function guardRecruit(corporationID, systemID, taken) {
 // A mining fleet whose guard left (or never had one) asks again, once a minute.
 function ensureFleetGuard(entry, fleet, budget = null) {
   if (!entry || entry.fleetType !== "mining") return false;
-  entry.guardIDs = (entry.guardIDs || []).filter((id) => fleet.members.has(id));
+  // A guard that lost its ship (in a capsule) stops counting: another pilot
+  // takes its place at once while it fetches a new ship.
+  const before = (entry.guardIDs || []).length;
+  entry.guardIDs = (entry.guardIDs || []).filter((id) => fleet.members.has(id) &&
+    positive((deps.characters().getCharacterRecord(id) || {}).shipTypeID) !== 670);
+  if (entry.guardIDs.length < before) {
+    const lost = new Set(entry.lostGuardIDs || []);
+    for (const id of entry._lastGuardIDs || []) if (!entry.guardIDs.includes(id) && fleet.members.has(id)) lost.add(id);
+    entry.lostGuardIDs = [...lost].slice(-4);
+    entry.guardTriedAtMs = 0; entry.guardFoundNone = false;
+  }
+  entry._lastGuardIDs = [...entry.guardIDs];
   const wait = entry.guardFoundNone ? GUARD_NONE_RETRY_MS : GUARD_RETRY_MS;
   if (entry.guardIDs.length || Date.now() - (Number(entry.guardTriedAtMs) || 0) < wait) return false;
   if (budget) { if (budget.left <= 0) return false; budget.left -= 1; }
@@ -780,7 +811,9 @@ function memberRole(doctrine, botID) {
   const fleetType = doctrine && doctrine.fleetType;
   if (fleetType !== "mining") return fleetType;
   const entry = botFleetForCommander(doctrine.commanderID);
-  return entry && (entry.guardIDs || []).includes(positive(botID)) ? "escort" : fleetType;
+  // A guard that lost its ship stays a guard: it refits for combat and comes
+  // back alongside its replacement.
+  return entry && ((entry.guardIDs || []).includes(positive(botID)) || (entry.lostGuardIDs || []).includes(positive(botID))) ? "escort" : fleetType;
 }
 
 // A docked trader in a super hauler, setting off on a haul, leads an escort.
@@ -2141,6 +2174,20 @@ async function workCombat(context, escort) {
     await saveFleetKit(kit, operation);
   }
   const targetID = positive(target.itemID);
+  // The shared combat step leads, as on patrols: it locks, loads the charge
+  // that reaches, brings offline guns online, fires guns and launchers, runs
+  // tackle and propulsion, launches drones and flies the fit's role. A guard
+  // leaves the FC's side for a threat inside its guard radius and comes back
+  // once it is gone. The older drone-first routine below is the fallback when
+  // the step cannot act (no weapons it can read).
+  let stepped = null;
+  try { stepped = require("./playerBotCombatStepRuntime").step(bot, targetID, { force: !operation.lastCombatStepAtMs || Date.now() - operation.lastCombatStepAtMs > 2_000 }); } catch { stepped = null; }
+  if (stepped && stepped.handled && !stepped.withdraw) {
+    operation.lastCombatStepAtMs = Date.now();
+    await setStageDurable(operation, "engaging", `Engaging ${String(target.itemName || target.name || "hostile").slice(0, 60)} (${targetID})` +
+      `${stepped.role ? ` as ${stepped.role}` : ""}${stepped.fired ? `, ${stepped.fired} weapon(s) firing` : ""}${stepped.drones ? `, ${stepped.drones} drone(s)` : ""}.`, kit);
+    return { delayMs: 2_000 };
+  }
   const targetDistance = distanceBetween(entity, target);
   const ranges = rangeProfile(bot, shipID, entity);
   const lockRange = Math.max(5_000, (ranges && ranges.lockRange) || Number(entity.maxTargetRange) || 30_000);
@@ -2149,9 +2196,7 @@ async function workCombat(context, escort) {
   const reach = gunRange
     ? Math.max(1_000, Math.min(lockRange * 0.85, gunRange))
     : Math.max(5_000, Math.min(lockRange * 0.85, droneControlRange(ranges) * 0.85));
-  if (escort) {
-    keepNear(bot, attached, commander.shipID, FOLLOW_RANGE.escort);
-  } else if (targetDistance > reach) {
+  if (targetDistance > reach) {
     keepNear(bot, attached, targetID, Math.max(1_000, Math.round(gunRange && ranges && ranges.orbitRange ? ranges.orbitRange : reach * (gunRange ? 0.8 : 0.6))));
   }
   if (targetDistance > lockRange) {
@@ -2212,8 +2257,11 @@ function weaponReach(bot, shipID) {
 let dogma = null;
 function fireWeapons(bot, attached, targetID) {
   const target = attached && attached.scene ? attached.scene.getEntityByID(targetID) : null;
-  const volley = target ? fitDoctrines()?.engageCombatStep(bot, { session: attached.session, scene: attached.scene, entity: attached.entity, target, space: null, noManeuver: true, mode: "war" }) : null;
-  if (volley) return volley.firing;
+  // The tactical AI may lock (never move: the caller flies the ship). It used
+  // to get no way to lock at all, so an unlocked target meant no volley.
+  const lockOnly = { lockTarget: (who, id) => deps.space().lockTarget(who, id) };
+  const volley = target ? fitDoctrines()?.engageCombatStep(bot, { session: attached.session, scene: attached.scene, entity: attached.entity, target, space: lockOnly, noManeuver: true, mode: "war" }) : null;
+  if (volley && (volley.firing > 0 || volley.locked === false)) return volley.firing;
   const { entity, session } = attached;
   const shipID = positive(entity.itemID);
   const items = listItemsAtLocation(deps.itemStore(), bot.characterID, shipID);
@@ -2537,6 +2585,7 @@ module.exports = {
   getOverview,
   isEnrolled,
   noteIncomingThreat,
+  liveGuardFor,
   reconcile,
   reconcileDurable,
   runCommand,
