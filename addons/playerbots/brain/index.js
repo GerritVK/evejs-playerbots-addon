@@ -36,6 +36,7 @@ const http = require("node:http");
 const memory = require("./memory");
 const prompts = require("./prompts");
 const filter = require("./filter");
+const banterRules = require("./banter");
 const providers = require("./providers");
 
 const PORT = Number(process.env.BRAIN_PORT) || 26010;
@@ -199,6 +200,8 @@ const BANTER_MS = Number(process.env.BRAIN_BANTER_MS) || 6 * 60_000;
 // Bots do not banter over a player who is talking: they wait this long after
 // the last thing a player said in that system.
 const BANTER_QUIET_MS = 3 * 60_000;
+// Pilots out of earshot talk once in a while too (BRAIN_OFFSTAGE_BANTER_MS=0: never).
+const OFFSTAGE_MS = process.env.BRAIN_OFFSTAGE_BANTER_MS === "0" ? 0 : Math.max(5 * 60_000, Number(process.env.BRAIN_OFFSTAGE_BANTER_MS) || 20 * 60_000);
 // Corporation guides grow at most this often, a couple of corporations at a time.
 const GUIDE_MS = Number(process.env.BRAIN_GUIDE_MS) || 30 * 60_000;
 const GUIDE_BATCH = 2;
@@ -213,6 +216,7 @@ const state = {
   failures: { tooSlow: 0, refused: 0, unreachable: 0, other: 0 }, lastFailure: null, lastFailureLogAt: 0, activeModel: null, activeReason: "",
   paused: false, pausedBy: null, pending: [], thinking: false,
   lastCorpStrategyAt: 0, lastJobsAt: 0, lastBanterBySystem: new Map(), lastGangCall: new Map(), decided: 0,
+  lastOffstageAt: 0, offstageBanter: 0, banterRejected: 0,
   manualPause: false, recentLines: [], recentDecisions: [], filtered: 0, personasPending: new Set(),
   voices: new Map(), lastGuideAt: 0, guidesVersion: 0, guidesSent: -1, guidesGrown: 0,
 };
@@ -620,6 +624,40 @@ async function gangCalls(snapshot) {
   }
 }
 
+// Banter holds up: game facts in the prompt, a check for impossible claims,
+// and a strict memory of what was already said (banter.js).
+let banterGuardCache = null;
+function banterGuard() {
+  if (!banterGuardCache || banterGuardCache.store !== memory.banterStore()) banterGuardCache = banterRules.createGuard(memory.banterStore());
+  return banterGuardCache;
+}
+
+// One exchange between a and b. Returns the lines kept: [[who, line], ...],
+// both or none.
+async function exchange(a, b, options = {}) {
+  const guard = banterGuard();
+  const player = options.player || null;
+  const topic = player ? "" : guard.topic({ ship: a.ship, job: a.job ? a.job.kind : "" });
+  const answer = await askJSON(prompts.banterPrompt(a, b, {
+    past: memory.conversation(a.characterID, b.characterID), player, voice: guideFor(a.corporationID).voice,
+    topic, facts: banterRules.FACTS, said: guard.recent(8), offstage: options.offstage === true,
+  }), 120, prompts.systemPrompt(guideFor(a.corporationID)));
+  const first = clean(answer && answer.first);
+  const second = clean(answer && answer.second);
+  if (!first || !second || !filter.allowed(first) || !filter.allowed(second)) return [];
+  const kept = guard.accept([first, second], [a.name, b.name, player ? player.name : ""]);
+  memory.touch();
+  if (kept.length !== 2) { state.banterRejected += 1; return []; }
+  const spoken = [[a, first], [b, second]];
+  // Both remember the exchange; talk about a player is kept as gossip.
+  for (const [who, line] of spoken) {
+    memory.said(a.characterID, b.characterID, who.name, line);
+    memory.said(b.characterID, a.characterID, who.name, line);
+    if (player) memory.gossip(player.characterID, who.characterID, who.name, line);
+  }
+  return spoken;
+}
+
 // A short exchange between two bots where players can hear it.
 async function banter(snapshot) {
   const playerSystems = new Set((snapshot.players || []).map((p) => p.systemID));
@@ -633,7 +671,8 @@ async function banter(snapshot) {
     if (bots.length < 2 || Date.now() - Number(state.lastBanterBySystem.get(systemID) || 0) < BANTER_MS) continue;
     const here = (snapshot.players || []).filter((p) => p.systemID === systemID);
     // A player who is talking gets answered, not talked over.
-    if (here.some((p) => Number.isFinite(Number(p.lastSpokeAgoMs)) && Number(p.lastSpokeAgoMs) < BANTER_QUIET_MS)) continue;
+    // (null: that player has not spoken here at all.)
+    if (here.some((p) => p.lastSpokeAgoMs != null && Number.isFinite(Number(p.lastSpokeAgoMs)) && Number(p.lastSpokeAgoMs) < BANTER_QUIET_MS)) continue;
     state.lastBanterBySystem.set(systemID, Date.now());
     const [a, b] = bots.sort(() => Math.random() - 0.5);
     // Half the time, with a player in local, they talk about that player.
@@ -643,23 +682,36 @@ async function banter(snapshot) {
       name: memory.preferred(subject.characterID) || subject.name || memory.playerName(subject.characterID) || "that pilot",
       facts: playerFacts(subject.characterID, [a, b]),
     } : null;
-    const answer = await askJSON(prompts.banterPrompt(a, b, { past: memory.conversation(a.characterID, b.characterID), player, voice: guideFor(a.corporationID).voice }),
-      120, prompts.systemPrompt(guideFor(a.corporationID)));
-    const spoken = [];
-    for (const [who, text] of [[a, answer && answer.first], [b, answer && answer.second]]) {
-      const line = clean(text);
-      if (!line || !filter.allowed(line)) continue;
-      spoken.push([who, line]);
+    for (const [who, line] of await exchange(a, b, { player })) {
       state.pending.push({ type: "say", characterID: who.characterID, text: line });
       remember(state.recentLines, { characterID: who.characterID, name: who.name, kind: player ? "gossip" : "banter", text: line });
     }
-    // Both remember the exchange; talk about a player is kept as gossip.
-    for (const [who, line] of spoken) {
-      memory.said(a.characterID, b.characterID, who.name, line);
-      memory.said(b.characterID, a.characterID, who.name, line);
-      if (player) memory.gossip(player.characterID, who.characterID, who.name, line);
-    }
   }
+}
+
+// Pilots nobody can hear still talk now and then: one exchange between two
+// of them (same corporation when the sample has a pair) every OFFSTAGE_MS.
+// Nothing is posted in game. Both remember it, so the next time they talk
+// where a player can hear they pick up from it; it counts toward the repeat
+// memory; and it is logged for their corporation, whose guide the brain
+// grows from what its pilots went through.
+async function offstageBanter(snapshot) {
+  const pool = (snapshot.offstage || []).filter((bot) => bot && bot.characterID && bot.name);
+  if (!OFFSTAGE_MS || pool.length < 2 || Date.now() - state.lastOffstageAt < OFFSTAGE_MS) return;
+  state.lastOffstageAt = Date.now();
+  const shuffled = pool.sort(() => Math.random() - 0.5);
+  let pair = null;
+  for (const a of shuffled) {
+    const b = shuffled.find((other) => other !== a && other.corporationID && other.corporationID === a.corporationID);
+    if (b) { pair = [a, b]; break; }
+  }
+  if (!pair) return;
+  const [a, b] = pair;
+  const spoken = await exchange(a, b, { offstage: true });
+  if (!spoken.length) return;
+  state.offstageBanter += 1;
+  for (const [who, line] of spoken) remember(state.recentLines, { characterID: who.characterID, name: who.name, kind: "off-duty", text: line });
+  memory.corpLog(a.corporationID, `Off duty, ${spoken.map(([who, line]) => `${who.name}: ${line}`).join(" / ")}`);
 }
 
 // What two bots know about a player, in plain words.
@@ -724,6 +776,8 @@ async function think(snapshot) {
     await chatIdle();
     await banter(snapshot);
     await chatIdle();
+    await offstageBanter(snapshot);
+    await chatIdle();
     await growGuides(snapshot);
   } catch (error) {
     noteFailure("decision", activeModel(), error);
@@ -784,6 +838,7 @@ function overview() {
     speeds: Object.fromEntries(modelCandidates().map((model) => [model, speed.has(model) ? speed.get(model).ms : null])), lineTimeoutMs: cfg.lineTimeoutMs,
     memory: memory.stats(), memoryFile: memory.FILE,
     recentLines: state.recentLines.slice(-25).reverse(),
+    banter: { offDuty: state.offstageBanter, rejected: state.banterRejected, ...banterGuard().stats, remembered: (memory.banterStore().lines || []).length },
     recentDecisions: state.recentDecisions.slice(-25).reverse(),
     grudges: memory.topGrudges(20),
     guides: memory.guides().slice(0, 50), guidesGrown: state.guidesGrown, voices: state.voices.size,
@@ -961,5 +1016,5 @@ if (require.main === module) {
   setInterval(checkPause, 30_000).unref();
 }
 
-module.exports = { prompt, clean, decide, handleEvents, checkPause, chooseJobs, corpStrategy, banter, growGuides, playerFacts, overview, learn, memoryFor, state, target, complete,
+module.exports = { prompt, clean, decide, handleEvents, checkPause, chooseJobs, corpStrategy, banter, offstageBanter, exchange, growGuides, playerFacts, overview, learn, memoryFor, state, target, complete,
   settings: { cfg, normalizeSettings, defaults, publicSettings, saveSettings, loadSettings, testServer, LOCAL_OLLAMA_URL } };

@@ -5,6 +5,27 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: security forces fight again, standing orders, HQ stewards, better chat
 
+- **Banter that follows the game and does not repeat.** Every banter
+  prompt now carries the pilots' real ships, one topic from a rotating list
+  of things pilots do talk about, and a short set of the game's rules (no
+  ship bombards a planet, dreadnoughts siege structures and capitals,
+  capsuleers do not walk around stations, and so on). A line that still
+  claims something impossible is dropped. A strict repeat memory keeps the
+  last 400 banter lines across restarts and refuses an exchange when either
+  line is the same as an earlier one, shares most of its words with one,
+  reuses a run of four words, or opens the way a recent line opened; the
+  latest lines are also shown to the model as "already said". A refused
+  exchange is simply not posted.
+- **Pilots out of earshot still talk now and then.** Every 20 minutes two
+  pilots of one corporation whom no player can hear have a short exchange.
+  Nothing is posted in game: both remember it and pick up from it the next
+  time they talk where you can hear, it counts toward the repeat memory, and
+  it is logged for their corporation, whose guide the brain grows from what
+  its pilots went through. The Brain page lists these lines as "off-duty".
+  `BRAIN_OFFSTAGE_BANTER_MS` sets the interval (0: never).
+- **Fixed: banter never started in a system where no player had spoken.**
+  "Has not spoken" was read as "spoke just now", so pilots waited forever
+  not to talk over you.
 - **Online pilots are not left idle.** A pilot with no work in its
   corporation's priorities now takes a job of last resort instead of
   waiting: whatever its current ship is fitted for (mining, a security

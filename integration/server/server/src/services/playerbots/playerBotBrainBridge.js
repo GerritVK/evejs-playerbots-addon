@@ -483,6 +483,13 @@ function buildSnapshot() {
   let watched = new Set();
   try { watched = require("./playerBotQuietTravelRuntime").playerSystems(); } catch (_) { watched = new Set(); }
   const roster = typeof bots.getPlanningRoster === "function" ? bots.getPlanningRoster() : bots.listBots();
+  // The ship a pilot flies, by name, so its chat talks about the real hull.
+  const shipOf = (bot) => {
+    try {
+      const typeID = positive((require("../character/characterState").getCharacterRecord(positive(bot.characterID)) || {}).shipTypeID);
+      return typeID ? String((require("../inventory/itemTypeRegistry").resolveItemByTypeID(typeID) || {}).name || "") : "";
+    } catch (_) { return ""; }
+  };
   const out = [];
   for (const bot of roster) {
     if (out.length >= 300) break;
@@ -496,9 +503,33 @@ function buildSnapshot() {
       specialty: bot.specialty,
       systemID: positive(presence.solarSystemID),
       inSpace: presence.inSpace === true,
+      ship: shipOf(bot),
       job: operation ? { kind: operation.kind, stage: operation.stage, status: operation.status } : null,
       idle: !operation || !["active", "holding"].includes(operation.status),
     });
+  }
+  // A few pilots nobody can hear, in pairs from the same corporation, for
+  // the brain's off-duty banter: a random stretch of the roster each time.
+  const offstage = [];
+  if (roster.length) {
+    const byCorp = new Map();
+    const start = Math.floor(Math.random() * roster.length);
+    for (let step = 0; step < Math.min(400, roster.length) && offstage.length < 6; step += 1) {
+      const bot = roster[(start + step) % roster.length];
+      const corporationID = positive(bot && bot.corporationID);
+      if (!corporationID || bot.status === "paused") continue;
+      const presence = space.getBotPresenceInfo(bot);
+      if (presence && watched.has(positive(presence.solarSystemID))) continue;
+      const first = byCorp.get(corporationID);
+      if (first === undefined) { byCorp.set(corporationID, bot); continue; }
+      if (first === null) continue;
+      byCorp.set(corporationID, null); // one pair a corporation
+      for (const member of [first, bot]) {
+        const operation = operations.getOperation(member.characterID);
+        offstage.push({ characterID: positive(member.characterID), name: member.characterName, corporationID, specialty: member.specialty,
+          ship: shipOf(member), job: operation ? { kind: operation.kind } : null });
+      }
+    }
   }
   // Bot corporations, compactly, for the brain's corp strategy.
   const corps = new Map();
@@ -539,7 +570,7 @@ function buildSnapshot() {
   // Corporation guides their leadership wrote, for the corporations in view.
   let voices = {};
   try {
-    const ids = new Set([...out.map((bot) => bot.corporationID), ...corporations.map((row) => row.corporationID), ...gangs.map((gang) => positive(gang.corporationID))]);
+    const ids = new Set([...out.map((bot) => bot.corporationID), ...offstage.map((bot) => bot.corporationID), ...corporations.map((row) => row.corporationID), ...gangs.map((gang) => positive(gang.corporationID))]);
     voices = require("./playerBotCorpVoiceRuntime").voicesFor(ids);
   } catch (_) { voices = {}; }
   // Standing orders of the bot corporations, for the brain's hourly review.
@@ -555,7 +586,7 @@ function buildSnapshot() {
       if (view) industry[row.corporationID] = view;
     }
   } catch (_) { industry = {}; }
-  return { at: Date.now(), bots: out, players, corporations, gangs, capitals, voices, orders, industry };
+  return { at: Date.now(), bots: out, offstage, players, corporations, gangs, capitals, voices, orders, industry };
 }
 
 // Calls the brain made for gangs and capitals near players (2 minutes).

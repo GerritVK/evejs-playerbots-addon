@@ -423,6 +423,7 @@ and so on; see [Roster and population](GUIDE.md#roster-and-population)).
 | `EVEJS_PLAYER_BOTS_HQ_STEWARD` | 1 | One pilot per bot corporation holds its HQ: takes control of its guns, tidies its hangars, broadcasts propaganda (0: off) |
 | `EVEJS_PLAYER_BOTS_RAID_EVERY_MS` | 10800000 | How often a corporation raids a rival (hourly under a "Raid our rivals" order; low/null or war targets only) |
 | `BRAIN_BANTER_MS` | 360000 | Brain: how often bots banter in a system where a player can read local |
+| `BRAIN_OFFSTAGE_BANTER_MS` | 1200000 | Brain: how often two pilots no player can hear have an exchange that is remembered but not posted (0: never; at least 300000) |
 | `EVEJS_PLAYER_BOTS_LIVE_BUDGET` | 0 | Working pilots kept fully live out of sight, in the busiest systems. 0 (default): out of sight is simulated and only a player's area is live. Grows with headroom up to Most pilots online |
 | `EVEJS_PLAYER_BOTS_FLEET_NAP` | 1 | `0` keeps docked fleet pilots out of sight connected between steps |
 | `EVEJS_PLAYER_BOTS_LIVE_MAX_P95_MS` / `_MAX_HEAP_PERCENT` | 600 / 78 | Game-loop delay and heap share above which the live budget shrinks |

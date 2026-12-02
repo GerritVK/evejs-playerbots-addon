@@ -509,8 +509,8 @@
     "server/src/services/playerbots/playerBotBrainBridge.js": {
       "baseSha256": null,
       "subsystem": "playerbots-core",
-      "sourceSha256": "12ffb025a75115635c37fdadff424ea5434d3ecd142e1e2a52ffab04710197b8",
-      "overlaySha256": "12ffb025a75115635c37fdadff424ea5434d3ecd142e1e2a52ffab04710197b8"
+      "sourceSha256": "1da686dd97a5b6aaa2e4d06038ab13b62064f1ec00e179722418dd6a31f2f1c1",
+      "overlaySha256": "1da686dd97a5b6aaa2e4d06038ab13b62064f1ec00e179722418dd6a31f2f1c1"
     },
     "server/src/services/playerbots/playerBotCapacityRuntime.js": {
       "baseSha256": null,
@@ -1507,10 +1507,11 @@
     "addons/playerbots/LICENSE": "ce3fb82d9ee80a1cb0e548f9b0560ead52378ee2b4e826fd9459b4acf7075d89",
     "addons/playerbots/THIRD_PARTY_NOTICES.md": "4e53a2b31f3965241b9d182b7764420e4f121213267ebc3936682544204c34dc",
     "addons/playerbots/brain/README.md": "05034198f8b5c62842392bdaa5ea5f227ec2857a8bbcc5b17fbff1050e3e105e",
+    "addons/playerbots/brain/banter.js": "3acbf534e024a08321438548b6ef1bc6efb70952cc3d05d5d793386bb598129c",
     "addons/playerbots/brain/filter.js": "9a0f3c6b05724426727870ad8e48613731436e7bbc63e449c2e0727048ff936b",
-    "addons/playerbots/brain/index.js": "b2c24523a8a90426f9ae26541c3f48efb145354a609402ef99a3f537974ce6db",
-    "addons/playerbots/brain/memory.js": "ccafdf09f74abf1e6ae3551b789f70eb283720174f0114ba43dd2039c6c55889",
-    "addons/playerbots/brain/prompts.js": "8ef95f2f5a9f2a006aeda72e016035c651a8c5e57a86438e1e0fd37bb6342d59",
+    "addons/playerbots/brain/index.js": "d62291432e758483ad7638829f16aa04ce1ef823654f806b30ac841ad34db2e7",
+    "addons/playerbots/brain/memory.js": "deaf3db3cb22135fea710b3613ef92db5bc06aefd368a21e1ed5803055d51f8c",
+    "addons/playerbots/brain/prompts.js": "0aae4c74ddfd2bb368f4bb0e4c6952fdaf2466ed6f926a58b04348c0a1c61dba",
     "addons/playerbots/brain/providers.js": "c5995f358c8bb622338582b239fcd440074e5f22e26bad4ec88ccdea8ad8a7cf",
     "addons/playerbots/compose.override.yaml": "533cf0223ecbea6ad36d0a1ddc0c7a261f9390337a06a3c9930a2978859b2ea1",
     "addons/playerbots/dashboard/favicon.svg": "87ae4cb756791688a6df31e27db6d30b01930f6f87748f79a25f5d65c8986252",

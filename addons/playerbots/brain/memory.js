@@ -8,6 +8,8 @@
 //   corps[corporationID] intel: hostile players seen, where and when; what the
 //                       corporation went through lately; and its guide: the
 //                       lessons the brain learned for it
+//   banter               the last few hundred banter lines and topics, so
+//                       pilots do not repeat themselves (banter.js)
 //   players[characterID] name, what they like to be called, and what bots
 //                       said about them to each other
 // Saved at most every 30 s, and on shutdown.
@@ -31,7 +33,7 @@ let dirty = false;
 function load() {
   try {
     const raw = JSON.parse(fs.readFileSync(FILE, "utf8"));
-    data = { bots: raw.bots || {}, corps: raw.corps || {}, players: raw.players || {} };
+    data = { bots: raw.bots || {}, corps: raw.corps || {}, players: raw.players || {}, banter: raw.banter || {} };
   } catch (_) { /* first start */ }
 }
 
@@ -249,5 +251,8 @@ module.exports = {
   killed, killedBy, load, notePlayer, playerName, preferred, relation, said, save, setCorpLessons,
   setPersona, sighting, stats, topGrudges,
   persona: (botID) => bot(botID).persona,
-  _testing: { reset: () => { data = { bots: {}, corps: {}, players: {} }; dirty = false; } },
+  // The banter guard's store (banter.js); touch() after changing it.
+  banterStore: () => (data.banter ||= {}),
+  touch: () => { dirty = true; },
+  _testing: { reset: () => { data = { bots: {}, corps: {}, players: {}, banter: {} }; dirty = false; } },
 };

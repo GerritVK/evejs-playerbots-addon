@@ -114,8 +114,11 @@ function chatPrompt(event, memory) {
 function banterPrompt(a, b, options = {}) {
   const past = (options.past || []).slice(-4);
   const player = options.player || null;
+  const describe = (bot) => `${bot.name} (${bot.specialty}${bot.ship ? `, flying a ${bot.ship}` : ""}, doing ${bot.job ? bot.job.kind : "nothing"})`;
   const lines = [
-    `Two EVE Online pilots chat in local. ${a.name} (${a.specialty}, doing ${a.job ? a.job.kind : "nothing"}) and ${b.name} (${b.specialty}, doing ${b.job ? b.job.kind : "nothing"}).`,
+    options.offstage
+      ? `Two EVE Online pilots of the same corporation chat in corp chat while off duty. ${describe(a)} and ${describe(b)}.`
+      : `Two EVE Online pilots chat in local. ${describe(a)} and ${describe(b)}.`,
     past.length ? `Last time they talked:\n${past.map((line) => `${line.from}: ${line.text}`).join("\n")}\nPick up from it or move on, without repeating it.` : "",
   ];
   if (player) {
@@ -123,11 +126,15 @@ function banterPrompt(a, b, options = {}) {
       `rumours, their ship, their flying, a grudge or a compliment, as players gossip.`);
     if (player.facts && player.facts.length) lines.push(`What they know about ${player.name}:\n${player.facts.map((fact) => `- ${fact}`).join("\n")}`);
   } else {
-    lines.push("Casual player banter about work, ships or the system.");
+    lines.push(options.topic ? `Casual player banter. Topic: ${options.topic}.` : "Casual player banter about work, ships or the system.");
+  }
+  if (options.facts) lines.push(options.facts);
+  if (options.said && options.said.length) {
+    lines.push(`Already said lately by pilots here. Do NOT reuse any of these lines, their jokes, their wording or how they open:\n${options.said.map((line) => `- ${line}`).join("\n")}`);
   }
   if (options.voice) lines.push(standards(options.voice));
   lines.push("Keep it light: jokes, ribbing, stories, plans. No complaining. No o7.",
-    "Write a two-line exchange, under 100 characters each, no slurs.", 'Answer JSON only: {"first":"...","second":"..."}');
+    "Write a two-line exchange, under 100 characters each, no slurs. Both lines must be new: different words from each other and from anything above.", 'Answer JSON only: {"first":"...","second":"..."}');
   return lines.filter(Boolean).join("\n");
 }
 
