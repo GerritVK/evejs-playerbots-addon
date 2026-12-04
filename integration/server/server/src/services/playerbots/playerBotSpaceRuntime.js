@@ -597,7 +597,38 @@ function systemActorCapacityError(bot, systemID, options = {}) {
   return error;
 }
 
+function overrideOn() {
+  try { return require("./playerBotOverrideRuntime").isOn(); } catch (_) { return false; }
+}
+
+// The player override takes every bot out of space and off the session list,
+// a slice at a time, so their systems unload and nothing of theirs ticks.
+let overrideParking = false;
+function parkAllForOverride() {
+  if (overrideParking) return;
+  overrideParking = true;
+  const ids = [...actorSessions.keys()];
+  let index = 0;
+  let parked = 0;
+  const slice = () => {
+    const endsAt = Date.now() + 8;
+    while (index < ids.length && Date.now() < endsAt) {
+      try { if (releaseActor(ids[index])) parked += 1; } catch (_) { /* next pilot */ }
+      index += 1;
+    }
+    if (index < ids.length && overrideOn()) { setTimeout(slice, 25); return; }
+    overrideParking = false;
+    log.warn(`[PlayerBots] Player override: ${parked} bot session(s) taken offline.`);
+  };
+  slice();
+}
+
 function ensureActorInSpace(bot, options = {}) {
+  if (overrideOn()) {
+    const held = new Error("Player override is on; bots stay out of space until it is switched off.");
+    held.code = "PLAYERBOT_SYSTEM_CAPACITY";
+    throw held;
+  }
   const session = getActorSession(bot);
   if (session._space) {
     const scene = spaceRuntime.getSceneForSession(session);
@@ -906,7 +937,8 @@ function nextBotConnectionAtMs(characterID, bots = playerBots.listBots(), nowMs 
 }
 
 function reconcileActorConnections(options = {}) {
-  if (!started) {
+  if (!started || overrideOn()) {
+    if (started && actorSessions.size) parkAllForOverride();
     return { selected: 0, connected: getConnectedBotCharacterIDs().size, detached: 0, attached: 0, plan: null };
   }
   const bots = Array.isArray(options.bots) ? options.bots : playerBots.listBots();
@@ -1031,7 +1063,7 @@ function ensureCorporationBotsConnected(corporationID) {
 let corporationReconcile = null;
 
 function reconcileConnectedCorporations() {
-  if (!started || startupConnection) return Promise.resolve([]);
+  if (!started || startupConnection || overrideOn()) return Promise.resolve([]);
   if (corporationReconcile) return corporationReconcile;
   const run = (async () => {
     require("./playerBotDirectorRuntime").enforceConcurrentWorkLimit({ skipUpgradeMarketPlanning: true });
@@ -1698,6 +1730,15 @@ async function mineNearestAsteroid(bot, miningModules, approachMeters, marketSta
   if (!Array.isArray(miningModules) || miningModules.length === 0) {
     return { success: false, message: "No fitted online mining lasers are available on the active ship." };
   }
+  // Offline lasers are brought online first (playerBotModuleOnlineRuntime);
+  // when none will come online the miner goes home to refit instead of
+  // firing lasers the server refuses.
+  const lasers = require("./playerBotModuleOnlineRuntime").ensureOnline(bot, session, entity.itemID, miningModules, { what: "Mining laser" });
+  if (!lasers.online.length) {
+    const reason = (lasers.offline[0] && lasers.offline[0].reason) || "offline";
+    return { success: false, needsRefit: true, message: `The mining lasers are offline (${reason}); returning to dock to refit.` };
+  }
+  miningModules = lasers.online;
   const active = entity.activeModuleEffects instanceof Map ? entity.activeModuleEffects : new Map();
   const busyModules = miningModules.filter((module) => active.has(Number(module.itemID)));
   const matchesOre = entry => entry?.state?.yieldKind === "ore" &&
@@ -2052,6 +2093,7 @@ let arrivalReconcile = null;
 let lastWatchedKey = "";
 function checkArrivals() {
   if (!started || !directorProcessOwnsWork()) return;
+  if (overrideOn()) { if (actorSessions.size) parkAllForOverride(); return; }
   try {
     // Re-split the work only when the watched area changed (or the cache ran
     // out): it reads every running job.
@@ -2096,10 +2138,18 @@ function start() {
   if (typeof arrivalTimer.unref === "function") arrivalTimer.unref();
   try { require("./playerBotProfilerRuntime").startWatch(); } catch (_) { /* profiling is optional */ }
   try { require("./playerBotPerfLogRuntime").start(); } catch (_) { /* the record is optional */ }
+  try { require("./playerBotCorpMixRuntime").start(); } catch (_) { /* corporations stay as they are */ }
+  try { require("./playerBotHqStewardRuntime").start(); } catch (_) { /* no HQ stewards */ }
+  try { require("./playerBotCorpSkinsRuntime").start(); } catch (_) { /* ships stay plain */ }
+  try { require("./playerBotMoonMiningRuntime").start(); } catch (_) { /* refineries stay idle */ }
+  try { require("./playerBotMemoryKeeper").start(); } catch (_) { /* caches stay as they are */ }
+  try { require("./playerBotHiringRuntime").start(); } catch (_) { /* nobody is hired */ }
+  try { require("./playerBotTradeDealsRuntime").start(); } catch (_) { /* no trade deals */ }
   require("./playerBotPortraitRuntime").startPortraitRepair(playerBots.listBotProfiles());
   const bots = playerBots.listBots();
   const capacity = require("./playerBotDirectorRuntime").enforceConcurrentWorkLimit();
   localPresenceTimer = setInterval(() => {
+    if (overrideOn()) return;
     syncLocalPresence();
     syncScopedChannelPresence();
   }, LOCAL_PRESENCE_INTERVAL_MS);
@@ -2245,6 +2295,7 @@ module.exports = {
   describeError,
   dock,
   detachBotActorFromSpace,
+  parkAllForOverride,
   approach,
   advanceSystemRoute,
   findStargateRoute,
