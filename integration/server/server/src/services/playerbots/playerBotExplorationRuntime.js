@@ -560,9 +560,12 @@ function findTarget(bot, base, now = deps.now()) {
   return best;
 }
 
-// Which exploration trip, if any, this pilot should take.
-function chooseExploration(bot) {
-  if (!enabled() || !bot || String(bot.specialty || "") !== "exploration") return null;
+// Which exploration trip, if any, this pilot should take. The director asks
+// for explorers only; an order from the dashboard or a corporation work order
+// (options.ordered) sends any pilot, even with exploration work turned off.
+function chooseExploration(bot, options = {}) {
+  if (!bot) return null;
+  if (options.ordered !== true && (!enabled() || String(bot.specialty || "") !== "exploration")) return null;
   const corporationID = positive(bot.corporationID);
   if (!corporationID) return null;
   const base = baseFor(bot);
@@ -1576,6 +1579,8 @@ module.exports = {
   advance,
   buildWormholeMap,
   chooseExploration,
+  releaseClaim: (systemID) => claims.delete(positive(systemID)),
+  maxJumps,
   enabled,
   noteThreat,
   FILAMENT_NAME,

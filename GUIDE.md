@@ -938,7 +938,7 @@ staff can change the saved HQ.
 
 ```text
 /bots corp recall [corporationID] [station|structure <id>]
-/bots corp work   [corporationID] [auto|mine|pi|director] [trips <n>]
+/bots corp work   [corporationID] [auto|mine|pi|explore|director] [trips <n>]
 /bots corp status [corporationID]
 /bots corp hq     [corporationID] [list | set <structureOrStationID> | clear]
 /bots corp deposit [corporationID] [status | on | off | auto | deliveries | hangar <1-7>]

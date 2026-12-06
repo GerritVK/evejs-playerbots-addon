@@ -6465,7 +6465,7 @@ function startGathering(botQuery, plan) {
 }
 
 // Exploration: scan, scout wormholes, hack sites (playerBotExplorationRuntime).
-function startExploration(botQuery, plan) {
+function startExploration(botQuery, plan, options = {}) {
   const bot = getPlayerBots().resolveBot(botQuery);
   const refusal = assertCanStart(bot);
   if (refusal) return { success: false, message: refusal };
@@ -6479,7 +6479,9 @@ function startExploration(botQuery, plan) {
     baseStationID: Number(plan.baseStationID),
     officeID: Number(plan.officeID) || 0,
     expected: plan.expected || null,
-    autonomous: true,
+    // An order from the dashboard or a corporation is the operator's; the
+    // director takes the pilot back when it ends.
+    autonomous: options.autonomous !== false,
   });
   record(operation, `Exploration trip to system ${operation.targetSystemID}` +
     (plan.expected ? ` (${Number(plan.expected.wormholes) || 0} uncharted wormhole(s), ${Number(plan.expected.sites) || 0} site(s) to hack).` : "."));
