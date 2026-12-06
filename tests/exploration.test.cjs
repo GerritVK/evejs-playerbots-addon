@@ -539,3 +539,22 @@ test("the dashboard's Wormholes tab draws one corporation's chain map", async ()
   assert.doesNotMatch(picker, /All corporations|Empty/, "one corporation at a time, only ones with pilots");
   assert.match(wormholesHtml({ stats: {}, links: [], systems: [], explorers: [] }), /No explorers in this corporation/);
 });
+
+test("exploration is a corporation priority: offered in the dashboard, weighting the job mix, ranking explorers first", () => {
+  // The module opens the game store when loaded; stand one in for it.
+  const Module = require("node:module");
+  const load = Module._load;
+  Module._load = function (request, ...rest) {
+    if (request === "../../gameStore/tableRepository") {
+      return { createTableRepository: () => ({ ensureTable() {}, read: () => ({ success: false }), write: () => ({ success: true }) }) };
+    }
+    return load.call(this, request, ...rest);
+  };
+  let corpPriorities;
+  try { corpPriorities = require(path.join(root, "playerBotCorporationPriorities.js")); } finally { Module._load = load; }
+  assert.ok(corpPriorities.listPriorityOptions().some((option) => option.id === "exploration" && /Exploration/.test(option.label)));
+  const base = orders.jobTargets(1, 60, { specialty: "trade", orders: [], priorityIDs: [] });
+  const prioritised = orders.jobTargets(1, 60, { specialty: "trade", orders: [], priorityIDs: ["exploration"] });
+  assert.ok(prioritised.exploration > base.exploration, "the priority adds explorers to the mix");
+  assert.equal(priorities.PRIORITY_KINDS.exploration[0], "exploration", "and puts exploration work first");
+});

@@ -1126,7 +1126,10 @@ An HQ nobody can dock at (docking service offline) is no home.
 
 Exploration is a job inside every bot corporation; there is no exploration
 corporation. It starts at half the weight of the other jobs (about one pilot
-in eleven) and the **Chart the unknown** standing order adds more.
+in eleven); the **Chart the unknown** standing order and the **Exploration
+and wormhole mapping** corporation priority (Corporations > a corporation >
+Priorities) add more, and the priority also puts explorers first when the
+director hands out work.
 
 An explorer works from its corporation's industry hub (or its home base). It
 buys two Needlejack filaments for its hold, then picks the most rewarding

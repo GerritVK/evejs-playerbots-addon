@@ -43,7 +43,7 @@ const ORDERS = Object.freeze({
   raid: { label: "Raid our rivals", jobs: { combat: 2 }, kinds: ["combat"], priorities: ["wars", "patrols"] },
   fleet: { label: "Build up the fleet", jobs: { combat: 1, industry: 1 }, kinds: ["combat", "industry"], priorities: ["ships", "security"] },
   stations: { label: "Build and hold stations", jobs: { industry: 1, sovereignty: 1 }, kinds: ["industry", "sovereignty"], priorities: ["stations"] },
-  explore: { label: "Chart the unknown", jobs: { exploration: 2, industry: 0.5 }, kinds: ["exploration"], priorities: [] },
+  explore: { label: "Chart the unknown", jobs: { exploration: 2, industry: 0.5 }, kinds: ["exploration"], priorities: ["exploration"] },
 });
 
 // The order a corporation founded for a specialty starts with.
@@ -210,6 +210,7 @@ function priorityIDs(corporationID) {
 const PRIORITY_JOBS = Object.freeze({
   economy: ["trade", "industry", "planetary"], logistics: ["trade"], planetary: ["planetary"], security: ["combat"],
   patrols: ["combat"], wars: ["combat"], sovereignty: ["sovereignty"], stations: ["industry", "sovereignty"], ships: ["combat"],
+  exploration: ["exploration"],
 });
 function jobTargets(corporationID, size, options = {}) {
   const total = Math.max(0, Math.trunc(Number(size) || 0));
