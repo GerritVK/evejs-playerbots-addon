@@ -5,6 +5,17 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: security forces fight again, standing orders, HQ stewards, better chat
 
+- **Bots train their skills like players.** Until now a bot's skills only
+  grew from Skill Injectors it bought once its wallet was well above its next
+  ship's price, so most bots never trained at all. Every bot now keeps a real
+  skill queue: when it would run out within a day, more levels are added from
+  the bot's job plan (combat fits for security, piracy and sovereignty;
+  manufacturing and science for industry; planetary interaction; hauling for
+  trade), prerequisites first. Training runs at the normal rate and finishes
+  offline. Missing skillbooks are bought from the bot's own wallet at the
+  skill catalogue's price while it keeps a 20M ISK reserve; nothing is
+  granted. The bot's drawer shows the skill in training and when the queue
+  ends. `EVEJS_PLAYER_BOTS_SKILL_TRAINING=0` turns it off.
 - **Override button.** The dashboard's top bar has an **Override** button.
   Press it and all bot work stops at once, so the game thread is free for
   players to log in and play: the director hands out nothing, no operation
