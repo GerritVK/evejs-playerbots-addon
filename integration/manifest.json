@@ -845,8 +845,8 @@
     "server/src/services/playerbots/playerBotExplorationRuntime.js": {
       "baseSha256": null,
       "subsystem": "playerbots-core",
-      "sourceSha256": "397267c74d1a802e81c4444988483550fcc4a247739b26682e924092a3e837f2",
-      "overlaySha256": "397267c74d1a802e81c4444988483550fcc4a247739b26682e924092a3e837f2"
+      "sourceSha256": "5d3003254883a3344a7b052341c096419d8eeaa094672451b582ee61bff1d437",
+      "overlaySha256": "5d3003254883a3344a7b052341c096419d8eeaa094672451b582ee61bff1d437"
     },
     "server/src/services/playerbots/playerBotGmOutfitRuntime.js": {
       "baseSha256": null,

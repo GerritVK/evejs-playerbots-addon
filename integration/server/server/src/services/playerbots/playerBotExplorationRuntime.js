@@ -322,7 +322,8 @@ const SITE_GROUPS = Object.freeze({ data: "Data site", relic: "Relic site", comb
 
 function siteGroup(family) {
   const key = String(family || "").toLowerCase();
-  return SITE_GROUPS[key] || (key ? `${key[0].toUpperCase()}${key.slice(1)} site` : "Site");
+  const words = key.replace(/[_-]+/g, " ").trim();
+  return SITE_GROUPS[key] || (words ? `${words[0].toUpperCase()}${words.slice(1)} site` : "Site");
 }
 
 function securityBand(systemID) {
