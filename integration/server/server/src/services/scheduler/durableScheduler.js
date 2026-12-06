@@ -124,9 +124,16 @@ function createDurableScheduler(options = {}) {
 
   // Urgent jobs (playerbots near a player, payload.urgent) go first and may
   // use the worker's extra urgent slots beyond the cap.
-  const urgentExtraSlots = Math.max(0, Math.min(64, Math.trunc(Number(process.env.EVEJS_SCHEDULER_URGENT_EXTRA_SLOTS)) || 8));
+  const urgentExtraSlots = (() => {
+    const raw = process.env.EVEJS_SCHEDULER_URGENT_EXTRA_SLOTS;
+    const parsed = raw === undefined || raw === null || String(raw).trim() === ""
+      ? Number.NaN
+      : Math.trunc(Number(raw));
+    return Number.isFinite(parsed) ? Math.max(0, Math.min(64, parsed)) : 8;
+  })();
   function drainDispatchQueue() {
-    while (activeDispatches.size < maxConcurrentDispatch + urgentExtraSlots && dispatchQueue.size > 0) {
+    if (closing) return;
+    while (!closing && activeDispatches.size < maxConcurrentDispatch + urgentExtraSlots && dispatchQueue.size > 0) {
       const room = activeDispatches.size < maxConcurrentDispatch;
       let next = null;
       let fallback = null;
@@ -207,8 +214,9 @@ function createDurableScheduler(options = {}) {
   }
 
   // Inline while nothing waits and the turn's budget lasts; otherwise in order
-  // in a following turn.
-  function enterHandler(invoke) {
+  // in a following turn. Urgent jobs jump ahead of non-urgent queued entries
+  // while preserving FIFO order among urgent entries.
+  function enterHandler(invoke, urgent = false) {
     if (entryQueue.length === 0 && entryTurnSpentMs < entryBudget()) {
       try {
         return runEntry(invoke);
@@ -218,7 +226,14 @@ function createDurableScheduler(options = {}) {
     }
     deferredEntries += 1;
     return new Promise((resolve, reject) => {
-      entryQueue.push({ invoke, reject, resolve });
+      const item = { invoke, reject, resolve, urgent: urgent === true };
+      if (item.urgent) {
+        const insertAt = entryQueue.findIndex((queued) => !queued.urgent);
+        if (insertAt === -1) entryQueue.push(item);
+        else entryQueue.splice(insertAt, 0, item);
+      } else {
+        entryQueue.push(item);
+      }
       armEntryPump();
     });
   }
@@ -473,7 +488,7 @@ function createDurableScheduler(options = {}) {
           jobID: String(job.jobID),
           payload: job.payload,
           type: String(job.type),
-        })));
+        })), Boolean(job && job.payload && job.payload.urgent === true));
         await call("ack", {
           jobID: job.jobID,
           leaseToken: job.leaseToken,
@@ -558,8 +573,9 @@ function createDurableScheduler(options = {}) {
     pauseDispatch() { return call("pauseDispatch", {}); },
     shutdown() {
       if (shutdownPromise) return shutdownPromise;
-      drainEntries();
       closing = true;
+      dispatchQueue.clear();
+      drainEntries();
       desiredRunning = false;
       state = "closing";
       clearRestartTimer();
