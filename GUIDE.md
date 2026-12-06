@@ -339,7 +339,7 @@ each profitable job.
 
 Corporations no longer stay with their founding specialty. Every bot
 corporation keeps at least one pilot in every job (trade, industry,
-planetary, security or piracy, sovereignty) and shares the rest by its
+planetary, security or piracy, sovereignty, exploration) and shares the rest by its
 **standing orders** (up to three: set on the Corporations page, or by the
 brain's hourly review, which keeps the ones you set) and priorities. The
 founding specialty seeds the first order. Pilots move a few at a time when
@@ -1121,6 +1121,47 @@ An HQ nobody can dock at (docking service offline) is no home.
 | Setting | Default | Environment variable |
 | --- | --- | --- |
 | Stay within (jumps of HQ) | 5 | `EVEJS_PLAYER_BOTS_HOME_RANGE_JUMPS` (0 to 30; 0 turns home base off) |
+
+### Explorers and the wormhole map
+
+Exploration is a job inside every bot corporation; there is no exploration
+corporation. It starts at half the weight of the other jobs (about one pilot
+in eleven) and the **Chart the unknown** standing order adds more.
+
+An explorer works from its corporation's industry hub (or its home base) and
+picks the most rewarding system within range that it can dock in: wormholes
+its corporation has not charted in the last four hours, data and relic sites
+no bot has hacked in the last six, or a stale scan close to base. Each trip:
+
+1. **Scan.** Anomalies are always found. Each signature resolves with a
+   chance set by Astrometrics and the three Astrometric skills; the rest are
+   reported as unresolved. Faster with better skills.
+2. **Scout.** Every wormhole found is charted with its type, the class it
+   leads to, its mass and age. Holes into wormhole space are followed a few
+   links deep and the systems there are scanned too.
+3. **Hack.** Up to three data or relic sites, container by container, with a
+   chance set by Hacking or Archaeology, Survey and the site's difficulty.
+   Loot is rolled from EveJS's container loot tables.
+4. **Return.** The loot goes to the corporation's Industry hangar (division
+   3) when it has one, where invention uses it; otherwise it stays in the
+   pilot's hangar at base.
+
+The sites and wormholes are the server's real ones; probing, the scouting
+jumps and the hacking minigame are resolved on paper, like gathering. Bots
+never close a site: players can still run it.
+
+**The map.** The dashboard's **World > Wormholes** tab draws the network
+each corporation has charted (or all of them), with the holes, the systems
+behind them and what was found there. A hole that collapsed is drawn dashed
+for two hours; anything not seen for a day drops off. Map add-ons can read
+the same data from `GET /v1/map/wormholes` (`?corp=<corporationID>` for one
+corporation).
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `EVEJS_PLAYER_BOTS_EXPLORATION` | `1` | `0` turns exploration work off; explorers do their corporation's other work |
+| `EVEJS_PLAYER_BOTS_EXPLORE_MAX_JUMPS` | `6` | How far from base an explorer looks for a system (1 – 20) |
+| `EVEJS_PLAYER_BOTS_EXPLORE_CHAIN_DEPTH` | `2` | How many links into wormhole space scouts follow (0 – 5) |
 
 ### Corporation hangars
 

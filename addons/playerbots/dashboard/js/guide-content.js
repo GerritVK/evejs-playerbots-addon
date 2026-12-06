@@ -251,14 +251,16 @@ export const TOPICS = [
     group: "watch",
     title: "World",
     summary: "Where bots are, who owns what, and recent kills.",
-    keywords: "world systems territory killboard sovereignty structures wars fleets crowded over limit",
+    keywords: "world systems territory killboard sovereignty structures wars fleets crowded over limit wormholes exploration scanning hacking explorers",
     body: () => [
       table(["Tab", "What you see"], [
         ["Systems", "Every system with bots: security, how many bots, their share of the roster, and a warning when a system is over the per-system limit."],
         ["Territory", "Fleets, wars, structures and sovereignty involving bots."],
+        ["Wormholes", "The wormhole network explorer pilots have charted: open and collapsed holes with their type, mass and age, the wormhole systems they scouted, and the sites they scanned and hacked. Filter by corporation."],
         ["Killboard", "Recent ship losses involving bots."],
       ]),
-      goes(go("#world", "Systems"), go("#world/territory", "Territory"), go("#killmails", "Killmails")),
+      goes(go("#world", "Systems"), go("#world/territory", "Territory"), go("#world/wormholes", "Wormholes"), go("#killmails", "Killmails")),
+      note("Explorers are a job inside every bot corporation. They scan live sites and wormholes near their base, follow holes a couple of links into wormhole space, hack data and relic sites, and file the loot in the corporation's Industry hangar. Probing, scouting jumps and the hacking minigame are resolved on paper; the sites and wormholes are the server's real ones."),
       note(`A starter system over the limit during seeding is expected; see ${see("first-hour", "Your first hour")}.`),
     ].join(""),
   },

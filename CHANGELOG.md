@@ -5,6 +5,22 @@ the Windows launcher package adds a fourth number for its own releases.
 
 ## Unreleased: security forces fight again, standing orders, HQ stewards, better chat
 
+- **Explorers and a wormhole map.** Exploration is a new job inside every
+  bot corporation (about one pilot in eleven by default; the new **Chart the
+  unknown** standing order leans a corporation into it). An explorer picks a
+  system near its base with wormholes its corporation has not charted lately
+  or data and relic sites no bot has hacked, flies there, scans it, follows
+  holes into wormhole space up to two links deep, hacks up to three sites and
+  files the loot (rolled from EveJS's own container loot tables) in the
+  corporation's Industry hangar. Everything it reports goes into the
+  corporation's wormhole map: **World > Wormholes** on the dashboard draws
+  the network, and `GET /v1/map/wormholes?corp=` serves it to map add-ons.
+  The sites and wormholes are the server's real ones; probing, the scouting
+  jumps and the hacking minigame are resolved on paper, like gathering, and
+  sites stay open for players. Explorers train Astrometrics, Hacking,
+  Archaeology and Survey through the skill queue.
+  `EVEJS_PLAYER_BOTS_EXPLORATION=0` turns the work off.
+
 - **Bots train their skills like players.** Until now a bot's skills only
   grew from Skill Injectors it bought once its wallet was well above its next
   ship's price, so most bots never trained at all. Every bot now keeps a real

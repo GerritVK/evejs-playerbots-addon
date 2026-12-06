@@ -5801,6 +5801,14 @@ const HANDLERS = {
     block,
     finish,
   }),
+  explore: (operation, bot) => require("./playerBotExplorationRuntime").advance(operation, bot, {
+    inventory: getInventory(),
+    travelToStation: (current, actor, stationID) => travelToStation(current, actor, stationID),
+    record,
+    save: saveOperation,
+    block,
+    finish,
+  }),
   "trade-run": (operation, bot) => require("./playerBotTradeRunRuntime").advance(operation, bot, {
     travelToStation: (current, actor, stationID) => travelToStation(current, actor, stationID),
     record,
@@ -6444,6 +6452,29 @@ function startGathering(botQuery, plan) {
   record(operation, `Gathering ${plan.kind} for the corporation's industry plan.`);
   saveOperation(operation);
   return { success: true, operation, message: `${bot.characterName} is gathering ${plan.kind} (operation ${operation.operationID}).` };
+}
+
+// Exploration: scan, scout wormholes, hack sites (playerBotExplorationRuntime).
+function startExploration(botQuery, plan) {
+  const bot = getPlayerBots().resolveBot(botQuery);
+  const refusal = assertCanStart(bot);
+  if (refusal) return { success: false, message: refusal };
+  if (!plan || !Number(plan.targetSystemID) || !Number(plan.siteStationID) || !Number(plan.baseStationID)) {
+    return { success: false, message: "No exploration plan." };
+  }
+  const operation = baseOperation("explore", bot, {
+    stage: "start",
+    targetSystemID: Number(plan.targetSystemID),
+    siteStationID: Number(plan.siteStationID),
+    baseStationID: Number(plan.baseStationID),
+    officeID: Number(plan.officeID) || 0,
+    expected: plan.expected || null,
+    autonomous: true,
+  });
+  record(operation, `Exploration trip to system ${operation.targetSystemID}` +
+    (plan.expected ? ` (${Number(plan.expected.wormholes) || 0} uncharted wormhole(s), ${Number(plan.expected.sites) || 0} site(s) to hack).` : "."));
+  saveOperation(operation);
+  return { success: true, operation, message: `${bot.characterName} is exploring system ${operation.targetSystemID} (operation ${operation.operationID}).` };
 }
 
 // Capitals (playerBotCapitalRuntime): buy one with corp money, fly it to a
@@ -8293,6 +8324,7 @@ module.exports = {
   startCyno,
   startGang,
   startGathering,
+  startExploration,
   startHunt,
   startAgentMission,
   startCombat,

@@ -2,13 +2,16 @@
 // sovereignty (territory). Killmails have their own page (view-killmails.js).
 
 import { getJSON } from "./api.js";
-import { $, esc, num, isk, stat, emptyRow, security, corpLogo, pageHead, icon, notice } from "./ui.js";
+import { $, esc, num, isk, stat, emptyRow, security, corpLogo, pageHead, icon, notice, verdict, rel, devBlock } from "./ui.js";
 
 let killboard = null;
 let killboardAt = 0;
+let wormholes = null;
+let wormholesAt = 0;
+let wormholesCorp = "";
 
 function tabs(active) {
-  const items = [["systems", "Systems", "map-pin"], ["territory", "Territory", "flag"]];
+  const items = [["systems", "Systems", "map-pin"], ["territory", "Territory", "flag"], ["wormholes", "Wormholes", "link"]];
   return `<nav class="tabs" aria-label="World sections">${items.map(([id, label, iconName]) => `<a href="#world${id === "systems" ? "" : `/${id}`}" class="${id === active ? "active" : ""}"${id === active ? ' aria-current="page"' : ""}>${icon(iconName, { size: 18 })}${label}</a>`).join("")}</nav>`;
 }
 
@@ -43,6 +46,124 @@ function territoryHtml(summary) {
     ${structures.map((s) => `<tr><td><strong>${esc(s.name)}</strong></td><td>${esc(s.solarSystemName || "—")}</td><td><span class="state ${s.upkeep === "full_power" ? "good" : s.upkeep === "low_power" ? "warn" : "bad"}">${esc(String(s.upkeep).replaceAll("_", " "))}</span></td><td>${s.hasQuantumCore ? "Installed" : '<span class="muted">Missing</span>'}</td><td>${esc(String(s.state).replaceAll("_", " "))}</td></tr>`).join("") || emptyRow(5, "No structures.")}</tbody></table></div></div>
   <div class="panel"><div class="panel-head"><h2>${icon("flag")}Sovereignty</h2></div><div class="table-wrap"><table><thead><tr><th>System</th><th>Alliance</th></tr></thead><tbody>
     ${sov.map((s) => `<tr><td><strong>${esc(s.solarSystemName)}</strong></td><td>${esc(s.allianceName)}</td></tr>`).join("") || emptyRow(2, "No sovereignty claims.")}</tbody></table></div></div>`;
+}
+
+// ---------------------------------------------------------------- wormholes
+
+function systemBand(system) {
+  if (!system || system.wormholeSpace) return "wspace";
+  const sec = Number(system.security);
+  if (!Number.isFinite(sec)) return "null";
+  return sec >= 0.45 ? "high" : sec > 0 ? "low" : "null";
+}
+
+function classLabel(system) {
+  if (!system) return "";
+  if (system.wormholeSpace) return system.wormholeClassID ? `C${system.wormholeClassID}` : "W-space";
+  const sec = Number(system.security);
+  return Number.isFinite(sec) ? sec.toFixed(1) : "";
+}
+
+// Columns by hops from known space: column 0 is where the scouts scanned
+// from, each wormhole leads one column further out.
+function layoutWormholes(systems, links) {
+  const byID = new Map(systems.map((s) => [s.systemID, s]));
+  const adjacent = new Map();
+  for (const link of links) {
+    for (const [a, b] of [[link.from, link.to], [link.to, link.from]]) {
+      if (!adjacent.has(a)) adjacent.set(a, []);
+      adjacent.get(a).push(b);
+    }
+  }
+  const linked = [...adjacent.keys()].filter((id) => byID.has(id));
+  const layer = new Map();
+  const roots = linked.filter((id) => !byID.get(id).wormholeSpace && links.some((l) => l.from === id && Number(l.depth) === 0));
+  const queue = (roots.length ? roots : linked.slice(0, 1)).map((id) => { layer.set(id, 0); return id; });
+  const visit = () => {
+    while (queue.length) {
+      const id = queue.shift();
+      for (const next of adjacent.get(id) || []) {
+        if (!layer.has(next) && byID.has(next)) { layer.set(next, layer.get(id) + 1); queue.push(next); }
+      }
+    }
+  };
+  visit();
+  for (const id of linked) if (!layer.has(id)) { layer.set(id, 0); queue.push(id); visit(); }
+  const columns = [];
+  for (const [id, column] of layer) (columns[column] ||= []).push(id);
+  const row = new Map();
+  columns.forEach((ids, column) => {
+    // Under the parents they hang from, to keep links short.
+    const weight = (id) => {
+      const parents = (adjacent.get(id) || []).filter((other) => layer.get(other) === column - 1 && row.has(other));
+      return parents.length ? parents.reduce((sum, other) => sum + row.get(other), 0) / parents.length : 0;
+    };
+    ids.sort((a, b) => weight(a) - weight(b) || byID.get(a).name.localeCompare(byID.get(b).name));
+    ids.forEach((id, index) => row.set(id, index));
+  });
+  return { layer, row, columns, byID };
+}
+
+function wormholeSvg(data) {
+  const links = data.links || [];
+  if (!links.length) return "";
+  const { layer, row, columns, byID } = layoutWormholes(data.systems || [], links);
+  const colW = 210, rowH = 58, padX = 20, padY = 26;
+  const rows = Math.max(1, ...columns.map((ids) => (ids || []).length));
+  const width = padX * 2 + Math.max(1, columns.length) * colW;
+  const height = padY * 2 + rows * rowH;
+  const at = (id) => ({ x: padX + 8 + layer.get(id) * colW, y: padY + row.get(id) * rowH });
+  const paths = links.filter((l) => layer.has(l.from) && layer.has(l.to)).map((l) => {
+    const a = at(l.from), b = at(l.to);
+    const mx = (a.x + b.x) / 2;
+    const title = `${l.code || "?"} ${l.destinationClassLabel || ""} · ${l.stability || ""} · ${l.age || ""}${l.maxShipMass ? ` · ${l.maxShipMass}` : ""}${l.alive ? "" : " · collapsed"}`;
+    return `<g><title>${esc(title)}</title><path class="wh-link${l.alive ? "" : " dead"}" d="M${a.x},${a.y} C${mx},${a.y} ${mx},${b.y} ${b.x},${b.y}"/>` +
+      `<text class="wh-link-code" x="${mx}" y="${(a.y + b.y) / 2 - 5}" text-anchor="middle">${esc(l.code || "")}</text></g>`;
+  }).join("");
+  const nodes = [...layer.keys()].map((id) => {
+    const s = byID.get(id);
+    const { x, y } = at(id);
+    const sites = Object.values(s.byFamily || {}).reduce((sum, n) => sum + Number(n || 0), 0);
+    return `<g class="wh-node ${systemBand(s)}"><title>${esc(`${s.name} (${classLabel(s)})${s.scannedAt ? ` · scanned ${new Date(s.scannedAt).toLocaleString()}` : " · not scanned"}`)}</title>` +
+      `<circle cx="${x}" cy="${y}" r="7"/><text x="${x + 13}" y="${y + 1}">${esc(s.name)}</text>` +
+      `<text class="sub" x="${x + 13}" y="${y + 15}">${esc(classLabel(s))}${s.scannedAt ? ` · ${num(sites)} site${sites === 1 ? "" : "s"}` : ""}</text></g>`;
+  }).join("");
+  return `<div class="wh-map"><svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="Wormhole network map">${paths}${nodes}</svg></div>
+  <div class="wh-legend"><span><i class="high"></i>High-sec</span><span><i class="low"></i>Low-sec</span><span><i class="null"></i>Null-sec</span><span><i class="wspace"></i>Wormhole space</span><span>Dashed: collapsed since it was charted</span></div>`;
+}
+
+function familyList(byFamily) {
+  const entries = Object.entries(byFamily || {}).sort((a, b) => b[1] - a[1]);
+  return entries.length ? entries.map(([family, n]) => `${esc(family)} ${num(n)}`).join(" · ") : '<span class="muted">nothing</span>';
+}
+
+export function wormholesHtml(data, corporations = []) {
+  const stats = data.stats || {};
+  const links = data.links || [];
+  const systems = data.systems || [];
+  const byID = new Map(systems.map((s) => [s.systemID, s]));
+  const name = (id) => esc(byID.get(id)?.name || `System ${id}`);
+  const alive = links.filter((l) => l.alive).length;
+  const explorers = data.explorers || [];
+  const options = corporations.filter((c) => c.botCount > 0)
+    .map((c) => `<option value="${esc(c.corporationID)}"${String(c.corporationID) === wormholesCorp ? " selected" : ""}>${esc(c.corporationName || c.corporationID)}</option>`).join("");
+  const head = !explorers.length
+    ? verdict("idle", "No explorers yet", "Corporations staff exploration through their job mix; give one the \"Chart the unknown\" order to lean into it.")
+    : !links.length
+    ? verdict("idle", "Nothing charted yet", `${explorers.length} explorer(s) on the roster. Charted wormholes appear here after their first scan.`)
+    : verdict("good", `${num(alive)} open wormhole${alive === 1 ? "" : "s"} charted`, `${num(explorers.length)} explorer(s) report into this map. Hover a link for its type, mass and age.`);
+  return `${head}
+  <div class="stats">${stat("Wormholes", num(links.length), `${num(alive)} open · ${num(links.length - alive)} collapsed`, "violet", "link")}${stat("Systems scanned", num(stats.systemsScanned), `${num(systems.filter((s) => s.wormholeSpace).length)} in wormhole space`, "cyan", "map-pin")}${stat("Sites hacked", num(stats.sitesHacked), `${num(stats.containersOpened)} containers opened`, "amber", "target")}${stat("Loot", num(stats.lootUnits), `units over ${num(stats.trips)} trips`, "", "cargo")}</div>
+  <div class="panel"><div class="panel-head"><div><h2>${icon("link")}Wormhole network</h2><p>What explorers have scanned and scouted; links older than a day drop off</p></div>
+    <select class="field" data-wh="corp" aria-label="Corporation"><option value="">All corporations</option>${options}</select></div>
+    ${wormholeSvg(data) || '<div class="panel-body muted">No wormholes charted yet.</div>'}</div>
+  <div class="panel"><div class="panel-head"><h2>${icon("list")}Connections</h2></div><div class="table-wrap"><table><thead><tr><th>From</th><th>To</th><th>Type</th><th>Leads to</th><th>Mass</th><th>Age</th><th>Reported</th></tr></thead><tbody>
+    ${links.map((l) => `<tr><td><strong>${name(l.from)}</strong></td><td>${name(l.to)}</td><td class="mono">${esc(l.code || "—")}</td><td>${esc(l.destinationClassLabel || "—")}${l.alive ? "" : ' <span class="state idle">collapsed</span>'}</td><td>${esc(l.stability || "—")}${l.maxShipMass ? `<span class="sub">${esc(l.maxShipMass)}</span>` : ""}</td><td>${esc(l.age || "—")}</td><td>${esc(l.reportedByName || "—")}<span class="sub">${esc(rel(l.lastSeenAt))}</span></td></tr>`).join("") || emptyRow(7, "No wormholes charted yet.")}
+  </tbody></table></div></div>
+  <div class="panel"><div class="panel-head"><h2>${icon("map-pin")}Scanned systems</h2></div><div class="table-wrap"><table><thead><tr><th>System</th><th>Class</th><th>Sites found</th><th class="num">Unresolved</th><th>Scanned</th></tr></thead><tbody>
+    ${systems.filter((s) => s.scannedAt).sort((a, b) => String(b.scannedAt).localeCompare(String(a.scannedAt))).map((s) => `<tr><td><strong>${esc(s.name)}</strong></td><td>${s.wormholeSpace ? esc(classLabel(s)) : security(s.security)}</td><td>${familyList(s.byFamily)}</td><td class="num">${num(s.unresolved)}</td><td>${esc(s.scannedByName || "—")}<span class="sub">${esc(rel(s.scannedAt))}</span></td></tr>`).join("") || emptyRow(5, "No systems scanned yet.")}
+  </tbody></table></div></div>
+  ${devBlock("Raw wormhole map", data)}`;
 }
 
 function side(category) {
@@ -82,7 +203,7 @@ export async function render(ctx) {
     location.hash = "#killmails";
     return;
   }
-  const tab = ctx.param === "territory" ? "territory" : "systems";
+  const tab = ["territory", "wormholes"].includes(ctx.param) ? ctx.param : "systems";
   ctx.setCrumbs([{ label: "World", href: "#world" }, { label: tab[0].toUpperCase() + tab.slice(1) }]);
   const summary = await ctx.loadSummary(false);
   let body;
@@ -92,9 +213,20 @@ export async function render(ctx) {
       killboardAt = Date.now();
     }
     body = killboardHtml(killboard);
+  } else if (tab === "wormholes") {
+    if (!wormholes || ctx.fresh || Date.now() - wormholesAt > 30_000) {
+      wormholes = await getJSON(`/api/wormholes${wormholesCorp ? `?corp=${encodeURIComponent(wormholesCorp)}` : ""}`);
+      wormholesAt = Date.now();
+    }
+    body = wormholesHtml(wormholes, summary.corporations || []);
   } else {
     body = tab === "territory" ? territoryHtml(summary) : systemsHtml(summary);
   }
   $("view").innerHTML = `${pageHead("world", "World", "Where pilots are, what they hold, and who they fight.")}${tabs(tab)}${body}`;
   $("view").querySelectorAll("img").forEach((img) => img.addEventListener("error", () => { img.hidden = true; }, { once: true }));
+  $("view").querySelector('[data-wh="corp"]')?.addEventListener("change", (event) => {
+    wormholesCorp = event.target.value;
+    wormholes = null;
+    void render(ctx);
+  });
 }
