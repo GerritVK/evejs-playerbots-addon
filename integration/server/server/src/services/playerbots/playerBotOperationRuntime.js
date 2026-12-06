@@ -2099,9 +2099,12 @@ async function refineOreInHangar(operation, bot) {
 // Sell refined minerals (or unrefined ore) to existing local buy orders. A bid
 // far below the local ask is treated as a dumping price and the stock is kept.
 
-async function sellMiningOutput(operation, bot, stationID = operation.homeStationID) {
+async function sellMiningOutput(operation, bot, stationID = operation.homeStationID, options = {}) {
+  // options.typeIDs: sell exactly these types (exploration loot) instead of
+  // everything sellable in the hangar.
+  const onlyTypes = Array.isArray(options.typeIDs) && options.typeIDs.length ? new Set(options.typeIDs.map(Number)) : null;
   // Industry bots waiting on these materials here get them first, by contract.
-  try {
+  if (!onlyTypes) try {
     const supplied = await require("./playerBotSupplyRuntime").supplyIndustryBots(bot, stationID);
     if (supplied.contracts) {
       operation.unitsSupplied = (Number(operation.unitsSupplied) || 0) + supplied.units;
@@ -2123,6 +2126,7 @@ async function sellMiningOutput(operation, bot, stationID = operation.homeStatio
     }
   }
   const stacks = inventory.listHangar(bot, stationID).filter((item) => {
+    if (onlyTypes) return onlyTypes.has(Number(item.typeID));
     if (typeof isSellableHangarItem === "function") {
       return isSellableHangarItem(registry, item, bot && bot.characterID, stationID);
     }
@@ -5808,6 +5812,12 @@ const HANDLERS = {
     save: saveOperation,
     block,
     finish,
+    // The haul (datacores, decryptors, relic salvage) is not in the mining
+    // sale's categories, so the sale is told which types to take.
+    sellLoot: async (current, actor, stationID, typeIDs) => {
+      await sellMiningOutput(current, actor, stationID, { typeIDs });
+      return { proceeds: Number(current.proceeds) || 0, unitsSold: Number(current.unitsSold) || 0 };
+    },
   }),
   "trade-run": (operation, bot) => require("./playerBotTradeRunRuntime").advance(operation, bot, {
     travelToStation: (current, actor, stationID) => travelToStation(current, actor, stationID),
@@ -7213,6 +7223,15 @@ function requestThreatRetreat(characterID, attackerEntityID, reason = "the ship 
   const id = normalizePositiveInteger(characterID);
   const bot = resolveBotByID(id);
   if (!bot) return { success: false, message: "Threatened bot is no longer in the roster." };
+  // An explorer in wormhole space has no station to run to: a stranded one
+  // filaments out at its next step, one working a chain heads home through it.
+  const exploring = getOperation(id);
+  if (exploring && exploring.kind === "explore" && ACTIVE_STATUSES.has(exploring.status) &&
+      require("./playerBotExplorationRuntime").noteThreat(exploring, reason)) {
+    record(exploring, `Hostile in wormhole space (${reason}); ${exploring.stage === "stranded" ? "using a filament if one is aboard" : "heading home"}.`);
+    (typeof saveOperationAsyncFlush === "function" ? saveOperationAsyncFlush : saveOperation)(exploring);
+    return { success: true, queued: false, message: exploring.stage === "stranded" ? "Stranded explorer will filament out." : "Explorer heads home." };
+  }
   if (queueInterruption(id, { kind: "retreat", attackerID: attackerEntityID, reason })) {
     return { success: true, queued: interruptions.hasPending(id), message: "Emergency intent recorded; settling the current step before navigation handoff." };
   }

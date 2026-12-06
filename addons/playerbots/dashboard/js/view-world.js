@@ -3,6 +3,7 @@
 
 import { getJSON } from "./api.js";
 import { $, esc, num, isk, stat, emptyRow, security, corpLogo, pageHead, icon, notice, verdict, rel, devBlock } from "./ui.js";
+import { prefs, setPref } from "./prefs.js";
 
 let killboard = null;
 let killboardAt = 0;
@@ -49,6 +50,10 @@ function territoryHtml(summary) {
 }
 
 // ---------------------------------------------------------------- wormholes
+// A chain map in the manner of wormhole mappers: one corporation's charted
+// holes with their signature IDs, type, where they lead, mass and life as last
+// seen, every system's class, effect, statics and signatures, and the
+// corporation's explorers stranded behind a collapsed hole.
 
 function systemBand(system) {
   if (!system || system.wormholeSpace) return "wspace";
@@ -59,9 +64,29 @@ function systemBand(system) {
 
 function classLabel(system) {
   if (!system) return "";
-  if (system.wormholeSpace) return system.wormholeClassID ? `C${system.wormholeClassID}` : "W-space";
+  if (system.wormholeSpace) return system.classLabel || (system.wormholeClassID ? `C${system.wormholeClassID}` : "W-space");
   const sec = Number(system.security);
   return Number.isFinite(sec) ? sec.toFixed(1) : "";
+}
+
+function staticsText(system) {
+  return (system && system.statics || []).map((s) => `${s.code}→${s.leadsTo}`).join(" ");
+}
+
+const LIFE = { stable: ["good", "stable"], eol: ["warn", "end of life"], critical: ["bad", "< 1 h left"] };
+const MASS = { stable: ["good", "stable"], reduced: ["warn", "reduced"], critical: ["bad", "critical"] };
+
+function lifeCell(l) {
+  if (!l.alive) return '<span class="state idle">collapsed</span>';
+  const [tone, label] = LIFE[l.lifeStatus] || LIFE.stable;
+  const since = l.lifeStatus !== "stable" && l.eolSeenAt ? `since ${new Date(l.eolSeenAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "";
+  return `<span class="state ${tone}">${label}</span><span class="sub">${esc([l.lifetimeHours ? `${num(l.lifetimeHours)} h type` : "", since].filter(Boolean).join(" · ") || l.age || "")}</span>`;
+}
+
+function massCell(l) {
+  const [tone, label] = MASS[l.massStatus] || MASS.stable;
+  const share = Number(l.totalMass) > 0 ? ` ${Math.round(100 * Number(l.remainingMass) / Number(l.totalMass))}%` : "";
+  return `<span class="state ${tone}">${label}${share}</span><span class="sub">${esc(l.shipSize ? `${l.shipSize} ships` : l.maxShipMass || "")}</span>`;
 }
 
 // Columns by hops from known space: column 0 is where the scouts scanned
@@ -104,11 +129,18 @@ function layoutWormholes(systems, links) {
   return { layer, row, columns, byID };
 }
 
+function linkClass(l) {
+  if (!l.alive) return "wh-link dead";
+  return ["wh-link", l.massStatus && l.massStatus !== "stable" ? l.massStatus : "", l.lifeStatus && l.lifeStatus !== "stable" ? "eol" : "", l.shipSize === "Frigate" ? "small" : ""].filter(Boolean).join(" ");
+}
+
 function wormholeSvg(data) {
   const links = data.links || [];
   if (!links.length) return "";
   const { layer, row, columns, byID } = layoutWormholes(data.systems || [], links);
-  const colW = 210, rowH = 58, padX = 20, padY = 26;
+  const stranded = new Map();
+  for (const s of data.stranded || []) (stranded.get(s.systemID) || stranded.set(s.systemID, []).get(s.systemID)).push(s.name);
+  const colW = 230, rowH = 72, padX = 20, padY = 26;
   const rows = Math.max(1, ...columns.map((ids) => (ids || []).length));
   const width = padX * 2 + Math.max(1, columns.length) * colW;
   const height = padY * 2 + rows * rowH;
@@ -116,52 +148,64 @@ function wormholeSvg(data) {
   const paths = links.filter((l) => layer.has(l.from) && layer.has(l.to)).map((l) => {
     const a = at(l.from), b = at(l.to);
     const mx = (a.x + b.x) / 2;
-    const title = `${l.code || "?"} ${l.destinationClassLabel || ""} · ${l.stability || ""} · ${l.age || ""}${l.maxShipMass ? ` · ${l.maxShipMass}` : ""}${l.alive ? "" : " · collapsed"}`;
-    return `<g><title>${esc(title)}</title><path class="wh-link${l.alive ? "" : " dead"}" d="M${a.x},${a.y} C${mx},${a.y} ${mx},${b.y} ${b.x},${b.y}"/>` +
-      `<text class="wh-link-code" x="${mx}" y="${(a.y + b.y) / 2 - 5}" text-anchor="middle">${esc(l.code || "")}</text></g>`;
+    const title = [`${l.sigID || "?"} ${l.code || ""} → ${l.leadsTo || ""}`, l.kind, `life ${(LIFE[l.lifeStatus] || LIFE.stable)[1]}`, `mass ${(MASS[l.massStatus] || MASS.stable)[1]}`, l.shipSize ? `${l.shipSize} ships` : "", l.alive ? "" : "collapsed", l.reportedByName ? `by ${l.reportedByName}` : ""].filter(Boolean).join(" · ");
+    return `<g><title>${esc(title)}</title><path class="${linkClass(l)}" d="M${a.x},${a.y} C${mx},${a.y} ${mx},${b.y} ${b.x},${b.y}"/>` +
+      `<text class="wh-link-code" x="${mx}" y="${(a.y + b.y) / 2 - 5}" text-anchor="middle">${esc(l.typeCode || l.code || "")}</text></g>`;
   }).join("");
   const nodes = [...layer.keys()].map((id) => {
     const s = byID.get(id);
     const { x, y } = at(id);
-    const sites = Object.values(s.byFamily || {}).reduce((sum, n) => sum + Number(n || 0), 0);
-    return `<g class="wh-node ${systemBand(s)}"><title>${esc(`${s.name} (${classLabel(s)})${s.scannedAt ? ` · scanned ${new Date(s.scannedAt).toLocaleString()}` : " · not scanned"}`)}</title>` +
+    const lost = stranded.get(id) || [];
+    const detail = [classLabel(s), s.effect, staticsText(s)].filter(Boolean).join(" · ");
+    return `<g class="wh-node ${systemBand(s)}${lost.length ? " stranded" : ""}"><title>${esc(`${s.name} (${classLabel(s)})${s.region ? ` · ${s.region}` : ""}${s.effect ? ` · ${s.effect}` : ""}${s.scannedAt ? ` · scanned ${new Date(s.scannedAt).toLocaleString()}` : " · not scanned"}${lost.length ? ` · stranded here: ${lost.join(", ")}` : ""}`)}</title>` +
       `<circle cx="${x}" cy="${y}" r="7"/><text x="${x + 13}" y="${y + 1}">${esc(s.name)}</text>` +
-      `<text class="sub" x="${x + 13}" y="${y + 15}">${esc(classLabel(s))}${s.scannedAt ? ` · ${num(sites)} site${sites === 1 ? "" : "s"}` : ""}</text></g>`;
+      `<text class="sub" x="${x + 13}" y="${y + 15}">${esc(detail)}</text>` +
+      `${lost.length ? `<text class="wh-stranded" x="${x + 13}" y="${y + 29}">⚠ ${esc(lost.join(", "))}</text>` : ""}</g>`;
   }).join("");
   return `<div class="wh-map"><svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="Wormhole network map">${paths}${nodes}</svg></div>
-  <div class="wh-legend"><span><i class="high"></i>High-sec</span><span><i class="low"></i>Low-sec</span><span><i class="null"></i>Null-sec</span><span><i class="wspace"></i>Wormhole space</span><span>Dashed: collapsed since it was charted</span></div>`;
+  <div class="wh-legend"><span><i class="high"></i>High-sec</span><span><i class="low"></i>Low-sec</span><span><i class="null"></i>Null-sec</span><span><i class="wspace"></i>Wormhole space</span><span><b class="wh-key reduced"></b>Mass reduced</span><span><b class="wh-key critical"></b>Mass critical</span><span><b class="wh-key eol"></b>End of life</span><span><b class="wh-key small"></b>Frigate hole</span><span><b class="wh-key dead"></b>Collapsed</span></div>`;
 }
 
-function familyList(byFamily) {
-  const entries = Object.entries(byFamily || {}).sort((a, b) => b[1] - a[1]);
-  return entries.length ? entries.map(([family, n]) => `${esc(family)} ${num(n)}`).join(" · ") : '<span class="muted">nothing</span>';
+function signatureList(system) {
+  const sigs = system.signatures || [];
+  if (!sigs.length) return '<span class="muted">none recorded</span>';
+  return sigs.map((sig) => `<span class="nowrap"><span class="mono">${esc(sig.sigID || "???")}</span> ${esc(sig.group)}${sig.label && sig.group !== "Wormhole" ? `: ${esc(sig.label)}` : sig.group === "Wormhole" ? ` ${esc(sig.label)}` : ""}${sig.alive === false ? " (gone)" : ""}</span>`).join("<br>");
 }
 
-export function wormholesHtml(data, corporations = []) {
+export function wormholePicker(corporations, selected) {
+  const list = (corporations || []).filter((c) => Number(c.botCount) > 0);
+  return `<select class="field" data-wh="corp" aria-label="Corporation">${list.map((c) =>
+    `<option value="${esc(c.corporationID)}"${String(c.corporationID) === String(selected) ? " selected" : ""}>${esc(c.corporationName || c.corporationID)}</option>`).join("")}</select>`;
+}
+
+export function wormholesHtml(data) {
   const stats = data.stats || {};
   const links = data.links || [];
   const systems = data.systems || [];
+  const stranded = data.stranded || [];
   const byID = new Map(systems.map((s) => [s.systemID, s]));
   const name = (id) => esc(byID.get(id)?.name || `System ${id}`);
   const alive = links.filter((l) => l.alive).length;
   const explorers = data.explorers || [];
-  const options = corporations.filter((c) => c.botCount > 0)
-    .map((c) => `<option value="${esc(c.corporationID)}"${String(c.corporationID) === wormholesCorp ? " selected" : ""}>${esc(c.corporationName || c.corporationID)}</option>`).join("");
-  const head = !explorers.length
-    ? verdict("idle", "No explorers yet", "Corporations staff exploration through their job mix; give one the \"Chart the unknown\" order to lean into it.")
+  const head = stranded.length
+    ? verdict("warn", `${num(stranded.length)} explorer${stranded.length === 1 ? "" : "s"} stranded`, "A hole collapsed behind them. They scan for a way out, then use a filament; a hole this corporation charts into their system gets them out.")
+    : !explorers.length
+    ? verdict("idle", "No explorers in this corporation", "Corporations staff exploration through their job mix; give one the \"Chart the unknown\" order to lean into it.")
     : !links.length
-    ? verdict("idle", "Nothing charted yet", `${explorers.length} explorer(s) on the roster. Charted wormholes appear here after their first scan.`)
-    : verdict("good", `${num(alive)} open wormhole${alive === 1 ? "" : "s"} charted`, `${num(explorers.length)} explorer(s) report into this map. Hover a link for its type, mass and age.`);
+    ? verdict("idle", "Nothing charted yet", `${explorers.length} explorer(s) in this corporation. Charted wormholes appear here after their first scan.`)
+    : verdict("good", `${num(alive)} open wormhole${alive === 1 ? "" : "s"} charted`, `${num(explorers.length)} explorer(s) report into this corporation's map. Hover a link or system for details.`);
   return `${head}
-  <div class="stats">${stat("Wormholes", num(links.length), `${num(alive)} open · ${num(links.length - alive)} collapsed`, "violet", "link")}${stat("Systems scanned", num(stats.systemsScanned), `${num(systems.filter((s) => s.wormholeSpace).length)} in wormhole space`, "cyan", "map-pin")}${stat("Sites hacked", num(stats.sitesHacked), `${num(stats.containersOpened)} containers opened`, "amber", "target")}${stat("Loot", num(stats.lootUnits), `units over ${num(stats.trips)} trips`, "", "cargo")}</div>
-  <div class="panel"><div class="panel-head"><div><h2>${icon("link")}Wormhole network</h2><p>What explorers have scanned and scouted; links older than a day drop off</p></div>
-    <select class="field" data-wh="corp" aria-label="Corporation"><option value="">All corporations</option>${options}</select></div>
+  <div class="stats">${stat("Wormholes", num(links.length), `${num(alive)} open · ${num(links.length - alive)} collapsed`, "violet", "link")}${stat("Systems scanned", num(stats.systemsScanned), `${num(systems.filter((s) => s.wormholeSpace).length)} in wormhole space`, "cyan", "map-pin")}${stat("Sites hacked", num(stats.sitesHacked), `${num(stats.containersOpened)} containers opened`, "amber", "target")}${stat("Explorers", num(explorers.length), `${num(explorers.reduce((sum, e) => sum + Number(e.filaments || 0), 0))} filaments carried · ${num(stats.strandings)} strandings`, "", "users")}</div>
+  ${stranded.length ? `<div class="panel"><div class="panel-head"><h2>${icon("alert")}Stranded explorers</h2></div><div class="table-wrap"><table><thead><tr><th>Pilot</th><th>System</th><th>Since</th><th class="num">Scans</th><th class="num">Filaments</th><th>Where</th></tr></thead><tbody>
+    ${stranded.map((s) => `<tr><td><strong>${esc(s.name)}</strong></td><td>${esc(s.systemName)}<span class="sub">${esc(byID.get(s.systemID)?.classLabel || "")}</span></td><td>${esc(rel(s.since))}</td><td class="num">${num(s.scans)}</td><td class="num">${num(s.filaments)}</td><td>${s.inSpace ? '<span class="state warn">in space, can be probed</span>' : '<span class="muted">out of sight</span>'}</td></tr>`).join("")}
+  </tbody></table></div></div>` : ""}
+  <div class="panel"><div class="panel-head"><div><h2>${icon("link")}Chain map</h2><p>What this corporation's explorers have scanned and scouted; links not seen for a day drop off</p></div></div>
     ${wormholeSvg(data) || '<div class="panel-body muted">No wormholes charted yet.</div>'}</div>
-  <div class="panel"><div class="panel-head"><h2>${icon("list")}Connections</h2></div><div class="table-wrap"><table><thead><tr><th>From</th><th>To</th><th>Type</th><th>Leads to</th><th>Mass</th><th>Age</th><th>Reported</th></tr></thead><tbody>
-    ${links.map((l) => `<tr><td><strong>${name(l.from)}</strong></td><td>${name(l.to)}</td><td class="mono">${esc(l.code || "—")}</td><td>${esc(l.destinationClassLabel || "—")}${l.alive ? "" : ' <span class="state idle">collapsed</span>'}</td><td>${esc(l.stability || "—")}${l.maxShipMass ? `<span class="sub">${esc(l.maxShipMass)}</span>` : ""}</td><td>${esc(l.age || "—")}</td><td>${esc(l.reportedByName || "—")}<span class="sub">${esc(rel(l.lastSeenAt))}</span></td></tr>`).join("") || emptyRow(7, "No wormholes charted yet.")}
+  <div class="panel"><div class="panel-head"><h2>${icon("list")}Connections</h2></div><div class="table-wrap"><table><thead><tr><th>Signature</th><th>From</th><th>To</th><th>Type</th><th>Life</th><th>Mass</th><th>Reported</th></tr></thead><tbody>
+    ${links.map((l) => `<tr><td class="mono">${esc(l.sigID || "—")}<span class="sub">${esc(l.farSigID ? `far side ${l.farSigID}` : "")}</span></td><td><strong>${name(l.from)}</strong></td><td>${name(l.to)}<span class="sub">${esc(l.leadsTo || "")}</span></td><td class="mono">${esc(l.typeCode || l.code || "—")}<span class="sub">${esc([l.code && l.code !== l.typeCode ? l.code : "", l.kind].filter(Boolean).join(" · "))}</span></td><td>${lifeCell(l)}</td><td>${massCell(l)}</td><td>${esc(l.reportedByName || "—")}<span class="sub">${esc(rel(l.lastSeenAt))}</span></td></tr>`).join("") || emptyRow(7, "No wormholes charted yet.")}
   </tbody></table></div></div>
-  <div class="panel"><div class="panel-head"><h2>${icon("map-pin")}Scanned systems</h2></div><div class="table-wrap"><table><thead><tr><th>System</th><th>Class</th><th>Sites found</th><th class="num">Unresolved</th><th>Scanned</th></tr></thead><tbody>
-    ${systems.filter((s) => s.scannedAt).sort((a, b) => String(b.scannedAt).localeCompare(String(a.scannedAt))).map((s) => `<tr><td><strong>${esc(s.name)}</strong></td><td>${s.wormholeSpace ? esc(classLabel(s)) : security(s.security)}</td><td>${familyList(s.byFamily)}</td><td class="num">${num(s.unresolved)}</td><td>${esc(s.scannedByName || "—")}<span class="sub">${esc(rel(s.scannedAt))}</span></td></tr>`).join("") || emptyRow(5, "No systems scanned yet.")}
+  <div class="panel"><div class="panel-head"><h2>${icon("map-pin")}Systems</h2></div><div class="table-wrap"><table><thead><tr><th>System</th><th>Class</th><th>Effect</th><th>Statics</th><th>Signatures</th><th class="num">Unresolved</th><th>Scanned</th></tr></thead><tbody>
+    ${[...systems].sort((a, b) => String(b.scannedAt || "").localeCompare(String(a.scannedAt || "")) || a.name.localeCompare(b.name)).map((s) => `<tr><td><strong>${esc(s.name)}</strong><span class="sub">${esc(s.region || "")}</span></td><td>${s.wormholeSpace ? esc(classLabel(s)) : security(s.security)}</td><td>${esc(s.effect || "—")}</td><td class="mono">${esc(staticsText(s) || "—")}</td><td>${signatureList(s)}</td><td class="num">${num(s.unresolved)}</td><td>${s.scannedAt ? `${esc(s.scannedByName || "—")}<span class="sub">${esc(rel(s.scannedAt))}</span>` : '<span class="muted">not scanned</span>'}</td></tr>`).join("") || emptyRow(7, "No systems yet.")}
   </tbody></table></div></div>
   ${devBlock("Raw wormhole map", data)}`;
 }
@@ -207,6 +251,7 @@ export async function render(ctx) {
   ctx.setCrumbs([{ label: "World", href: "#world" }, { label: tab[0].toUpperCase() + tab.slice(1) }]);
   const summary = await ctx.loadSummary(false);
   let body;
+  let actions = "";
   if (tab === "killboard") {
     if (!killboard || ctx.fresh || Date.now() - killboardAt > 30_000) {
       killboard = await getJSON("/api/kills");
@@ -214,18 +259,28 @@ export async function render(ctx) {
     }
     body = killboardHtml(killboard);
   } else if (tab === "wormholes") {
+    // One corporation at a time: each sees only what its own explorers charted.
+    const corps = (summary.corporations || []).filter((c) => Number(c.botCount) > 0);
+    if (!corps.some((c) => String(c.corporationID) === wormholesCorp)) {
+      let remembered = "";
+      try { remembered = String(prefs().wormholeCorp || ""); } catch (_) { remembered = ""; }
+      wormholesCorp = corps.some((c) => String(c.corporationID) === remembered) ? remembered : String(corps[0]?.corporationID || "");
+      wormholes = null;
+    }
     if (!wormholes || ctx.fresh || Date.now() - wormholesAt > 30_000) {
-      wormholes = await getJSON(`/api/wormholes${wormholesCorp ? `?corp=${encodeURIComponent(wormholesCorp)}` : ""}`);
+      wormholes = wormholesCorp ? await getJSON(`/api/wormholes?corp=${encodeURIComponent(wormholesCorp)}`) : { stats: {}, links: [], systems: [], explorers: [], stranded: [] };
       wormholesAt = Date.now();
     }
-    body = wormholesHtml(wormholes, summary.corporations || []);
+    actions = wormholePicker(corps, wormholesCorp);
+    body = wormholesHtml(wormholes);
   } else {
     body = tab === "territory" ? territoryHtml(summary) : systemsHtml(summary);
   }
-  $("view").innerHTML = `${pageHead("world", "World", "Where pilots are, what they hold, and who they fight.")}${tabs(tab)}${body}`;
+  $("view").innerHTML = `${pageHead("world", "World", "Where pilots are, what they hold, and who they fight.", actions)}${tabs(tab)}${body}`;
   $("view").querySelectorAll("img").forEach((img) => img.addEventListener("error", () => { img.hidden = true; }, { once: true }));
   $("view").querySelector('[data-wh="corp"]')?.addEventListener("change", (event) => {
     wormholesCorp = event.target.value;
+    try { setPref("wormholeCorp", wormholesCorp); } catch (_) { /* per-viewer only */ }
     wormholes = null;
     void render(ctx);
   });

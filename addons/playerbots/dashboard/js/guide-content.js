@@ -256,11 +256,11 @@ export const TOPICS = [
       table(["Tab", "What you see"], [
         ["Systems", "Every system with bots: security, how many bots, their share of the roster, and a warning when a system is over the per-system limit."],
         ["Territory", "Fleets, wars, structures and sovereignty involving bots."],
-        ["Wormholes", "The wormhole network explorer pilots have charted: open and collapsed holes with their type, mass and age, the wormhole systems they scouted, and the sites they scanned and hacked. Filter by corporation."],
+        ["Wormholes", "One corporation's wormhole chart, like a wormhole mapper: the chain with signature IDs, hole types, where each leads, mass, life and ship size; every system's class, effect, statics and signatures; and explorers stranded behind a collapsed hole. Pick the corporation at the top right."],
         ["Killboard", "Recent ship losses involving bots."],
       ]),
       goes(go("#world", "Systems"), go("#world/territory", "Territory"), go("#world/wormholes", "Wormholes"), go("#killmails", "Killmails")),
-      note("Explorers are a job inside every bot corporation. They scan live sites and wormholes near their base, follow holes a couple of links into wormhole space, hack data and relic sites, and file the loot in the corporation's Industry hangar. Probing, scouting jumps and the hacking minigame are resolved on paper; the sites and wormholes are the server's real ones."),
+      note("Explorers are a job inside every bot corporation. They walk wormhole chains from near their base: scan every signature in a system, run its data and relic sites, take the next hole, repeat, and head home once the haul is worth 25M ISK. The haul goes where the corporation's mined ore would: a headquarters deposit, the Industry hangar, or the market. They carry Needlejack filaments to get out if a hole collapses behind them. Probing, jumps and the hacking minigame are resolved on paper unless a player is in the system; the sites and wormholes are the server's real ones."),
       note(`A starter system over the limit during seeding is expected; see ${see("first-hour", "Your first hour")}.`),
     ].join(""),
   },
