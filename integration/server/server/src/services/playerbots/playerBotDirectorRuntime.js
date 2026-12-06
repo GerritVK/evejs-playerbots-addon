@@ -94,6 +94,7 @@ let directorRunQueue = Promise.resolve();
 let minimumProductiveWorkQueue = Promise.resolve();
 const relocationCandidateCache = new Map();
 let directorBotAssignmentsCache = null;
+const dirtyDirectorBotRows = new Set();
 let directorLegacyAssignmentsCache = null;
 let queuedColonySetupCountCache = null;
 let legacyCorporationNamesChecked = false;
@@ -159,6 +160,7 @@ function saveBotDirectorAssignment(characterID, entry) {
   });
   if (!result.success) throw new Error(result.errorMsg || "PLAYERBOT_DIRECTOR_BOT_STATE_WRITE_FAILED");
   assignments[key] = saved;
+  dirtyDirectorBotRows.add(`${DIRECTOR_BOT_ASSIGNMENT_PREFIX}${key}`);
   if (queuedColonySetupCountCache !== null) {
     const before = previous?.queuedColonySetup === true;
     const after = saved.queuedColonySetup === true;
@@ -193,6 +195,60 @@ function listQueuedColonySetupAssignments(characterIDs = null) {
   return result;
 }
 
+function flushRowsSyncOrTable(targetRepo, table, rowKeys) {
+  if (Array.isArray(rowKeys) && rowKeys.length > 0) {
+    if (targetRepo && typeof targetRepo.flushRowsSync === "function") {
+      try {
+        return targetRepo.flushRowsSync(table, rowKeys);
+      } catch (err) {
+        if (err && err.code === "GAMESTORE_SAVE_CALL_REFUSED") {
+          return { success: true, flushed: false, deferredToGroupSave: true };
+        }
+        throw err;
+      }
+    }
+    if (targetRepo && targetRepo.domain === "service:playerbots") {
+      try {
+        const gs = require("../../gameStore");
+        if (
+          gs &&
+          typeof gs.flushRowsSync === "function" &&
+          typeof gs.read === "function" &&
+          targetRepo.read(table, "/").data === gs.read(table, "/").data
+        ) {
+          return gs.flushRowsSync(table, rowKeys);
+        }
+      } catch (err) {
+        if (err && err.code === "GAMESTORE_SAVE_CALL_REFUSED") {
+          return { success: true, flushed: false, deferredToGroupSave: true };
+        }
+      }
+    }
+  }
+  try {
+    return targetRepo.flushTableSync(table);
+  } catch (err) {
+    if (err && err.code === "GAMESTORE_SAVE_CALL_REFUSED") {
+      return { success: true, flushed: false, deferredToGroupSave: true };
+    }
+    throw err;
+  }
+}
+
+function forgetRemovedPilotDirectorState(characterID) {
+  const id = Math.trunc(Number(characterID) || 0);
+  if (id <= 0) return;
+  const key = String(id);
+  dirtyDirectorBotRows.delete(`${DIRECTOR_BOT_ASSIGNMENT_PREFIX}${key}`);
+  if (directorBotAssignmentsCache && Object.prototype.hasOwnProperty.call(directorBotAssignmentsCache, key)) {
+    const prev = directorBotAssignmentsCache[key];
+    delete directorBotAssignmentsCache[key];
+    if (queuedColonySetupCountCache !== null && prev && prev.queuedColonySetup === true) {
+      queuedColonySetupCountCache = Math.max(0, queuedColonySetupCountCache - 1);
+    }
+  }
+}
+
 function saveState(state, options = {}) {
   // Migrate any legacy map into independent rows before replacing the old
   // director record. This keeps status across upgrades while making future
@@ -207,12 +263,15 @@ function saveState(state, options = {}) {
     if (all[rowKey]?.playerBotDirectorState) continue;
     const result = repo.write(TABLE, `/${rowKey}`, { playerBotDirectorState: { ...entry } });
     if (!result.success) throw new Error(result.errorMsg || "PLAYERBOT_DIRECTOR_BOT_STATE_MIGRATION_FAILED");
+    dirtyDirectorBotRows.add(rowKey);
   }
   delete state.bots;
   const result = repo.write(TABLE, DIRECTOR_PATH, state);
   if (!result.success) throw new Error(result.errorMsg || "PLAYERBOT_DIRECTOR_WRITE_FAILED");
   if (options && options.flush === false) return state;
-  const flush = repo.flushTableSync(TABLE);
+  const rowsToFlush = ["_director", ...dirtyDirectorBotRows];
+  dirtyDirectorBotRows.clear();
+  const flush = flushRowsSyncOrTable(repo, TABLE, rowsToFlush);
   if (!flush || flush.success !== true) throw new Error(flush && flush.errorMsg || "PLAYERBOT_DIRECTOR_FLUSH_FAILED");
   return state;
 }
@@ -247,7 +306,9 @@ async function flushDirectorTableDurable() {
       return;
     }
   }
-  const flush = repo.flushTableSync(TABLE);
+  const rowsToFlush = ["_director", ...dirtyDirectorBotRows];
+  dirtyDirectorBotRows.clear();
+  const flush = flushRowsSyncOrTable(repo, TABLE, rowsToFlush);
   if (!flush || flush.success !== true) {
     throw new Error((flush && flush.errorMsg) || "PLAYERBOT_DIRECTOR_FLUSH_FAILED");
   }
@@ -578,6 +639,15 @@ function countColonyMarketArrivals(entries, botSystemIDs, jitaSystemID, humanCon
         ? Number(entry.work && entry.work.jitaStationID) || 0
         : 0;
     const currentSystemID = Number(botSystemIDs.get(characterID)) || 0;
+    if (Array.isArray(entry.work.plannedSupply)) {
+      const targets = [destinationStationID, ...entry.work.plannedSupply.map((leg) => leg.stationID),
+        entry.work.colonyStationID];
+      if (currentSystemID !== destinationSystemID && targets.some((stationID) =>
+        stationSystemID(stationID) === destinationSystemID)) {
+        arrivals.set(destinationSystemID, (arrivals.get(destinationSystemID) || 0) + 1);
+      }
+      continue;
+    }
     if (stage === "to-purchase-source" &&
         (!destinationStationID || stationSystemID(destinationStationID) !== destinationSystemID)) continue;
     if (!destinationStationID && !["to-jita", "return-to-jita"].includes(stage)) continue;
@@ -1020,22 +1090,15 @@ function enforceConcurrentWorkLimit(options = {}) {
       protectedEntries.add(entry);
     }
   }
-  const prioritized = [...entries].sort((left, right) =>
-    Number(humanControlledBotIDs.has(Number(right.characterID))) -
-      Number(humanControlledBotIDs.has(Number(left.characterID))) ||
-    Number(protectedEntries.has(right)) - Number(protectedEntries.has(left)) ||
-    Number(isFiniteDestinationWork(right)) - Number(isFiniteDestinationWork(left)) ||
-    workStagePriority(right) - workStagePriority(left) ||
-    (Date.parse(left.work.createdAt || "") || 0) - (Date.parse(right.work.createdAt || "") || 0));
   // With the director process, its lag-based working cap bounds the work;
   // this old global cap pausing running jobs would fight it.
   let processOwnsWork = false;
   try { processOwnsWork = require("./playerBotDirectorProcessRuntime").enabled(); } catch (_) { processOwnsWork = false; }
-  const entriesToPause = new Set(processOwnsWork ? [] : selectWorkToPause(entries, capacity.limit, protectedEntries, humanControlledBotIDs));
+  const entriesToPause = processOwnsWork ? [] : selectWorkToPause(entries, capacity.limit, protectedEntries, humanControlledBotIDs);
   // Per-system overflow is resolved by relocating idle bots. Do not pause
   // in-flight work just because an order temporarily brings in a visitor.
   let paused = 0;
-  for (const entry of prioritized.filter((entry) => entriesToPause.has(entry)).reverse()) {
+  for (const entry of entriesToPause.reverse()) {
     const reason = `Queued because autonomous work reached the global ${capacity.limit}-job capacity.`;
     const result = entry.source === "cycle"
       ? require("./playerBotIndustryCycleRuntime").pauseForCapacity(entry.characterID, reason)
@@ -2296,6 +2359,15 @@ async function runDirectorInternal(bots = [], options = {}) {
   const miningIncomingBySystem = countMiningArrivals(
     activeWorkEntries, botSystemIDs, humanControlledBotIDs,
   );
+  const colonyCoverageBySystem = new Map();
+  const colonyReservations = new Map();
+  for (const entry of activeWorkEntries) {
+    if (!isColonySetupEntry(entry)) continue;
+    const target = Number(entry.work.solarSystemID) || 0;
+    if (target) colonyReservations.set(target, (colonyReservations.get(target) || 0) + 1);
+  }
+  const colonySearchHops = require("./playerBotConfigurationRuntime").getSettings().colonySearchHops;
+
   let activeRelocations = countActiveCapacityRelocations(activeWorkEntries);
   // Pilots working in each system (relocations are leaving, so they do not
   // count). In a system over the per-system cap, up to the cap may still work
@@ -2760,29 +2832,33 @@ async function runDirectorInternal(bots = [], options = {}) {
         }
       }
     }
-    let reservedColonyDestinationSystemID = 0;
-    if (assignment && assignment.kind === "colony" && !humanControlled &&
-        jitaSystemID && jitaSystemID !== systemID) {
+    let colonyPlan = null;
+    let colonyQueueReason = null;
+    if (assignment && assignment.kind === "colony") {
       const residents = Number(marketResidentSystemCounts.get(jitaSystemID)) || 0;
-      const upgradeArrivals = Number(upgradeIncomingBySystem.get(jitaSystemID)) || 0;
-      const colonyArrivals = Number(colonyIncomingBySystem.get(jitaSystemID)) || 0;
-      const miningArrivals = Number(miningIncomingBySystem.get(jitaSystemID)) || 0;
-      const arrivals = upgradeArrivals + colonyArrivals + miningArrivals;
-      if (!canReserveSystemArrival(residents, arrivals, marketArrivalLimit(jitaSystemID, autonomousSystemLimit))) {
-        colonyMarketCapacityBlocked = { systemID: jitaSystemID, residents, arrivals };
-        queueColonySetupAssignment(
-          bot,
-          `Waiting for Jita system ${jitaSystemID} to free a slot (${residents} residents, ${arrivals} inbound; limit ${marketArrivalLimit(jitaSystemID, autonomousSystemLimit)}).`,
-          "jita-market-capacity",
-          now,
-        );
+      const arrivals = (Number(upgradeIncomingBySystem.get(jitaSystemID)) || 0) +
+        (Number(colonyIncomingBySystem.get(jitaSystemID)) || 0) +
+        (Number(miningIncomingBySystem.get(jitaSystemID)) || 0);
+      const limit = marketArrivalLimit(jitaSystemID, autonomousSystemLimit);
+      const allowJita = humanControlled || jitaSystemID === systemID || canReserveSystemArrival(residents, arrivals, limit);
+      colonyPlan = require("./playerBotColonyRuntime").planAutonomousColony(bot, {
+        systemID, maxHops: colonySearchHops, allowJita,
+        coverageBySystem: colonyCoverageBySystem, reservations: colonyReservations,
+      });
+      if (colonyPlan?.requiresJita && !allowJita) {
+        colonyMarketCapacityBlocked = true;
+        colonyQueueReason = `PI supplies require Jita; waiting for market capacity (${residents} residents, ${arrivals} inbound; limit ${limit}).`;
+      } else if (!colonyPlan) {
+        colonyQueueReason = `No suitable high-security PI site and affordable kit within ${colonySearchHops} jumps, including Jita seed supply.`;
+      }
+      if (colonyQueueReason) {
+        queueColonySetupAssignment(bot, colonyQueueReason,
+          colonyMarketCapacityBlocked ? "jita-market-capacity" : "colony-supply", now);
         assignment = chooseAssignment(bot, {
           prioritizeProductiveWork: needsMinimumProductiveWork,
           skipColony: true,
           allowTerritorialMining: true,
         });
-      } else {
-        reservedColonyDestinationSystemID = jitaSystemID;
       }
     }
     let reservedUpgradeDestinationSystemID = 0;
@@ -2817,15 +2893,13 @@ async function runDirectorInternal(bots = [], options = {}) {
     else {
       if (!assignment && isPiWorkCohort(bot, PI_SETUP_COHORT_SIZE) && needsColonySetup(bot)) {
         const limit = getMaxConcurrentColonySetups();
-        const reason = colonyMarketCapacityBlocked
-          ? `Waiting for Jita system ${colonyMarketCapacityBlocked.systemID} capacity (${colonyMarketCapacityBlocked.residents} residents, ${colonyMarketCapacityBlocked.arrivals} inbound; limit ${autonomousSystemLimit}).`
-          : upgradeMarketCapacityBlocked
+        const reason = colonyQueueReason || (upgradeMarketCapacityBlocked
             ? `Waiting for market system ${upgradeMarketCapacityBlocked.systemID} capacity (${upgradeMarketCapacityBlocked.residents} residents, ${upgradeMarketCapacityBlocked.arrivals} inbound; limit ${autonomousSystemLimit}); planetary setup is queued for the next available slot (${activeColonySetups}/${limit}).`
-            : `Waiting for one of ${limit} planetary setup slots; ${activeColonySetups} are in progress.`;
+            : `Waiting for one of ${limit} planetary setup slots; ${activeColonySetups} are in progress.`);
         queueColonySetupAssignment(
           bot,
           reason,
-          colonyMarketCapacityBlocked ? "jita-market-capacity" : "colony-setup-limit",
+          colonyMarketCapacityBlocked ? "jita-market-capacity" : colonyQueueReason ? "colony-supply" : "colony-setup-limit",
           now,
         );
       } else if (!assignment) {
@@ -2904,7 +2978,7 @@ async function runDirectorInternal(bots = [], options = {}) {
       : assignment.kind === "pi-collect"
       ? require("./playerBotOperationRuntime").startPlanetaryCollection(bot.characterName)
       : assignment.kind === "colony"
-      ? require("./playerBotOperationRuntime").startColony(bot.characterName)
+      ? require("./playerBotOperationRuntime").startColony(bot.characterName, colonyPlan)
       : assignment.kind === "sell"
       ? assignment.corporateListing
         ? require("./playerBotIndustryCycleRuntime").startExpiredCorporateResale(bot.characterName)
@@ -3046,11 +3120,12 @@ async function runDirectorInternal(bots = [], options = {}) {
       }
       if (assignment.kind === "colony") activeColonySetups += 1;
       if (assignment.kind === "agent-mission" && missionIsLive(BOT_CAPACITY.getBotSystemID(bot))) activeAgentMissions += 1;
-      if (assignment.kind === "colony" && reservedColonyDestinationSystemID) {
-        colonyIncomingBySystem.set(
-          reservedColonyDestinationSystemID,
-          (Number(colonyIncomingBySystem.get(reservedColonyDestinationSystemID)) || 0) + 1,
-        );
+      if (assignment.kind === "colony" && colonyPlan) {
+        const target = colonyPlan.solarSystemID;
+        colonyReservations.set(target, (colonyReservations.get(target) || 0) + 1);
+        if (colonyPlan.requiresJita && !humanControlled) {
+          colonyIncomingBySystem.set(jitaSystemID, (Number(colonyIncomingBySystem.get(jitaSystemID)) || 0) + 1);
+        }
       }
       if (assignment.kind === "upgrade" && reservedUpgradeDestinationSystemID) {
         upgradeIncomingBySystem.set(
@@ -3287,6 +3362,7 @@ function formatPlayerOrders() {
 
 module.exports = {
   clearAssignmentCooldowns,
+  forgetRemovedPilotDirectorState,
   _testing: { saveState, saveStateDurable, flushDirectorTableDurable, industryCoolingDown, marketOrderCapacityCoolingDown, emptySaleCoolingDown, upgradeCoolingDown, combatCoolingDown, countProductiveBots, onlineHumanCorporationIDs,
     chooseAssignment, chooseMiningAssignment, isFiniteDestinationWork, countBotRosterBySystem, applyRelocationReservations,
     chooseStructureMaintenanceAssignment,
