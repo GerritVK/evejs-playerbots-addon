@@ -40,6 +40,7 @@ function defaults() {
     rosterTarget,
     rosterCeiling: envInteger("EVEJS_PLAYER_BOTS_ROSTER_CEILING", MAX_ROSTER, 30, MAX_ROSTER),
     maxOnline,
+    liveBudget: envInteger("EVEJS_PLAYER_BOTS_LIVE_BUDGET", 0, 0, MAX_ONLINE),
     rosterSeedEnabled: process.env.EVEJS_PLAYER_BOTS_ROSTER_SEED_ENABLED === "1",
     // Off: while seeding is filling the roster, the director gives no pilot
     // new work, so new pilots arrive on a quiet server.
@@ -56,6 +57,7 @@ function defaults() {
     maxConcurrentWork: envInteger("EVEJS_PLAYER_BOTS_MAX_CONCURRENT_WORK", rosterTarget, 1, MAX_ROSTER),
     maxConcurrentRelocations: envInteger("EVEJS_PLAYER_BOTS_MAX_CONCURRENT_CAPACITY_RELOCATIONS", 100, 1, 1_000),
     maxConcurrentColonySetups: envInteger("EVEJS_PLAYER_BOTS_MAX_CONCURRENT_COLONY_SETUPS", 10, 1, 500),
+    colonySearchHops: envInteger("EVEJS_PLAYER_BOTS_COLONY_SEARCH_HOPS", 5, 0, 10),
     directorThinkMinMs: envInteger("EVEJS_PLAYER_BOTS_DIRECTOR_THINK_MIN_MS", 90_000, 15_000, 60 * 60 * 1000),
     directorThinkMaxMs: envInteger("EVEJS_PLAYER_BOTS_DIRECTOR_THINK_MAX_MS", 210_000, 15_000, 60 * 60 * 1000),
     directorInitialSpreadMs: envInteger("EVEJS_PLAYER_BOTS_DIRECTOR_INITIAL_SPREAD_MS", 90_000, 1_000, 60 * 60 * 1000),
@@ -95,6 +97,7 @@ const BOUNDS = Object.freeze({
   rosterTarget: [30, MAX_ROSTER],
   rosterCeiling: [30, MAX_ROSTER],
   maxOnline: [1, MAX_ONLINE],
+  liveBudget: [0, MAX_ONLINE],
   directorLagLimitMs: [100, 10_000],
   directorCapFloor: [1, MAX_ROSTER],
   rosterSeedBatchSize: [1, ROSTER_SEED_SAFETY_LIMITS.batchSize],
@@ -107,6 +110,7 @@ const BOUNDS = Object.freeze({
   maxConcurrentWork: [1, MAX_ROSTER],
   maxConcurrentRelocations: [1, 1_000],
   maxConcurrentColonySetups: [1, 500],
+  colonySearchHops: [0, 10],
   directorThinkMinMs: [15_000, 60 * 60 * 1000],
   directorThinkMaxMs: [15_000, 60 * 60 * 1000],
   directorInitialSpreadMs: [1_000, 60 * 60 * 1000],
